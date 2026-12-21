@@ -1,0 +1,238 @@
+"""Loopback fixture with no tracker or filesystem operations for the acquisition journey."""
+
+import json
+import os
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from urllib.parse import urlsplit, parse_qs
+
+
+class Fixture(BaseHTTPRequestHandler):
+    freed = False
+    accepted = False
+    title = dict(
+        id="sample",
+        title="Sample",
+        media_type="series",
+        year=2026,
+        releases=[
+            dict(
+                selection="sample:1",
+                release="Sample S01",
+                size_gb=18.4,
+                season_group="1",
+                scope="Season 1",
+                seeders=20,
+                freeleech=True,
+            )
+        ],
+    )
+
+    def reply(self, body, status=200, *, cookie=False):
+        data = json.dumps(body).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        if cookie:
+            self.send_header("Set-Cookie", "connect.sid=local-only; HttpOnly; Path=/")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    requested = False
+
+    def seerr(self, loc):
+        if self.headers.get("Authorization"):
+            return self.reply({}, 403)
+        data = (
+            json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            if self.command == "POST" and self.headers.get("Content-Length", "0") != "0"
+            else None
+        )
+        route = loc.path.removeprefix("/api/v1/")
+        if route == "auth/local" and data and data.get("email") == "test@example.invalid":
+            Fixture.requested = False
+            return self.reply({}, cookie=True)
+        if self.headers.get("Cookie") != "connect.sid=local-only":
+            return self.reply({}, 401)
+        if route == "auth/logout":
+            return self.reply({})
+        item = {"mediaType": "tv", "id": 9, "name": "Quiet Season", "firstAirDate": "2026-01-01"}
+        if route in {"discover/trending", "discover/tv", "search"}:
+            return self.reply({"results": [item]})
+        if route == "tv/9/recommendations":
+            return self.reply({"results": [{"mediaType": "movie", "id": 22, "title": "Night Window"}]})
+        if route == "tv/9":
+            info = {"status": 4, "seasons": [{"seasonNumber": 1, "status": 5}]}
+            if Fixture.requested:
+                info["seasons"].append({"seasonNumber": 2, "status": 3})
+                info["downloadStatus"] = [
+                    {"downloadId": "a", "size": 300, "sizeLeft": 120},
+                    {"downloadId": "a", "size": 300, "sizeLeft": 120},
+                    {"downloadId": "b", "size": 100, "sizeLeft": 20},
+                ]
+            return self.reply(
+                item | {"seasons": [{"seasonNumber": 1}, {"seasonNumber": 2}], "mediaInfo": info}
+            )
+        if (
+            route == "request"
+            and data == {"mediaId": 9, "mediaType": "tv", "seasons": [2]}
+            and not Fixture.requested
+        ):
+            Fixture.requested = True
+            return self.reply({"status": 2})
+        return self.reply({}, 409)
+
+    # A disposable in-memory rendezvous for two simulator processes. The only
+    # sign-in code is made by the test Jellyfin server running on loopback.
+    phase = "waiting"
+    def log_message(self, format, *args):
+        pass
+
+    def serve(self):
+        if self.path == "/pair" and os.environ.get("FOYER_HANDOFF") == "1":
+            if self.command == "POST":
+                n=int(self.headers.get("Content-Length",0))
+                if n<1 or n>20: return self.reply({},400)
+                value=self.rfile.read(n).decode("ascii")
+                if not value.isalnum():return self.reply({},400)
+                Fixture.phase=value
+            return self.reply(Fixture.phase)
+
+        if self.path.startswith("/api/v1/"):
+            return self.seerr(urlsplit(self.path))
+        auth = self.headers.get("Authorization", "")
+        loc = urlsplit(self.path)
+        if self.command == "GET" and auth.startswith("MediaBrowser ") and "Token=downloads" in auth:
+            if loc.path == "/Users/Me":
+                return self.reply({"Id": "viewer", "Name": "Settings"})
+            if loc.path in {"/UserItems/Resume", "/Shows/NextUp", "/Items"}:
+                return self.reply({"Items": [], "TotalRecordCount": 0, "StartIndex": 0})
+            if loc.path == "/Items/Filters2":
+                return self.reply({"Genres": []})
+        downloads = self.command == "GET" and auth == "FoyerTV downloads"
+        if not downloads and auth != "FoyerTV fixture":
+            return self.reply({}, 401)
+        endpoint = loc.path.removeprefix("/filelist/api/")
+        params = parse_qs(loc.query)
+        data = (
+            json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            if self.command == "POST"
+            else {}
+        )
+        if (
+            endpoint == "tv/source"
+            and params.get("item") == ["test"]
+            and params.get("source") == ["version"]
+        ):
+            window = {"start_ms": 10400, "end_ms": 15100} if params.get("seek_ms") == ["12000"] else None
+            return self.reply(
+                dict(
+                    state="ready",
+                    duration_ticks=500000000,
+                    buffered_bytes=24000,
+                    total_bytes=100000,
+                    window=window,
+                )
+            )
+        if endpoint == "catalog" and params.get("cursor") == ["next"]:
+            return self.reply({"movies": [self.title, self.title | {"id": "second", "title": "Sample II"}]})
+        if endpoint == "movie" and params.get("id") == ["expired"]:
+            return self.reply(
+                self.title
+                | {"id": "expired", "releases": [self.title["releases"][0] | {"selection": "replacement"}]}
+            )
+        if endpoint == "catalog" and params.get("q") == ["sample"]:
+            Fixture.freed = Fixture.accepted = False
+            return self.reply({"movies": [self.title]})
+        if endpoint == "movie" and params.get("id") == ["sample"]:
+            return self.reply(self.title)
+        if endpoint == "contents" and params.get("selection") == ["sample:1"]:
+            return self.reply({"episode_count": 389})
+        if endpoint == "jobs":
+            jobs = (
+                [
+                    dict(
+                        hash="job",
+                        title="Sample",
+                        media_type="series",
+                        progress_percent=15.0,
+                        stream={"watch": {"id": "episode"}},
+                    )
+                ]
+                if self.accepted
+                else []
+            )
+            if downloads:
+                # The single completed job has no secondary action beside Play.
+                jobs = [dict(hash="ready", title="Night Ferry", media_type="movie",
+                             progress_percent=100, available={"id": "film"}, state="Seeding")]
+            return self.reply(
+                dict(
+                    jobs=jobs,
+                    can_manage_storage=True,
+                    can_cancel_downloads=True,
+                    watch_downloads_enabled=True,
+                    available_gb=30.3,
+                    downloadable_gb=19.6 if self.freed else 15.5,
+                    reserved_pending_bytes=0,
+                )
+            )
+        if endpoint == "storage":
+            return self.reply(
+                dict(
+                    items=[
+                        dict(
+                            id="old",
+                            title="Old",
+                            scope="Film",
+                            deletable=True,
+                            reclaimable_bytes=4100000000,
+                            stored_bytes=4100000000,
+                        )
+                    ],
+                    free_bytes=26000000000,
+                    used_bytes=373000000000,
+                    total_bytes=399000000000,
+                )
+            )
+        if (endpoint == "storage/preview" and data == {"id": "old"} and not self.freed) or (
+            endpoint == "download/cancel-preview" and data == {"hash": "job"} and self.accepted
+        ):
+            return self.reply(
+                dict(
+                    title="Review",
+                    scope="One download",
+                    expires_in_seconds=600,
+                    notes=["Stops seeding this release."],
+                    token="remove" if endpoint == "storage/preview" else "cancel",
+                    reclaimable_bytes=4100000000,
+                )
+            )
+        if (
+            endpoint == "storage/delete"
+            and data == {"token": "remove", "confirmed": True}
+            and not self.freed
+        ):
+            Fixture.freed = True
+            return self.reply({"deleted": True})
+        if (
+            endpoint == "download"
+            and self.freed
+            and not self.accepted
+            and data == dict(movie="sample", selection="sample:1", confirmed=True, watch=True, season="1")
+        ):
+            Fixture.accepted = True
+            return self.reply({"hash": "job"})
+        if (
+            endpoint == "download/cancel"
+            and data == {"token": "cancel", "confirmed": True}
+            and self.accepted
+        ):
+            Fixture.accepted = False
+            return self.reply({"deleted": True})
+        return self.reply({}, 409)
+
+    do_GET = do_POST = serve
+
+
+if __name__ == "__main__":
+    HTTPServer(("127.0.0.1", 18887), Fixture).serve_forever()

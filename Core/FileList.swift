@@ -1,0 +1,272 @@
+import Foundation
+import FoyerMarkers
+
+struct ItemRef: Decodable, Sendable { let id: String }
+struct Release: Decodable, Sendable, Identifiable {
+    let selection, release: String
+    let size_gb: Double
+    let season_group, scope: String?
+    let seeders: Int
+    let freeleech: Bool?
+    let profile: Format?
+    var id: String { selection }
+    struct Format: Decodable, Sendable { let label, source, codec: String?
+        let hdr: Bool? }
+
+    var subtitle: String {
+        [
+            scope,
+            profile?.label,
+            profile?.source,
+            profile?.codec,
+            profile?.hdr == true ? "HDR" : nil,
+            freeleech == true ? "Freeleech" : nil,
+            "\(seeders) seeds"
+        ].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+}
+
+struct CatalogTitle: Decodable, Sendable, Identifiable {
+    let id, title, media_type: String
+    let year: Int?
+    let imdb: String?
+    let overview: String?
+    let releases: [Release]
+    let available: ItemRef?
+}
+
+struct CatalogPage: Decodable, Sendable {
+    let movies: [CatalogTitle]
+    let next_cursor: String?
+
+    func appending(_ page: CatalogPage) -> CatalogPage {
+        var seen = Set(movies.map(\.id))
+        return CatalogPage(movies: movies + page.movies.filter { seen.insert($0.id).inserted },
+                           next_cursor: next_cursor == page.next_cursor ? nil : page.next_cursor)
+    }
+}
+
+enum SelectionIssue: Error {
+    case changed, insufficient, unavailable, submitted
+}
+
+struct ReleaseContents: Decodable, Sendable {
+    let episode_count, file_count: Int?
+    let resolution, synopsis: String?
+}
+
+struct Job: Decodable, Sendable, Identifiable {
+    struct Early: Decodable, Sendable { let watch: ItemRef?
+        let ready_files, total_files: Int? }
+
+    let hash: String
+    let title, movie, release, state, media_type, cancellation: String?
+    let progress_percent, ratio, seeding_seconds, download_bytes_per_second, eta_seconds: Double?
+    let available: ItemRef?
+    let stream: Early?
+    let deleting: Bool?
+    var id: String { hash }
+    var name: String { title ?? movie ?? "Download" }
+    var watch: String? { stream?.watch?.id ?? available?.id }
+    var summary: String {
+        let n = progress_percent ?? 0
+        if let cancellation { return cancellation == "working" ? "Cancelling" : "Review cancellation" }
+        if deleting == true { return "Removing" }
+        if n >= 100 {
+            return (available == nil ? "Importing" : "In library") + " · " + (state ?? "Complete") + " · " + String(
+                format: "Ratio %.2f · %.1f h seeded",
+                ratio ?? 0,
+                (seeding_seconds ?? 0) / 3600
+            )
+        }
+        let eta = (eta_seconds ?? 0) > 0 ? " · " + minutes(eta_seconds ?? 0) + " left" : ""
+        return (watch == nil ? "Preparing" : "Ready to play") + " · " + String(
+            format: "%.1f%% · %.1f MB/s",
+            n,
+            (download_bytes_per_second ?? 0) / 1e6
+        ) + eta
+    }
+}
+
+struct QueueState: Decodable, Sendable {
+    let jobs: [Job]
+    let downloadable_gb, available_gb: Double
+    let reserved_pending_bytes: Double
+    let can_manage_storage, can_cancel_downloads, watch_downloads_enabled: Bool
+}
+
+struct Stored: Decodable, Sendable, Identifiable {
+    let id, title, scope: String
+    let reclaimable_bytes, stored_bytes: Double
+    let deletable: Bool
+    let notes: [String]?
+    let problem: String?
+}
+
+struct Inventory: Decodable, Sendable {
+    let items: [Stored]
+    let total_bytes, used_bytes, free_bytes: Double
+}
+
+struct Removal: Decodable, Sendable {
+    let title, scope, token: String
+    let expires_in_seconds: Int
+    let notes: [String]
+    let reclaimable_bytes: Double
+}
+
+struct Deletion: Decodable, Sendable {
+    let deleted: Bool
+    let operation_id: String?
+    let library_refreshed: Bool?
+}
+
+struct Receipt: Decodable, Sendable { let hash: String }
+struct LiveSource: Decodable, Sendable {
+    struct Window: Decodable, Sendable {
+        let start_ms, end_ms: Int?
+        let busy: Bool?
+    }
+    let duration_ticks: Int?
+    let state: String
+    let window: Window?
+    let buffered_bytes, total_bytes: Int?
+    var prefix: Double? {
+        guard let done = buffered_bytes, let total = total_bytes, total > 0 else { return nil }
+        return max(0, min(1, Double(done)/Double(total)))
+    }
+    func covers(_ target: Int) -> Bool {
+        guard state != "complete" else { return true }
+        guard state == "ready", let start = window?.start_ms, let end = window?.end_ms, start >= 0 else { return false }
+        return start <= target && target <= end
+    }
+}
+
+func gigabytes(_ gb: Double) -> String { String(format: "%.2f GB", gb) }
+actor FileList {
+    private let profile: Account
+    private let http: URLSession
+    init(_ p: Account) {
+        profile = p
+        let config = URLSessionConfiguration.ephemeral
+        config.urlCache = nil
+        config.httpCookieStorage = nil
+        config.timeoutIntervalForRequest = 35
+        http = URLSession(configuration: config, delegate: NoRedirect(), delegateQueue: nil)
+    }
+
+    deinit { http.invalidateAndCancel() }
+    private func request<T: Decodable>(
+        _ route: String,
+        _ query: [String: String] = [:],
+        body: [String: Any]? = nil
+    ) async throws -> T {
+        guard profile.hasFileList else { throw Failure("This server doesn’t have a configured FileList connection.") }
+        let url = profile.server.appending(path: "filelist/api/" + route).appending(queryItems: query.map { URLQueryItem(
+            name: $0.key,
+            value: $0.value
+        ) })
+        var r = URLRequest(url: url)
+        if query["seek_ms"] != nil { r.timeoutInterval = 9 }
+        r.setValue("FoyerTV " + profile.token, forHTTPHeaderField: "Authorization")
+        if let body {
+            r.httpMethod = "POST"
+            r.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            r.httpBody = try JSONSerialization.data(withJSONObject: body)
+        }
+        let (data, response) = try await http.data(for: r)
+        guard let status = (response as? HTTPURLResponse)?.statusCode, (200 ..< 300).contains(status) else {
+            switch (response as? HTTPURLResponse)?.statusCode {
+            case 401: throw Failure("Sign in again to use this service.")
+            case 403: throw Failure("This profile does not have permission.")
+            case 404, 410: throw Failure("This selection has expired. Find the title again.")
+            case 409: throw Failure("The selection or stored files changed. Review them again.")
+            case 400: throw Failure("Check the selected version, available space and seeders.")
+            default: throw Failure("The server is unavailable. Check Downloads before retrying.")
+            }
+        }
+        return try JSONDecoder().decode(T.self, from: data)
+    }
+
+    func catalog(_ q: String, cursor: String? = nil, filters: [String: String] = [:]) async throws -> CatalogPage {
+        var params = filters
+        params["q"] = q
+        if let cursor { params = ["cursor": cursor] }
+        params["view"] = "tv"
+        return try await request("catalog", params)
+    }
+
+    func details(_ id: String) async throws -> CatalogTitle { try await request("movie", ["id": id, "view": "tv"]) }
+    func contents(_ id: String, selection: String) async throws -> ReleaseContents { try await request(
+        "contents",
+        ["id": id, "selection": selection]
+    ) }
+    func jobs() async throws -> QueueState { try await request("jobs", ["view": "tv"]) }
+    private var sending = Set<String>()
+    func submit(_ id: String, _ r: Release, watch: Bool) async throws -> Receipt {
+        guard sending.insert(r.selection).inserted else { throw SelectionIssue.submitted }
+        defer { sending.remove(r.selection) }
+        let title: CatalogTitle
+        let capacity: QueueState
+        do {
+            title = try await details(id)
+            capacity = try await jobs()
+        } catch { throw SelectionIssue.unavailable }
+        guard title.id == id, let current = title.releases.first(where: { $0.selection == r.selection }),
+              current.season_group == r.season_group, current.release == r.release, current.size_gb == r.size_gb,
+              current.seeders > 0, (!watch || capacity.watch_downloads_enabled) else { throw SelectionIssue.changed }
+        guard r.size_gb <= capacity.downloadable_gb else { throw SelectionIssue.insufficient }
+        try Task.checkCancellation()
+        var b: [String: Any] = ["movie": id, "selection": r.selection, "confirmed": true, "watch": watch]
+        if let s = r.season_group { b["season"] = s }
+        return try await request("download", body: b)
+    }
+
+    func inventory() async throws -> Inventory { try await request("storage") }
+    func review(_ id: String, cancel: Bool) async throws -> Removal {
+        try await request(cancel ? "download/cancel-preview" : "storage/preview", body: [cancel ? "hash" : "id": id])
+    }
+
+    func remove(_ token: String, cancel: Bool) async throws -> Deletion {
+        try await request(cancel ? "download/cancel" : "storage/delete", body: ["confirmed": true, "token": token])
+    }
+
+    func fingerprint(item: String, source: String, kind: MarkerKind) async throws -> EpisodeFingerprint {
+        try await request("tv/fingerprint", ["item": item, "source": source, "kind": kind.rawValue])
+    }
+
+    func source(item: String, source: String, target: Int? = nil) async throws -> LiveSource {
+        var query = ["item":item, "source":source]
+        if let target { query["seek_ms"] = String(target) }
+        return try await request("tv/source", query)
+    }
+}
+
+@MainActor @Observable
+final class Acquisition {
+    let api: FileList
+    var state: QueueState?
+    var failure: String?
+    var busy = false
+    private var generation = 0
+    init(api: FileList) { self.api = api }
+    func refresh() async {
+        generation &+= 1
+        let requested = generation
+        do {
+            let value = try await api.jobs()
+            try Task.checkCancellation()
+            guard requested == generation else { return }
+            state = value
+            failure = nil
+        } catch { if !Task.isCancelled && requested == generation { failure = explain(error) }}
+    }
+
+    func monitor() async {
+        while !Task.isCancelled {
+            await refresh()
+            let active = state?.jobs.contains { ($0.progress_percent ?? 0) < 100 || $0.available == nil } == true
+            try? await Task.sleep(for: .seconds(failure != nil ? 16 : active ? 5 : 32))
+        }
+    }
+}

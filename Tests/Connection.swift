@@ -1,0 +1,581 @@
+import XCTest
+import SwiftUI
+import MPVUI
+import JellyfinAPI
+@testable import Foyer
+
+@MainActor
+final class Connection: XCTestCase {
+    // All endpoints are isolated lab instances. No remote clicks or audio output.
+    private func localSession() async throws -> Jelly {
+        let url = URL(string: "http://127.0.0.1:18886")!
+        let c = Account.connect(url, device: "foyer-integration")
+        let login = try await c.signIn(username: "FoyerLab", password: "")
+        return Jelly(try Account.decode(login, server: url, device: "foyer-integration"))
+    }
+
+    private func awaitValue(file: StaticString = #filePath, line: UInt = #line, _ check: () -> Bool) async throws {
+        let end = Date().addingTimeInterval(15)
+        while !check() && Date() < end { try await Task.sleep(for: .milliseconds(125)) }
+        XCTAssertTrue(check(), file: file, line: line)
+    }
+
+    private func peer(_ name: String) async throws -> Room {
+        let url = URL(string: "http://127.0.0.1:18886")!
+        let c = Account.connect(url, device: name)
+        let login = try await c.signIn(username: "FoyerLab", password: "")
+        return Room(try Account.decode(login, server: url, device: name))
+    }
+
+    func testTwoSessions() async throws {
+        #if targetEnvironment(simulator)
+        let tv = try await peer("foyer-screen")
+        let phone = try await peer("foyer-controller")
+        let loop = Task { await tv.party.listen(tv) }
+        defer { loop.cancel() }
+        try await awaitValue { tv.party.online }
+        let controller = phone.jelly.client
+        let movies = try await phone.jelly.library(.movies,query:"Offset")
+        let film = try XCTUnwrap(movies.first)
+        let find = Paths.getSessions(parameters: .init(controllableByUserID: phone.jelly.profile.user, activeWithinSeconds:120))
+        var destination: String?
+        for _ in 0..<25 {
+            let peers = try await controller.send(find).value
+            destination = peers.first { $0.deviceID == tv.jelly.profile.device && $0.userID == phone.jelly.profile.user }?.id
+            if destination != nil { break }
+            try await Task.sleep(for:.milliseconds(160))
+        }
+        let id = try XCTUnwrap(destination)
+        _ = try await controller.send(Paths.play(sessionID:id, parameters:.init(playCommand:.playNow,itemIDs:[film.id],startPositionTicks:50_000_000)))
+        try await awaitValue { tv.playing != nil }
+        let video = try XCTUnwrap(tv.playing)
+        XCTAssertEqual(video.film.id, film.id)
+        XCTAssertEqual(video.start,5)
+        let model = ScreenModel(video, jelly:tv.jelly) { _ in tv.playing=nil }
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene:scene)
+        window.rootViewController = UIHostingController(rootView: MPVVideoPlayer(player:model.player))
+        window.windowLevel = .alert
+        window.isHidden = false
+        model.party = tv.party
+        tv.party.screen = model
+        let task = Task { await model.observe() }
+        defer { task.cancel(); model.player.stop(); window.isHidden=true }
+        try await awaitValue { model.ready && model.confirmed > 5 }
+        XCTAssertEqual(model.player.volume,0)
+        _ = try await controller.send(Paths.sendPlaystateCommand(sessionID:id,command:"Pause"))
+        try await awaitValue { model.player.isPaused }
+        _ = try await controller.send(Paths.sendPlaystateCommand(sessionID:id,command:"Seek",seekPositionTicks:240_000_000))
+        try await awaitValue { !model.committing && abs(model.confirmed-24)<1.2 }
+        _ = try await controller.send(Paths.sendPlaystateCommand(sessionID:id,command:"Unpause"))
+        try await awaitValue { !model.player.isPaused && model.confirmed>24 }
+        _ = try await controller.send(Paths.sendPlaystateCommand(sessionID:id,command:"Stop"))
+        try await awaitValue { model.closing && tv.playing == nil }
+        loop.cancel()
+        try await tv.jelly.client.signOut()
+        try await controller.signOut()
+        #else
+        throw XCTSkip("Local fixture only")
+        #endif
+    }
+
+    func testSyncPlay() async throws {
+        #if targetEnvironment(simulator)
+        let first = try await peer("foyer-roomA")
+        let last = try await peer("foyer-roomB")
+        let host = Task { await first.party.listen(first) }
+        let guest = Task { await last.party.listen(last) }
+        defer { host.cancel(); guest.cancel() }
+        try await awaitValue { first.party.online && last.party.online }
+        await first.party.join()
+        let group = try XCTUnwrap(first.party.active)
+        await last.party.list()
+        XCTAssertTrue(last.party.groups.contains { $0.groupID == group.groupID })
+        await last.party.join(group)
+        let movies = try await first.jelly.library(.movies,query:"Offset")
+        let film = try XCTUnwrap(movies.first)
+        try await first.party.queue(film, start: 17)
+        try await awaitValue { first.playing?.film.id == film.id && last.playing?.film.id == film.id }
+        XCTAssertEqual(first.playing?.start,17)
+        XCTAssertEqual(last.playing?.start,17)
+        XCTAssertNotNil(first.party.queuedID)
+        XCTAssertEqual(last.party.queuedID,first.party.queuedID)
+        await last.party.leave()
+        await first.party.leave()
+        XCTAssertFalse(first.party.joined || last.party.joined)
+        host.cancel(); guest.cancel()
+        try await first.jelly.client.signOut()
+        try await last.jelly.client.signOut()
+        #else
+        throw XCTSkip("Local fixture only")
+        #endif
+    }
+
+    func testLibrarySurfaces() async throws {
+        #if targetEnvironment(simulator)
+        let jelly = try await localSession()
+        let lineup = try await jelly.lineup()
+        XCTAssertGreaterThanOrEqual(lineup.films.count,8)
+        XCTAssertEqual(lineup.films.count,Set(lineup.films.map(\.id)).count)
+        let film = try XCTUnwrap(lineup.films.first { $0.name.hasPrefix("Harbor") })
+        let id = try XCTUnwrap(film.art)
+        let image = await Artwork.shared.fetch(jelly.image(id, type:"Backdrop",width:1600),profile:jelly.profile)
+        XCTAssertNotNil(image)
+        let house = House()
+        house.open(jelly.profile)
+        let room = Room(jelly.profile)
+        room.ambience.updateCatalog(lineup.films)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap{$0 as? UIWindowScene}.first)
+        let window = UIWindow(windowScene:scene)
+        window.windowLevel = .alert
+        defer { window.isHidden=true }
+        func show<V:View>(_ screen: V, _ title: String) async throws {
+            let view = screen.environment(room).environment(house).preferredColorScheme(.dark).tint(.linen)
+            window.rootViewController = UIHostingController(rootView:view)
+            window.isHidden=false
+            try await Task.sleep(for:.milliseconds(1300))
+            Link.record(window,as:title,in:self)
+        }
+        try await show(Library(profile: jelly.profile,restricted:false), "Tonight")
+        try await show(TitlePage(item:film), "Details")
+        try await show(AmbienceCoverWallView(coordinator:room.ambience,jelly:room.jelly), "Cover wall")
+        try await show(NavigationStack { AmbiencePreferencesView(coordinator:room.ambience) }, "Living room")
+        window.isHidden=true
+        await TopShelf.update(lineup.films,jelly:jelly)
+        if ShelfSnapshot.directory != nil {
+            let snapshot = try XCTUnwrap(ShelfSnapshot.read())
+            XCTAssertEqual(snapshot.device,jelly.profile.device)
+            let first = try XCTUnwrap(snapshot.entries.first)
+            let link=URL(string:"foyertv://title/"+first.handle)!
+            house.handle(link)
+            XCTAssertEqual(house.pending,link)
+            house.pending=nil
+            house.handle(URL(string:"foyertv://play/unknown")!)
+            XCTAssertNil(house.pending)
+            TopShelf.clear()
+            XCTAssertNil(ShelfSnapshot.read())
+        }
+        try await jelly.client.signOut()
+        #else
+        throw XCTSkip("Local fixture only")
+        #endif
+    }
+
+    func testRestrictedAccount() async throws {
+        #if targetEnvironment(simulator)
+        guard try KidsLock.read() == nil else { throw XCTSkip("Use an isolated simulator with no existing profile lock") }
+        let adult = try await localSession()
+        let child = Account.connect(adult.profile.server, device:"foyer-limit")
+        let login = try await child.signIn(username:"FoyerRestricted",password:"")
+        let limited = try Account.decode(login, server:adult.profile.server, device:"foyer-limit")
+        let pin=String(Int.random(in:100000...999999))
+        do {
+            let unsafeLock = try await KidsLock.enable(adult.profile, pin:pin)
+            try unsafeLock.remove(pin:pin)
+            XCTFail("Unrestricted profile accepted")
+        } catch { XCTAssertTrue(explain(error).contains("non-admin")) }
+        let lock = try await KidsLock.enable(limited,pin:pin)
+        defer { try? lock.remove(pin:pin) }
+        XCTAssertEqual(try KidsLock.read()?.accountID, limited.id)
+        let room = Room(limited,restricted:true)
+        XCTAssertFalse(room.privateTools)
+        let shows = try await room.jelly.library(.shows)
+        let movies = try await room.jelly.library(.movies)
+        XCTAssertTrue(shows.isEmpty)
+        XCTAssertFalse(movies.isEmpty)
+        let ownerShows = try await adult.library(.shows)
+        XCTAssertFalse(ownerShows.isEmpty)
+        do { try lock.remove(pin:"000000"); XCTFail("Wrong PIN accepted") } catch { }
+        XCTAssertNotNil(try KidsLock.read())
+        try lock.remove(pin:pin)
+        XCTAssertNil(try KidsLock.read())
+        try await room.jelly.client.signOut()
+        try await adult.client.signOut()
+        #else
+        throw XCTSkip("Local fixture only")
+        #endif
+    }
+
+    func testSeerr() async throws {
+        #if targetEnvironment(simulator)
+        let host = URL(string: "http://127.0.0.1:18887")!
+        let account = Account(server: host, serverID: "test", user: "viewer", name: "Test", token: "fixture", device: "silent")
+        let desk = RequestDesk(account)
+        try await desk.connect(origin: host.absoluteString, email: "test@example.invalid", password: "local")
+        let list = try await desk.search("", shelf: .tv)
+        let title = try XCTUnwrap(list.first)
+        let detail = try await desk.detail(title)
+        XCTAssertEqual(detail.mediaInfo?.canRequest("tv", season: 1), false)
+        XCTAssertEqual(detail.mediaInfo?.canRequest("tv", season: 2), true)
+        let related = try await desk.recommendations(title)
+        XCTAssertEqual(related.first?.label, "Night Window")
+        try await desk.request(title, season: 2)
+        let current = try await desk.detail(title)
+        XCTAssertEqual(try XCTUnwrap(current.mediaInfo?.progress), 0.65, accuracy: 0.001)
+        XCTAssertEqual(current.mediaInfo?.canRequest("tv", season: 2), false)
+        do {
+            try await desk.request(title, season: 2)
+            XCTFail("Accepted repeated season")
+        } catch { XCTAssertTrue(explain(error).contains("availability")) }
+        await desk.disconnect()
+        XCTAssertFalse(desk.connected)
+        #else
+        throw XCTSkip("Local fixture only")
+        #endif
+    }
+
+    func testLongSeason() async throws {
+        #if targetEnvironment(simulator)
+        let jelly = try await localSession()
+        let series = try await jelly.library(.shows)
+        let show = try XCTUnwrap(series.first { $0.name.contains("Quiet Season") })
+        let episodes = try await jelly.children(show)
+        XCTAssertEqual(episodes.count,389)
+        guard episodes.count == 389 else { return }
+        let last = episodes[388], before = episodes[387]
+        let video = try await jelly.resolve(before, fromStart:true)
+        XCTAssertEqual(video.next?.id, last.id)
+        let end = try await jelly.resolve(last, fromStart:true)
+        XCTAssertNil(end.next)
+        let room = Room(jelly.profile)
+        let reel = EpisodeList.Reel()
+        reel.loadViewIfNeeded()
+        reel.view.frame = CGRect(x: 0,y: 0,width: 700,height: 800)
+        var anchor:String?
+        reel.update(episodes, anchor:nil, room:room) { anchor=$0 }
+        reel.jump(last.id)
+        XCTAssertEqual(anchor,last.id)
+        let updated = try await jelly.mark(last,favorite:true)
+        XCTAssertNotEqual(updated.favorite,last.favorite)
+        let refreshed = try await jelly.children(show)
+        reel.update(refreshed,anchor:anchor, room:room){anchor=$0}
+        XCTAssertEqual(reel.anchor,last.id)
+        XCTAssertEqual(reel.indexPathForPreferredFocusedView(in:reel.collectionView)?.item,388)
+        let original = try await jelly.mark(updated,favorite:true)
+        XCTAssertEqual(original.favorite,last.favorite)
+        reel.update(Array(refreshed.dropLast()), anchor:last.id,room:room){anchor=$0}
+        XCTAssertEqual(reel.anchor,before.id)
+        let m = ScreenModel(video,jelly:jelly){_ in}
+        var credits = MediaSegmentDto()
+        credits.type = .outro
+        credits.startTicks = Int(m.length * 0.7 * 1e7)
+        credits.endTicks = Int((m.length - 13) * 1e7)
+        m.confirmed = m.length * 0.8
+        m.video.segments = [credits]
+        XCTAssertFalse(m.finalCredits)
+        credits.endTicks = Int(m.length * 1e7)
+        m.video.segments = [credits]
+        XCTAssertTrue(m.finalCredits)
+        m.autoNext=true; m.cancelNext()
+        XCTAssertFalse(m.mayAdvance)
+        try await jelly.client.signOut()
+        #else
+        throw XCTSkip("Local fixture only")
+        #endif
+    }
+
+    func testApproveAndRevoke() async throws {
+        #if targetEnvironment(simulator)
+            let approving = try await localSession()
+            let url = approving.profile.server
+            let device = "foyer-qr-integration"
+            let tv = Account.connect(url, device: device)
+            var authorized = false
+            var token: String?
+            for try await e in tv.quickConnect.connect(poll: 1, max: 10) {
+                switch e {
+                case .polling(let code):
+                    if !authorized {
+                        let reply = try await approving.client.data(for: Paths.authorizeQuickConnect(
+                            code: code,
+                            userID: approving.profile.user
+                        ))
+                        XCTAssertNotEqual(reply.value, Data("false".utf8))
+                        authorized = true
+                    }
+                case .authenticated(let secret): token = secret
+                }
+            }
+            let login = try await tv.signIn(quickConnectSecret: XCTUnwrap(token))
+            let account = try Account.decode(login, server: url, device: device)
+            XCTAssertEqual(account.user, approving.profile.user)
+            let linked = Jelly(account)
+            try await linked.validate()
+            try await linked.client.signOut()
+            do { try await Jelly(account).validate()
+                XCTFail("Revoked TV account still accepted") } catch {}
+            try await approving.client.signOut()
+        #else
+            throw XCTSkip("Use only with loopback fixtures")
+        #endif
+    }
+
+    func testCodecMatrix() async throws {
+        #if targetEnvironment(simulator)
+        let jelly = try await localSession()
+        let rows = try await jelly.library(.movies)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap{$0 as? UIWindowScene}.first)
+        let window = UIWindow(windowScene:scene)
+        window.windowLevel = .alert
+        for (name,picture,sound) in [
+            ("Harbor","hevc","eac3"), ("Indigo","h264","aac"), ("Tidal","mpeg2video","ac3"),
+            ("Orchid","av1","flac"), ("Glade","h264","dts"), ("Lantern","h264","truehd")
+        ] {
+            let item = try XCTUnwrap(rows.first { $0.name.hasPrefix(name) })
+            let v = try await jelly.resolve(item,fromStart:true)
+            XCTAssertEqual(v.delivery.mode,.original)
+            let m = ScreenModel(v,jelly:jelly){_ in}
+            window.rootViewController = UIHostingController(rootView: MPVVideoPlayer(player:m.player))
+            window.isHidden=false
+            let task = Task { await m.observe() }
+            defer { task.cancel(); m.player.stop(); window.isHidden=true }
+            try await awaitValue { m.startFailure || (m.ready && m.confirmed>0.6) }
+            XCTAssertTrue(m.ready && !m.startFailure, name)
+            XCTAssertTrue(m.player.isMuted || m.player.volume==0)
+            XCTAssertEqual(m.player.videoTracks.first(where: \.isSelected)?.codec,picture,name)
+            XCTAssertEqual(m.player.audioTracks.first(where: \.isSelected)?.codec,sound,name)
+            print("Silent sample", name, m.confirmed, m.length)
+            task.cancel()
+            m.player.stop()
+            await m.reports.stop(m.confirmed)
+        }
+        try await jelly.client.signOut()
+        #else
+        throw XCTSkip("Local fixture only")
+        #endif
+    }
+
+    func testUnprobedAVI() async throws {
+        #if targetEnvironment(simulator)
+            let jelly = try await localSession()
+            let items = try await jelly.library(.movies, query: "Pattern")
+            let avi = try XCTUnwrap(items.first { $0.name.hasPrefix("Pattern") })
+            let screen = try await jelly.resolve(avi, fromStart: true)
+            let model = ScreenModel(screen, jelly: jelly) { _ in }
+            let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+            let window = UIWindow(windowScene: scene)
+            window.rootViewController = UIHostingController(rootView: MPVVideoPlayer(player: model.player))
+            window.windowLevel = .alert
+            window.isHidden = false
+            let task = Task { await model.observe() }
+            defer { task.cancel()
+                model.player.stop()
+                window.isHidden = true }
+            try await awaitValue { model.ready && model.confirmed > 0.6 && model.length > 80 }
+            XCTAssertTrue(model.player.isMuted || model.player.volume == 0)
+            XCTAssertTrue(model.player.isSeekable)
+            model.toggle()
+            try await awaitValue { model.player.isPaused }
+            try await Task.sleep(for: .milliseconds(500))
+            let paused = model.confirmed
+            model.nudge(15, previewOnly: true)
+            XCTAssertNotNil(model.ghost)
+            model.cancelPreview()
+            XCTAssertNil(model.ghost)
+            try await Task.sleep(for: .seconds(35))
+            XCTAssertEqual(model.confirmed, paused, accuracy: 0.3)
+            model.jump(72)
+            try await awaitValue { !model.committing && abs(model.confirmed - 72) < 1.5 }
+            model.toggle()
+            try await awaitValue { model.confirmed > 73 }
+            model.jump(14)
+            try await awaitValue { !model.committing && abs(model.confirmed - 14) < 2 }
+            task.cancel()
+            model.player.stop()
+            await model.reports.stop(model.confirmed)
+            try await jelly.client.signOut()
+        #else
+            throw XCTSkip("Synthetic playback is simulator-only")
+        #endif
+    }
+
+    func testStreamingQuality() async throws {
+        #if targetEnvironment(simulator)
+        let jelly = try await localSession()
+        let films = try await jelly.library(.movies, query: "Offset")
+        let film = try XCTUnwrap(films.first)
+        let speed = try await jelly.measureLink()
+        XCTAssertGreaterThan(speed, 0)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        for setting in [Quality.lean, .travel] {
+            let video = try await jelly.resolve(film, fromStart: true, quality: setting, audio: 2)
+            XCTAssertTrue(video.url.path.hasSuffix("main.m3u8"))
+            XCTAssertFalse(video.url.absoluteString.contains(jelly.profile.token))
+            XCTAssertEqual(video.delivery.mode, setting == .lean ? .remux : .transcode)
+            let model = ScreenModel(video, jelly: jelly) { _ in }
+            window.rootViewController = UIHostingController(rootView: MPVVideoPlayer(player: model.player))
+            window.windowLevel = .alert
+            window.isHidden = false
+            let task = Task { await model.observe() }
+            defer { task.cancel(); model.player.stop(); window.isHidden = true }
+            try await awaitValue { model.startFailure || (model.ready && model.confirmed > 0.6) }
+            XCTAssertTrue(model.ready && !model.startFailure)
+            XCTAssertTrue(model.player.isMuted || model.player.volume == 0)
+            XCTAssertEqual(model.player.audioTracks.count, 1)
+            if model.ready {
+                print("Verified stream start", setting.rawValue, model.confirmed, model.length, model.player.isSeekable)
+                model.jump(23)
+                try await awaitValue { !model.committing && abs(model.confirmed - 23) < 2 }
+                print("Verified stream seek", setting.rawValue, model.confirmed, model.length, model.player.isSeekable)
+            }
+            task.cancel()
+            model.player.stop()
+            await model.reports.stop(model.confirmed)
+        }
+        try await jelly.client.signOut()
+        #else
+        throw XCTSkip("Only silent lab media")
+        #endif
+    }
+
+    func testChangeDuringPlayback() async throws {
+        #if targetEnvironment(simulator)
+        let jelly = try await localSession()
+        let items = try await jelly.library(.movies,query:"Offset")
+        let title = try XCTUnwrap(items.first)
+        let video = try await jelly.resolve(title,fromStart:true,quality:.automatic,ceiling:100_000_000)
+        XCTAssertEqual(video.delivery.mode,.original)
+        let model = ScreenModel(video, jelly:jelly){_ in}
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap{$0 as? UIWindowScene}.first)
+        let window = UIWindow(windowScene:scene)
+        window.rootViewController = UIHostingController(rootView:MPVVideoPlayer(player:model.player))
+        window.windowLevel = .alert
+        window.isHidden = false
+        let observation = Task{await model.observe()}
+        defer {observation.cancel();model.player.stop();window.isHidden=true}
+        try await awaitValue { model.ready && model.confirmed>1 }
+        model.jump(14)
+        try await awaitValue { !model.committing && model.confirmed>=13 }
+        model.toggle()
+        try await awaitValue { model.player.isPaused }
+        let position=model.confirmed
+        model.changeQuality(.travel, selectedAudio:3)
+        try await awaitValue { !model.changingQuality && model.ready && model.delivery.mode == .transcode }
+        XCTAssertEqual(model.delivery.audioIndex,3)
+        XCTAssertEqual(model.confirmed,position,accuracy:2)
+        XCTAssertTrue(model.player.isPaused)
+        let sub = try XCTUnwrap(model.subtitles.first{$0.stream?.isExternal==true})
+        model.choose(sub,audio:false)
+        try await awaitValue { model.subtitles.first{$0.selected}?.id == sub.id }
+        model.toggle()
+        try await awaitValue { model.confirmed>position+0.3 }
+        model.changeQuality(.original)
+        try await awaitValue { !model.changingQuality && model.ready && model.delivery.mode == .original }
+        try await awaitValue { model.audio.first{$0.selected}?.stream?.index == 3 && model.subtitles.first{$0.selected}?.id == sub.id }
+        XCTAssertTrue(model.player.isMuted || model.player.volume==0)
+        observation.cancel()
+        model.player.stop()
+        await model.reports.stop(model.confirmed)
+        try await jelly.client.signOut()
+        #else
+        throw XCTSkip("Local fixture only")
+        #endif
+    }
+
+    func testSessionAndResume() async throws {
+        #if targetEnvironment(simulator)
+            let jelly = try await localSession()
+            let candidates = try await jelly.home()
+            let film = try XCTUnwrap(candidates.first { $0.name.hasPrefix("Offset") })
+            let v = try await jelly.resolve(film, fromStart: true)
+            let m = ScreenModel(v, jelly: jelly) { _ in }
+            let window = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+            let view = UIWindow(windowScene: window)
+            view.rootViewController = UIHostingController(rootView: MPVVideoPlayer(player: m.player))
+            view.windowLevel = .alert
+            view.isHidden = false
+            let observation = Task { await m.observe() }
+            defer { observation.cancel()
+                m.player.stop()
+                view.isHidden = true }
+            try await awaitValue { m.ready && m.confirmed > 1 }
+            XCTAssertTrue(m.player.isMuted || m.player.volume == 0)
+            let ac3 = try XCTUnwrap(m.audio.first { $0.track?.codec == "ac3" })
+            let aac = try XCTUnwrap(m.audio.first { $0.track?.codec == "aac" })
+            XCTAssertEqual(ac3.stream?.index, 2)
+            XCTAssertEqual(aac.stream?.index, 3)
+            m.choose(aac, audio: true)
+            try await awaitValue { m.player.audioTracks.first(where: { $0.isSelected })?.codec == "aac" }
+            m.choose(ac3, audio: true)
+            try await awaitValue { m.player.audioTracks.first(where: { $0.isSelected })?.codec == "ac3" }
+            if let external = m.subtitles.first(where: { $0.stream?.isExternal == true }) {
+                m.choose(external, audio: false)
+                try await awaitValue { m.player.subtitleTracks.contains(where: { $0.isSelected && $0.isExternal }) }
+            } else { XCTFail("Sidecar not indexed") }
+            m.jump(21)
+            try await awaitValue { !m.committing && m.confirmed >= 20 }
+            m.toggle()
+            try await Task.sleep(for: .seconds(1))
+            let pos = m.confirmed
+            XCTAssertTrue(m.player.isPaused)
+            observation.cancel()
+            m.player.stop()
+            await m.reports.stop(pos)
+            let later = try await jelly.film(film.id)
+            XCTAssertEqual(later.position, pos, accuracy: 1.0)
+            let follow = try await jelly.resolve(later)
+            XCTAssertEqual(follow.start, pos, accuracy: 1.0)
+            let scene = ScreenModel(follow, jelly: jelly) { _ in }
+            view.rootViewController = UIHostingController(rootView: MPVVideoPlayer(player: scene.player))
+            let second = Task { await scene.observe() }
+            defer { second.cancel()
+                scene.player.stop() }
+            try await awaitValue { scene.ready && scene.confirmed >= pos - 0.8 }
+            XCTAssertEqual(scene.player.position.secondsValue, pos, accuracy: 3)
+            second.cancel()
+            scene.player.stop()
+            await scene.reports.stop(scene.confirmed)
+            try await jelly.client.signOut()
+        #else
+            throw XCTSkip("Synthetic playback is simulator-only")
+        #endif
+    }
+
+    func testDiscoveryAndSpace() async throws {
+        #if targetEnvironment(simulator)
+            let url = URL(string: "http://127.0.0.1:18887")!
+            let profile = Account(server: url, serverID: "unit", user: "TV", name: "Guest", token: "fixture", device: "UI")
+            let api = FileList(profile)
+            let page = try await api.catalog("sample")
+            let detail = try await api.details(XCTUnwrap(page.movies.first?.id))
+            let pick = try XCTUnwrap(detail.releases.first)
+            let content = try await api.contents(detail.id, selection: pick.selection)
+            XCTAssertEqual(content.episode_count, 389)
+            let before = try await api.jobs()
+            XCTAssertGreaterThan(pick.size_gb, before.downloadable_gb)
+            do { _ = try await api.submit(detail.id, pick, watch:true); XCTFail("Accepted over-budget release") }
+            catch SelectionIssue.insufficient { }
+            let missing = try await api.source(item:"test",source:"version",target:25000)
+            XCTAssertFalse(missing.covers(25000))
+            let readyWindow = try await api.source(item:"test",source:"version",target:12000)
+            XCTAssertTrue(readyWindow.covers(12000))
+            XCTAssertFalse(readyWindow.covers(25000))
+            let secondPage = try await api.catalog("",cursor:"next")
+            XCTAssertEqual(page.appending(secondPage).movies.count,2)
+            let list = try await api.inventory()
+            let review = try await api.review(XCTUnwrap(list.items.first?.id), cancel: false)
+            XCTAssertTrue(review.notes.joined().contains("seed"))
+            let done = try await api.remove(review.token, cancel: false)
+            XCTAssertTrue(done.deleted)
+            do { _ = try await api.remove(review.token, cancel: false)
+                XCTFail("Accepted spent token") } catch {}
+            let updated = try await api.jobs()
+            XCTAssertLessThan(pick.size_gb, updated.downloadable_gb)
+            XCTAssertTrue(updated.jobs.isEmpty)
+            do { _ = try await api.submit("expired", pick, watch:true); XCTFail("Accepted changed release") }
+            catch SelectionIssue.changed { }
+            let receipt = try await api.submit(detail.id, pick, watch: true)
+            let early = try await api.jobs()
+            let ready = try XCTUnwrap(early.jobs.first { $0.hash == receipt.hash })
+            XCTAssertEqual(ready.watch, "episode")
+            let cancel = try await api.review(receipt.hash, cancel: true)
+            let stop = try await api.remove(cancel.token, cancel: true)
+            XCTAssertTrue(stop.deleted)
+            let final = try await api.jobs()
+            XCTAssertTrue(final.jobs.isEmpty)
+        #else
+            throw XCTSkip("Use only with loopback fixtures")
+        #endif
+    }
+}

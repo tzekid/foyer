@@ -1,0 +1,4 @@
+module CPilotCore {
+    umbrella header "CPilotCore.h"
+    export *
+}

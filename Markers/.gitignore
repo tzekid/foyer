@@ -1,0 +1,4 @@
+# Build caches (kept inside Markers/ when running local swift test)
+.build/
+.swiftpm/
+.DS_Store
