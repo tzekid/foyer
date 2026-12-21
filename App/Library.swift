@@ -197,6 +197,7 @@ struct Library: View {
             .navigationDestination(for: Film.self) { item in TitlePage(item: item) }
         }
         .environment(room)
+        .accessibilityHidden(room.playing != nil || room.preparing)
         .overlay(alignment: .bottomTrailing) {
             if let message = room.arrivalNotice, !room.ambience.wallPresented {
                 Text(message).font(.caption).lineLimit(2).padding(20).background(.ultraThickMaterial,in:Capsule())
