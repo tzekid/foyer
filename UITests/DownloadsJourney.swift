@@ -17,10 +17,10 @@ final class DownloadsJourney: XCTestCase {
         XCTAssertTrue(header.waitForExistence(timeout: 4), app.debugDescription, file: file, line: line)
     }
 
-    private func enterDownloads() throws {
+    private func enterDownloads(_ fixture: String = "1") throws {
         #if targetEnvironment(simulator)
         continueAfterFailure = false
-        app.launchEnvironment = ["FOYER_FIXTURE": "1", "FOYER_LOCAL": "http://127.0.0.1:18887"]
+        app.launchEnvironment = ["FOYER_FIXTURE": fixture, "FOYER_LOCAL": "http://127.0.0.1:18887"]
         app.launch()
         expectFocus(app.buttons["Tonight"])
         for label in ["Find", "Library", "Downloads"] {
@@ -131,6 +131,36 @@ final class DownloadsJourney: XCTestCase {
         #else
         throw XCTSkip("Local TV fixture only")
         #endif
+    }
+
+    func testKeepAnActiveDownload() throws {
+        try enterDownloads("queue")
+        remote.press(.down)
+        let active = app.buttons["download.job"]
+        expectFocus(active)
+        capture("Queue")
+        remote.press(.down)
+        expectFocus(app.buttons["download.pending"])
+        remote.press(.up)
+        expectFocus(active)
+        remote.press(.select)
+        let keep = app.buttons["Keep downloading"]
+        expectFocus(keep)
+        capture("Cancellation review")
+        remote.press(.right)
+        expectFocus(app.buttons["Stop and remove…"])
+        remote.press(.select)
+        XCTAssertTrue(app.buttons["Remove permanently"].waitForExistence(timeout: 4))
+        capture("Removal confirmation")
+        remote.press(.menu)
+        XCTAssertTrue(app.buttons["Remove permanently"].waitForNonExistence(timeout: 5))
+        expectFocus(app.buttons["Stop and remove…"])
+        remote.press(.left)
+        expectFocus(keep)
+        remote.press(.select)
+        expectFocus(active)
+        remote.press(.menu)
+        expectFocus(app.buttons["Downloads"])
     }
 
     func testUpToControlsAndBackFromStorage() throws {

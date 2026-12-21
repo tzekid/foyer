@@ -111,7 +111,9 @@ class Fixture(BaseHTTPRequestHandler):
                 return self.reply({"Items": data, "TotalRecordCount": len(data), "StartIndex": 0})
             if loc.path == "/Items/Filters2":
                 return self.reply({"Genres": []})
-        downloads = self.command == "GET" and auth == "FoyerTV downloads"
+        queue = auth == "FoyerTV downloads-queue"
+        downloads = (self.command == "GET" and auth == "FoyerTV downloads") or (queue and (
+            self.command == "GET" or loc.path == "/filelist/api/download/cancel-preview"))
         if not downloads and auth != "FoyerTV fixture":
             return self.reply({}, 401)
         endpoint = loc.path.removeprefix("/filelist/api/")
@@ -181,6 +183,12 @@ class Fixture(BaseHTTPRequestHandler):
                 # The single completed job has no secondary action beside Play.
                 jobs = [dict(hash="ready", title="Night Ferry", media_type="movie",
                              progress_percent=100, available={"id": "film"}, state="Seeding")]
+                if queue:
+                    jobs.extend([
+                        dict(hash="job", title="Season 2", media_type="series", progress_percent=41.5,
+                             download_bytes_per_second=3650000, eta_seconds=360, release="Season 2 · 1080p"),
+                        dict(hash="pending", title="Importing", media_type="movie", progress_percent=100),
+                    ])
             return self.reply(
                 dict(
                     jobs=jobs,
@@ -211,11 +219,11 @@ class Fixture(BaseHTTPRequestHandler):
                 )
             )
         if (endpoint == "storage/preview" and data == {"id": "old"} and not self.freed) or (
-            endpoint == "download/cancel-preview" and data == {"hash": "job"} and self.accepted
+            endpoint == "download/cancel-preview" and data == {"hash": "job"} and (self.accepted or queue)
         ):
             return self.reply(
                 dict(
-                    title="Review",
+                    title="Season 2" if queue else "Review",
                     scope="One download",
                     expires_in_seconds=600,
                     notes=["Stops seeding this release."],

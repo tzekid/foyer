@@ -471,11 +471,12 @@ struct Downloads: View {
                             let canCancel = state.can_cancel_downloads && ((job.progress_percent ?? 0) < 100 || job.cancellation != nil)
                             let play = job.media_type == "series" && job.stream?.watch == nil ? "Episodes" : "Play"
                             Button {
-                                if canCancel { choices = job }
+                                if canCancel && job.watch == nil { cancel = job }
+                                else if canCancel { choices = job }
                                 else if let id = job.watch { Task { await room.byID(id, autoplay: true) } }
                                 else { Task { await q.refresh() } }
                             } label: {
-                                DownloadRow(job: job, action: canCancel ? "Options" : (job.watch == nil ? "Refresh" : play))
+                                DownloadRow(job: job, action: canCancel ? (job.watch == nil ? "Manage" : "Options") : (job.watch == nil ? "Refresh" : play))
                             }
                             .buttonStyle(TheatreRowButtonStyle())
                             .focused($target, equals: .job(job.id))
@@ -532,7 +533,10 @@ private struct DownloadRow: View {
     let job: Job
     let action: String
 
+    @State private var still: UIImage?
+    @State private var stillID: String?
     private var complete: Bool { (job.progress_percent ?? 0) >= 100 }
+    private var progress: Double { max(0, min(1, (job.progress_percent ?? 0) / 100)) }
     private var detail: String {
         if complete && job.deleting != true && job.cancellation == nil {
             if job.available == nil { return "Adding to your library" }
@@ -546,23 +550,40 @@ private struct DownloadRow: View {
 
     var body: some View {
         HStack(spacing: 32) {
-            ZStack {
-                TheatreTheme.surface
-                Image(systemName: complete ? "checkmark.circle" : "arrow.down.circle").font(.system(size: 40))
-                    .foregroundStyle(Color.linen)
-                if let id = job.watch {
-                    FoyerImage(id: id, type: "Backdrop", width: 360, jelly: room.jelly)
-                } else if !complete {
-                    Circle().trim(from: 0, to: max(0, min(1, (job.progress_percent ?? 0) / 100)))
-                        .stroke(Color.amber, style: StrokeStyle(lineWidth: 4, lineCap: .round))
-                        .rotationEffect(.degrees(-90)).frame(width: 64, height: 64)
+            Group {
+                if let still, stillID == job.watch {
+                    Image(uiImage: still).resizable().scaledToFill().frame(width: 191, height: 108)
+                        .clipShape(RoundedRectangle(cornerRadius: 12))
+                } else {
+                    ZStack {
+                        if !complete {
+                            Circle().stroke(.primary.opacity(0.18), lineWidth: 6)
+                            Circle().trim(from: 0, to: progress)
+                                .stroke(.primary, style: StrokeStyle(lineWidth: 6, lineCap: .round))
+                                .rotationEffect(.degrees(-90))
+                        }
+                        Image(systemName: complete ? (job.watch != nil ? "checkmark.circle.fill" : "clock") : "arrow.down")
+                            .font(.system(size: complete ? 52 : 30, weight: .semibold))
+                    }.frame(width: 65, height: 65).frame(width: 92, height: 108)
                 }
-            }.frame(width: 191, height: 108).clipShape(RoundedRectangle(cornerRadius: 12))
+            }
+            .accessibilityHidden(true)
+            .task(id: job.watch) {
+                guard let id = job.watch else { still = nil; stillID = nil; return }
+                let api = room.jelly
+                for type in ["Backdrop", "Primary"] {
+                    if Task.isCancelled { return }
+                    let image = await Artwork.shared.fetch(api.image(id, type: type, width: 360),
+                                                            profile: api.profile, maxWidth: 420)
+                    guard !Task.isCancelled else { return }
+                    if let image { still = image; stillID = id; return }
+                }
+            }
             VStack(alignment: .leading, spacing: 8) {
                 Text(job.name).font(.system(size: 34, weight: .semibold)).lineLimit(1)
                 Text(detail).font(.system(size: 26)).opacity(0.82).lineLimit(1)
-                if !complete {
-                    ProgressView(value: max(0, min(1, (job.progress_percent ?? 0) / 100))).tint(.primary).frame(maxWidth: 620)
+                if !complete && still != nil {
+                    ProgressView(value: progress).tint(.primary).frame(maxWidth: 620)
                 }
                 if let release = job.release, !release.isEmpty {
                     Text(release).font(.system(size: 23)).opacity(0.75).lineLimit(1).truncationMode(.middle)
@@ -688,9 +709,12 @@ struct RemovalView: View {
                     Text(plan.title + "  ·  " + plan.scope).font(.title).lineLimit(2)
                     Text((cancel ? "Cancel this download?" : "Remove this from the server?")).font(.title2)
                     Text("Estimated recovery " + gigabytes(plan.reclaimable_bytes / 1e9)).foregroundStyle(Color.amber)
-                    ScrollView { Text(plan.notes.joined(separator: "\n")).frame(maxWidth: .infinity, alignment: .leading) }
-                        .frame(maxHeight: 260)
-                    Text("This is permanent. Any listed downloads will stop seeding.").font(.headline)
+                    if !plan.notes.isEmpty {
+                        ScrollView {
+                            Text(plan.notes.joined(separator: "\n")).frame(maxWidth: .infinity, alignment: .leading)
+                        }.frame(maxHeight: min(250, 58 * CGFloat(plan.notes.count + 1)))
+                    }
+                    Text("Removal is permanent. Any listed downloads will stop seeding.").font(.headline)
                     HStack {
                         Button(cancel ? "Keep downloading" : "Keep this title") { close(false) }.buttonStyle(FoyerButton())
                         Button(cancel ? "Stop and remove…" : "Remove permanently…") { confirm = true }
