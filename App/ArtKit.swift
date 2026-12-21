@@ -79,7 +79,7 @@ struct PosterTile: View {
         }.frame(width: width, height: width * 1.5)
             .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel([film.title, film.episode, film.year.map(String.init)].compactMap { $0 }.joined(separator: ", "))
+            .accessibilityLabel([film.title, film.episode, film.displayYear.map(String.init)].compactMap { $0 }.joined(separator: ", "))
     }
 }
 
@@ -96,7 +96,7 @@ struct PosterCell: View {
                 .foregroundStyle(focused ? Color.white : Color.linen.opacity(0.82))
                 .lineLimit(1).frame(width: width, alignment: .leading)
         }.accessibilityElement(children: .ignore)
-            .accessibilityLabel([film.title, film.episode, film.year.map(String.init)].compactMap { $0 }.joined(separator: ", "))
+            .accessibilityLabel([film.title, film.episode, film.displayYear.map(String.init)].compactMap { $0 }.joined(separator: ", "))
     }
 }
 

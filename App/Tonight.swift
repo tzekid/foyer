@@ -140,7 +140,7 @@ struct Tonight: View {
             .scrollIndicators(.hidden)
             .frame(width: 434)
             .mask(LinearGradient(stops: [
-                .init(color: .black, location: 0.94), .init(color: .clear, location: 1)
+                .init(color: .black, location: 0.88), .init(color: .clear, location: 1)
             ], startPoint: .top, endPoint: .bottom))
             .focusSection()
             .onAppear { if let id = home.selectedID { reader.scrollTo(id, anchor: .center) } }
@@ -178,8 +178,8 @@ private struct ReelFrame: View {
     let film: Film
 
     var body: some View {
-        let type = film.stillID != nil ? "Primary" : film.thumbID != nil ? "Thumb" : film.backdropID != nil ? "Backdrop" : "Primary"
-        let id = film.stillID ?? film.thumbID ?? film.backdropID ?? film.posterID
+        let type = film.stillID != nil ? "Primary" : film.backdropID != nil ? "Backdrop" : film.thumbID != nil ? "Thumb" : "Primary"
+        let id = film.stillID ?? film.backdropID ?? film.thumbID ?? film.posterID
         ZStack(alignment: .bottomLeading) {
             TheatreTheme.elevated
             FoyerImage(id: id, type: type, width: 600, jelly: room.jelly,

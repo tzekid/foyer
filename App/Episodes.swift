@@ -143,6 +143,7 @@ private final class EpisodeCardCell: UICollectionViewCell {
     private let stillContainer = UIView()
     private let stillView = UIImageView()
     private let episodeBadge = UILabel()
+    private let episodeNumber = UILabel()
     private let watchedBadge = UIImageView()
     private let progressTrack = UIView()
     private let progressFill = UIView()
@@ -178,16 +179,18 @@ private final class EpisodeCardCell: UICollectionViewCell {
     func configure(with film: Film, jelly: Jelly) {
         currentItemID = film.id
         titleLabel.text = film.name
-        metaLabel.text = film.summary
+        let duration = film.duration > 0 ? minutes(film.duration) : nil
+        let remaining = film.progress == nil ? nil : minutes(film.duration - film.position) + " left"
+        let facts = [remaining ?? duration, film.rating.map { "★ " + $0 }].compactMap { $0 }
+        metaLabel.text = facts.joined(separator: "   ·   ")
+        metaLabel.isHidden = facts.isEmpty
+        episodeNumber.text = film.episode
+        episodeNumber.isHidden = false
         synopsisLabel.text = film.synopsis
         synopsisLabel.isHidden = film.synopsis.isEmpty
 
-        if let tag = film.episode {
-            episodeBadge.text = "  \(tag)  "
-            episodeBadge.isHidden = false
-        } else {
-            episodeBadge.isHidden = true
-        }
+        episodeBadge.text = film.episode.map { "  " + $0 + "  " }
+        episodeBadge.isHidden = true
         watchedBadge.isHidden = !film.watched
 
         if film.duration > 0, film.position > 0 {
@@ -216,6 +219,8 @@ private final class EpisodeCardCell: UICollectionViewCell {
             let image = await Artwork.shared.fetch(url, profile: jelly.profile, maxWidth: 420)
             guard let self, !Task.isCancelled, self.currentItemID == expectedID else { return }
             self.stillView.image = image
+            self.episodeNumber.isHidden = image != nil
+            self.episodeBadge.isHidden = image == nil || film.episode == nil
         }
     }
 
@@ -272,6 +277,12 @@ private final class EpisodeCardCell: UICollectionViewCell {
         episodeBadge.layer.cornerRadius = 8
         episodeBadge.clipsToBounds = true
         stillContainer.addSubview(episodeBadge)
+        episodeNumber.translatesAutoresizingMaskIntoConstraints = false
+        episodeNumber.font = .monospacedDigitSystemFont(ofSize: 33, weight: .semibold)
+        episodeNumber.textColor = UIColor(Color.amber)
+        episodeNumber.adjustsFontSizeToFitWidth = true
+        episodeNumber.minimumScaleFactor = 0.7
+        stillContainer.addSubview(episodeNumber)
 
         watchedBadge.translatesAutoresizingMaskIntoConstraints = false
         watchedBadge.image = UIImage(systemName: "checkmark.circle.fill")
@@ -314,6 +325,10 @@ private final class EpisodeCardCell: UICollectionViewCell {
             stillView.bottomAnchor.constraint(equalTo: stillContainer.bottomAnchor),
             stillView.leadingAnchor.constraint(equalTo: stillContainer.leadingAnchor),
             stillView.trailingAnchor.constraint(equalTo: stillContainer.trailingAnchor),
+
+            episodeNumber.centerXAnchor.constraint(equalTo: stillContainer.centerXAnchor),
+            episodeNumber.centerYAnchor.constraint(equalTo: stillContainer.centerYAnchor),
+            episodeNumber.widthAnchor.constraint(lessThanOrEqualTo: stillContainer.widthAnchor, constant: -42),
 
             episodeBadge.leadingAnchor.constraint(equalTo: stillContainer.leadingAnchor, constant: 10),
             episodeBadge.bottomAnchor.constraint(equalTo: progressTrack.topAnchor, constant: -8),

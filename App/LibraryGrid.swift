@@ -113,6 +113,11 @@ struct LibraryGrid: View {
             VStack(alignment: .leading, spacing: 22) {
                 HStack(spacing: 24) {
                     Text(shelf.rawValue).font(.system(size: 53, weight: .bold))
+                    if !films.isEmpty {
+                        Text(more ? "\(films.count) loaded" : String(films.count))
+                            .font(.system(size: 27, weight: .medium))
+                            .foregroundStyle(TheatreTheme.secondaryText)
+                    }
                     Spacer()
                     Menu(order.rawValue) { ForEach(Ordering.allCases) { v in Button(v.rawValue) { order = v } } }
                     filterMenu

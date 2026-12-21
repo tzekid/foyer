@@ -54,6 +54,12 @@ struct Film: Identifiable, Hashable, Sendable {
     let age: String?
     var playable: Bool { type == .movie || type == .episode || type == .video || type == .musicVideo }
     var title: String { series ?? name }
+    var displayYear: Int? {
+        guard let year else { return nil }
+        let value = String(year)
+        return title.contains("(" + value + ")") || title.hasSuffix(" " + value) || title == value ? nil : year
+    }
+
     var progress: Double? {
         guard position > 0, duration > position else { return nil }
         return min(1, position / duration)
@@ -61,7 +67,7 @@ struct Film: Identifiable, Hashable, Sendable {
 
     var metadata: String {
         var facts = [String]()
-        if let year { facts.append(String(year)) }
+        if let year = displayYear { facts.append(String(year)) }
         if let genre = genres.first { facts.append(genre) }
         if duration > 0 && playable { facts.append(minutes(duration)) }
         if let age, !age.isEmpty { facts.append(age) }

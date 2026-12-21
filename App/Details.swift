@@ -20,6 +20,7 @@ struct TitlePage: View {
     @State private var recommendations: [Film] = []
     @State private var failed: String?
     @State private var reading = true
+    @State private var firstEpisodeReady = false
     @State private var retry = 0
     @State private var focusedEpisode: String?
     @State private var requestedEpisode: String?
@@ -72,7 +73,7 @@ struct TitlePage: View {
         if movie.type == .episode, let ep = movie.episode {
             parts.append(ep)
         }
-        if let year = movie.year { parts.append(String(year)) }
+        if let year = movie.displayYear { parts.append(String(year)) }
         if let age = movie.age, !age.isEmpty { parts.append(age) }
         if movie.duration > 0 { parts.append(minutes(movie.duration)) }
         if let rating = movie.rating, !rating.isEmpty { parts.append("★ " + rating) }
@@ -124,9 +125,9 @@ struct TitlePage: View {
             }
         }
         .onChange(of: nextPlayableEpisode?.id) { old, new in
-            if old == nil && new != nil && heroFocus == nil {
-                heroFocus = .primary
-            }
+            guard !firstEpisodeReady, old == nil, new != nil else { return }
+            firstEpisodeReady = true
+            heroFocus = .primary
         }
         .onDisappear {
             room.ambience.leaveTitlePage(filmID: movie.id)
@@ -170,7 +171,7 @@ struct TitlePage: View {
 
     private var heroStage: some View {
         VStack(alignment: .leading, spacing: 24) {
-            Spacer(minLength: movie.type == .episode ? 200 : 250)
+            Spacer(minLength: movie.backdropID == nil ? 16 : movie.type == .series ? 100 : 172)
 
             // Series breadcrumb for episodes/seasons so there is never a dead end.
             if let seriesID = movie.seriesID, let seriesName = movie.series,
@@ -242,6 +243,7 @@ struct TitlePage: View {
             }
 
             heroActionBar
+                .disabled((movie.type == .series || movie.type == .season) && !firstEpisodeReady && (reading || loadingSeason))
                 .padding(.top, 8)
 
             if let markerResult {
@@ -251,7 +253,7 @@ struct TitlePage: View {
             }
         }
         .frame(maxWidth: 1080, alignment: .leading)
-        .frame(minHeight: 840, alignment: .bottomLeading)
+        .frame(minHeight: movie.backdropID == nil ? 354 : movie.type == .series ? 570 : 724, alignment: .bottomLeading)
         .focusSection()
     }
 
@@ -516,8 +518,20 @@ struct TitlePage: View {
             HStack(alignment: .center, spacing: 24) {
                 TheatreSectionHeader(
                     title: "Episodes",
-                    detail: activeEpisodes.isEmpty ? nil : "\(activeEpisodes.count) episode\(activeEpisodes.count == 1 ? "" : "s")"
+                    detail: activeEpisodes.isEmpty ? nil : String(activeEpisodes.count)
                 )
+                if activeEpisodes.count > 25 {
+                    Menu("Jump to episode") {
+                        ForEach(Array(stride(from: 0, to: activeEpisodes.count, by: 25)), id: \.self) { start in
+                            let end = min(start + 25, activeEpisodes.count)
+                            let first = activeEpisodes[start]
+                            let last = activeEpisodes[end - 1]
+                            Button((first.episode ?? "E\(start + 1)") + " – " + (last.episode ?? "E\(end)")) {
+                                requestedEpisode = first.id
+                            }
+                        }
+                    }.buttonStyle(TheatreGlassButtonStyle(compact: true))
+                }
             }
 
             // Inline Season Selector Pills for multi-season series
@@ -547,34 +561,13 @@ struct TitlePage: View {
                 }
                 .padding(.vertical, 40)
             } else if activeEpisodes.count > 20 {
-                // High-performance diffable visual EpisodeList + quick range jump for long seasons (e.g. 50-389 eps).
-                VStack(alignment: .leading, spacing: 20) {
-                    ScrollView(.horizontal) {
-                        HStack(spacing: 12) {
-                            ForEach(Array(stride(from: 0, to: activeEpisodes.count, by: 25)), id: \.self) { start in
-                                let end = min(start + 25, activeEpisodes.count)
-                                let firstTag = activeEpisodes[start].episode ?? "E\(start + 1)"
-                                let lastTag = activeEpisodes[end - 1].episode ?? "E\(end)"
-                                Button("\(firstTag) – \(lastTag)") {
-                                    requestedEpisode = activeEpisodes[start].id
-                                }
-                                .buttonStyle(TheatreGlassButtonStyle(compact: true))
-                            }
-                        }
-                        .padding(.vertical, 6)
-                    }
-                    .scrollClipDisabled()
-                    .scrollIndicators(.hidden)
-                    .focusSection()
-
-                    EpisodeList(
-                        rows: activeEpisodes,
-                        room: room,
-                        focused: $focusedEpisode,
-                        request: $requestedEpisode
-                    )
-                    .frame(height: 620)
-                }
+                EpisodeList(
+                    rows: activeEpisodes,
+                    room: room,
+                    focused: $focusedEpisode,
+                    request: $requestedEpisode
+                )
+                .frame(height: 620)
             } else {
                 // Crisp 16:9 horizontal episode still cards for standard seasons.
                 ScrollView(.horizontal) {
