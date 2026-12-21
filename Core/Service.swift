@@ -39,7 +39,7 @@ actor Jelly {
         q.userID = profile.user
         q.limit = 24
         q.mediaTypes = [.video]
-        q.fields = [.overview]
+        q.fields = [.overview, .genres]
         return list(try await client.send(Paths.getResumeItems(parameters: q)).value)
     }
 
@@ -47,7 +47,7 @@ actor Jelly {
         var q = Paths.GetNextUpParameters()
         q.userID = profile.user
         q.limit = 20
-        q.fields = [.overview]
+        q.fields = [.overview, .genres]
         return list(try await client.send(Paths.getNextUp(parameters: q)).value)
     }
 
@@ -77,7 +77,7 @@ actor Jelly {
         q.userID = profile.user
         q.ids = Array(eligible.prefix(32))
         q.isRecursive = true
-        q.fields = [.overview]
+        q.fields = [.overview, .genres]
         q.includeItemTypes = [.episode,.movie]
         return list(try await client.send(Paths.getItems(parameters: q)).value)
     }
@@ -100,7 +100,7 @@ actor Jelly {
         q.isRecursive = true
         q.limit = limit
         q.startIndex = offset
-        q.fields = [.overview, .providerIDs]
+        q.fields = [.overview, .providerIDs, .genres]
         q.enableUserData = true
         q.sortBy = [order.field]
         q.sortOrder = [order == .name ? .ascending : .descending]
@@ -147,7 +147,7 @@ actor Jelly {
         if item.type == .series {
             var q = Paths.GetSeasonsParameters()
             q.userID = profile.user
-            q.fields = [.overview]
+            q.fields = [.overview, .genres]
             let a = list(try await client.send(Paths.getSeasons(seriesID: item.id, parameters: q)).value)
             if a.count == 1 { return try await episodes(item.id, season: a[0].id) }
             if a.isEmpty { return try await episodes(item.id) }
@@ -161,7 +161,7 @@ actor Jelly {
         var q = Paths.GetItemsParameters()
         q.parentID = item.id
         q.userID = profile.user
-        q.fields = [.overview]
+        q.fields = [.overview, .genres]
         q.limit = 500
         return list(try await client.send(Paths.getItems(parameters: q)).value)
     }
@@ -171,7 +171,7 @@ actor Jelly {
         q.userID = profile.user
         q.seasonID = season
         q.isMissing = false
-        q.fields = [.overview]
+        q.fields = [.overview, .genres]
         return list(try await client.send(Paths.getEpisodes(seriesID: sid, parameters: q)).value)
     }
 
@@ -241,11 +241,10 @@ actor Jelly {
         return try await negotiate(original, quality: quality, audio: audio, ceiling: ceiling, accurateSeek: accurateSeek)
     }
 
-    nonisolated func image(_ id: String, type: String, width: Int) -> URL {
-        profile.server.appending(path: "Items/\(id)/Images/\(type)").appending(queryItems: [
-            .init(name: "maxWidth", value: String(width)),
-            .init(name: "quality", value: "88")
-        ])
+    nonisolated func image(_ id: String, type: String, width: Int, tag: String? = nil) -> URL {
+        var params = [URLQueryItem(name:"maxWidth", value: String(width)), URLQueryItem(name:"quality", value:"91")]
+        if let tag { params.append(URLQueryItem(name:"tag",value:tag)) }
+        return profile.server.appending(path: "Items/\(id)/Images/\(type)").appending(queryItems:params)
     }
 }
 

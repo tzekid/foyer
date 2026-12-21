@@ -9,6 +9,8 @@ final class Room {
     var privateTools: Bool { !restricted && jelly.profile.hasFileList }
     let ambience: AmbienceCoordinator
     let downloads: Acquisition
+    let find = FindSession()
+    let home = HomeSelection()
     var afterDismissal: Film?
     let markers: MarkerScan
     let party: Party
@@ -109,7 +111,59 @@ struct Library: View {
     @State private var backgrounded = false
     @State private var room: Room
     @State private var place = Place.tonight
-    @State private var focusMovie: Film?
+    @State private var enter = 0
+    @Namespace private var navigation
+    private var tabs: [Place] { Place.allCases.filter { $0 != .downloads || room.privateTools } }
+    private func move(_ step: Int) {
+        guard let i = tabs.firstIndex(of: place), tabs.indices.contains(i + step) else { return }
+        select(tabs[i + step])
+    }
+
+    private func select(_ tab: Place) {
+        place = tab
+        focusedTab = tab
+    }
+
+    private var navigationBar: some View {
+        HStack(spacing: 0) {
+            Marque().frame(maxWidth: .infinity, alignment: .leading)
+            HStack(spacing: 3) {
+                ForEach(tabs) { tab in
+                    Button {
+                        if place == tab { enter += 1 }
+                        else { place = tab }
+                    } label: {
+                        if tab == .settings {
+                            Image(systemName: "gearshape.fill").frame(width: 42)
+                        } else { Text(tab.rawValue) }
+                    }
+                    .buttonStyle(TopTab(active: place == tab))
+                    .accessibilityLabel(tab.rawValue)
+                    .accessibilityAddTraits(place == tab ? .isSelected : [])
+                    .focused($focusedTab, equals: tab)
+                    .onMoveCommand { heading in
+                        if heading == .down { enter += 1 }
+                    }
+                    .onPlayPauseCommand {
+                        if tab == .tonight, let film = room.home.current { room.play(film) }
+                    }
+                    .prefersDefaultFocus(tab == place, in: navigation)
+                }
+            }
+            .fixedSize(horizontal: true, vertical: false).layoutPriority(2)
+            .padding(6).background(.black.opacity(0.39), in: Capsule())
+            .overlay(Capsule().stroke(.white.opacity(0.12), lineWidth: 1))
+            HStack(spacing: 12) {
+                Image(systemName: room.restricted ? "lock.fill" : "person.crop.circle")
+                Text(room.jelly.profile.name).lineLimit(1)
+            }.font(.system(size: 26, weight: .medium)).foregroundStyle(.white.opacity(0.84))
+            .frame(maxWidth: .infinity, alignment: .trailing)
+        }.frame(maxWidth: .infinity, minHeight: 86)
+            .focusSection()
+            .onChange(of: focusedTab) { _, value in
+                if let value, place != value { place = value }
+            }
+    }
     @FocusState private var focusedTab: Place?
     @Environment(\.scenePhase) private var phase
     init(profile: Account, restricted: Bool) { _room = State(initialValue: Room(profile, restricted: restricted)) }
@@ -117,37 +171,29 @@ struct Library: View {
         @Bindable var ctx = room
         NavigationStack(path: $ctx.path) {
             ZStack {
-                Backdrop(item: place == .tonight || place == .library ? focusMovie : nil, jelly: room.jelly)
-                VStack(alignment: .leading, spacing: 26) {
-                    HStack(spacing: 31) {
-                        Marque().padding(.trailing, 26)
-                        ForEach(Place.allCases.filter { $0 != .downloads || room.privateTools }) { t in
-                            Button { place = t } label: {
-                                if t == .settings { Label(room.jelly.profile.name, systemImage: "person.circle").lineLimit(1) }
-                                else { Text(t.rawValue) }
-                            }.buttonStyle(FoyerButton()).focused($focusedTab, equals: t)
-                                .overlay(alignment: .bottom) {
-                                    if t == place && focusedTab != t { Capsule().fill(Color.amber).frame(
-                                        width: 44,
-                                        height: 4
-                                    ) }}
-                        }
-                    }.frame(maxWidth: .infinity, alignment: .leading).focusSection()
+                TheatreTheme.obsidian.ignoresSafeArea()
+                if place == .tonight {
+                    Backdrop(item: room.home.current, jelly: room.jelly)
+                }
+                VStack(alignment: .leading, spacing: 18) {
+                    navigationBar
                     Group {
                         switch place {
-                        case .tonight: Programme(home: true, focused: $focusMovie)
-                        case .library: Programme(home: false, focused: $focusMovie)
+                        case .tonight: Tonight(enter: enter)
+                        case .library: LibraryShelves(enter: enter)
                         case .find: Discover()
-                        case .downloads:
-                            Downloads { other in
-                                place = other
-                                focusedTab = other
-                            }.onExitCommand { focusedTab = .downloads }
+                        case .downloads: Downloads(switchTo: select)
                         case .settings: Preferences()
                         }
                     }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                }.padding(.horizontal, 22)
+                        .environment(\.sectionStep, SectionStep(perform: move))
+                        .environment(\.sectionEntry, enter)
+                        .focusSection()
+                        .onExitCommand { focusedTab = place }
+                }.padding(.horizontal, 12)
             }
+            .focusScope(navigation)
+            .navigationDestination(for: Shelf.self) { shelf in LibraryGrid(shelf: shelf) }
             .navigationDestination(for: Film.self) { item in TitlePage(item: item) }
         }
         .environment(room)
@@ -235,212 +281,5 @@ private struct RoomAtmosphere: ViewModifier {
                     AmbienceCoverWallView(coordinator: interior, jelly: room.jelly).ignoresSafeArea()
                 }
             }
-    }
-}
-
-struct Programme: View {
-    @Environment(Room.self) var room
-    let home: Bool
-    @Binding var focused: Film?
-    @State private var shelf = Shelf.movies
-    @State private var order = Ordering.latest
-    @State private var onlyNew = false
-    @State private var grouped = false
-    @State private var genres: [String] = []
-    @State private var genre: String?
-    @State private var decade: Int?
-    @State private var minimum: Double?
-    var filterCount: Int { [onlyNew, grouped, genre != nil, decade != nil, minimum != nil].filter { $0 }.count }
-    func clearFilters() { onlyNew = false
-        grouped = false
-        genre = nil
-        decade = nil
-        minimum = nil }
-
-    @State private var films: [Film] = []
-    @State private var sections: [String:String] = [:]
-    @State private var failed: String?
-    @State private var more = false
-    @State private var fetching = false
-    @State private var reload = 0
-    @FocusState private var selected: String?
-    @Namespace private var zone
-    var identity: String {
-        "\(shelf)-\(order)-\(onlyNew)-\(reload)-\(room.revision)-\(grouped)-\(genre ?? "")-\(decade ?? 0)-\(minimum ?? 0)" }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 25) {
-            if !home {
-                HStack(spacing: 17) {
-                    ForEach(Shelf.allCases) { s in
-                        Button { if s != shelf { shelf = s
-                            films = []
-                            focused = nil
-                            clearFilters() }} label: { Text((shelf == s ? "✓ " : "") + s.rawValue) }
-                    }
-                    Menu(order.rawValue) { ForEach(Ordering.allCases) { v in Button(v.rawValue) { order = v }}}
-                    filterMenu
-                }.buttonStyle(FoyerButton()).focusSection()
-            }
-            HStack(alignment: .bottom, spacing: 80) {
-                VStack(alignment: .leading, spacing: 21) {
-                    Text(home ? (sections[focused?.id ?? ""] ?? "Tonight") : shelf.rawValue).font(.system(size: 54, weight: .semibold)).tracking(-2)
-                    if let failed {
-                        Text(failed).font(.body)
-                        Button("Try again") { reload += 1 }.buttonStyle(FoyerButton())
-                    } else if films.isEmpty {
-                        if fetching { ProgressView("Opening library…") }
-                        else { Text("Nothing to show yet.").foregroundStyle(.secondary) }
-                    }
-                    ScrollViewReader { proxy in
-                        ScrollView {
-                            LazyVStack(spacing: 14) {
-                                ForEach(films) { film in
-                                    if home, let title = sectionStart(film) {
-                                        Text(title).font(.caption).foregroundStyle(Color.sea)
-                                            .frame(maxWidth:.infinity,alignment:.leading).padding(.top,13).padding(.leading,4)
-                                    }
-                                    FilmRow(item: film) { room.open(film) }.id(film.id)
-                                        .focused($selected, equals: film.id)
-                                        .prefersDefaultFocus(film.id == (focused?.id ?? films.first?.id), in: zone)
-                                        .onPlayPauseCommand { room.play(film) }
-                                }
-                                if more {
-                                    Button(fetching ? "Loading…" : "Load more") { Task { await load(add: true) }}
-                                        .buttonStyle(FoyerButton()).disabled(fetching)
-                                }
-                            }.padding(17)
-                        }.scrollIndicators(.hidden).focusSection()
-                            .onChange(of: selected) { _, id in
-                                if let id, let match = films.first(where: { $0.id == id }) { focused = match }}
-                            .onAppear { if let focused { proxy.scrollTo(focused.id, anchor: .center) }}
-                    }
-                }.frame(width: 690)
-                if let film = focused ?? films.first {
-                    VStack(alignment: .trailing, spacing: 15) {
-                        Text(film.title).font(.system(size: 82, design: .serif)).tracking(-2).lineLimit(3)
-                            .minimumScaleFactor(0.56)
-                        Text(film.more).font(.title3)
-                        if
-                            !film.synopsis
-                                .isEmpty
-                        {
-                            Text(film.synopsis).lineLimit(3).font(.system(size: 28)).foregroundStyle(.white.opacity(0.85)) }
-                    }.shadow(color: .black, radius: 14).multilineTextAlignment(.trailing).frame(
-                        maxWidth: .infinity,
-                        alignment: .trailing
-                    ).padding(.bottom, 58)
-                }
-            }
-            Text("▶  Play or resume     •     Select for details").font(.caption).foregroundStyle(.white.opacity(0.78))
-        }.focusScope(zone)
-            .task(id: identity) { await load(add: false) }
-            .task(id: shelf) {
-                guard !home else { return }
-                genres = []
-                if let values = try? await room.jelly.genres(shelf),!Task.isCancelled { genres = values }
-            }
-    }
-
-    var filterMenu: some View {
-        Menu(filterCount == 0 ? "Filter" : "Filter (\(filterCount))") {
-            Toggle("Unwatched", isOn: $onlyNew)
-            if shelf == .movies { Toggle("Group collections", isOn: $grouped) }
-            if !genres.isEmpty {
-                Menu(genre ?? "Genre") {
-                    Button("All genres") { genre = nil }
-                    ForEach(genres, id: \.self) { name in Button(name) { genre = name }}
-                }
-            }
-            Menu(decade.map { String($0) + "s" } ?? "Decade") {
-                Button("Any decade") { decade = nil }
-                ForEach(
-                    Array(stride(from: Calendar.current.component(.year, from: Date()) / 10 * 10, through: 1900, by: -10)),
-                    id: \.self
-                ) { y in Button(String(y) + "s") { decade = y }}
-            }
-            Menu(minimum.map { "★ " + String(Int($0)) + "+" } ?? "Rating") {
-                Button("All ratings") { minimum = nil }
-                ForEach([9, 8, 7, 6, 5], id: \.self) { n in Button("★ \(n)+") { minimum = Double(n) }}
-            }
-            Button("Clear filters") { clearFilters() }
-        }
-    }
-
-    private func sectionStart(_ film: Film) -> String? {
-        guard let index = films.firstIndex(where: { $0.id == film.id }), index > 0 else { return nil }
-        return sections[films[index - 1].id] != sections[film.id] ? sections[film.id] : nil
-    }
-
-    func load(add: Bool) async {
-        let requestID = identity
-        if add && fetching { return }
-        fetching = true
-        failed = nil
-        do {
-            let result: [Film]
-            if home {
-                let lineup = try await room.jelly.lineup()
-                try Task.checkCancellation()
-                sections = lineup.labels
-                result = lineup.films
-            }
-            else { result = try await room.jelly.library(
-                shelf,
-                order: order,
-                offset: add ? films.count : 0,
-                genre: genre,
-                year: decade,
-                unwatched: onlyNew,
-                rating: minimum,
-                grouped: grouped
-            ) }
-            try Task.checkCancellation()
-            guard requestID == identity else { return }
-            let prior = focused?.id
-            films = add ? (films + result).distinct : result
-            room.ambience.updateCatalog(films)
-            focused = films.first(where: { $0.id == prior }) ?? films.first
-            more = !home && result.count == 80
-            if home && !room.restricted {
-                fetching = false
-                await TopShelf.update(films, jelly: room.jelly)
-                if room.privateTools, !Task.isCancelled, let state = try? await room.jelly.fileList.jobs() {
-                    let ids = state.jobs.compactMap { $0.stream?.watch?.id }
-                    if let early = try? await room.jelly.arrivals(ids), !Task.isCancelled {
-                        var merged = TonightLineup(films:films,labels:sections)
-                        merged.add("Ready while downloading",early)
-                        sections = merged.labels
-                        films = merged.films
-                    }
-                }
-            }
-        } catch { if !Task.isCancelled { failed = explain(error) }}
-        if !Task.isCancelled { fetching = false }
-    }
-}
-
-struct FilmRow: View {
-    let item: Film
-    let action: () -> Void
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 19) {
-                Image(systemName: item.playable ? "play.circle.fill" : item.type == .series ? "tv" : "rectangle.stack")
-                    .font(.system(size: 38))
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(item.type == .episode ? item.name : item.title).font(.system(size: 33, weight: .semibold)).lineLimit(1)
-                    if
-                        !item.summary
-                            .isEmpty { Text(item.summary).font(.system(size: 24, weight: .regular)).lineLimit(1).opacity(0.82) }
-                    if item.duration > 0 && item.position > 0 {
-                        ProgressView(value: min(1, item.position / item.duration)).tint(.orange).frame(maxWidth: 355)
-                    }
-                }
-                Spacer()
-                if item.favorite { Image(systemName: "heart.fill").font(.caption) }
-                if item.watched { Image(systemName: "checkmark.circle").font(.caption) }
-            }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 4)
-        }.buttonStyle(FoyerButton()).accessibilityIdentifier("film." + item.id)
     }
 }

@@ -1,11 +1,17 @@
-import SwiftUI
 import JellyfinAPI
+import SwiftUI
 
 struct TitlePage: View {
     @Environment(Room.self) var room
     let item: Film
+
     @State private var full: Film?
+    @State private var fullDTO: BaseItemDto?
     @State private var members: [Film] = []
+    @State private var seasons: [Film] = []
+    @State private var selectedSeasonID: String?
+    @State private var seasonEpisodes: [Film] = []
+    @State private var loadingSeason = false
     @State private var versions: [MediaSourceInfo] = []
     @State private var matching = false
     @State private var analysisVersion: String?
@@ -15,162 +21,902 @@ struct TitlePage: View {
     @State private var failed: String?
     @State private var reading = true
     @State private var retry = 0
-    @State private var focused: String?
+    @State private var focusedEpisode: String?
     @State private var requestedEpisode: String?
-    var movie: Film { full ?? item }
-    var mediaLabel: String {
-        guard let source = versions.first else { return "" }
-        let streams = source.mediaStreams ?? []
-        let video = streams.first { $0.type == .video }
-        let audio = streams.first { $0.type == .audio }
-        let summary: [String?] = [
-            video?.height.map { String($0) + "p" }, video?.codec?.uppercased(),
-            video?.videoRange == .hdr ? "HDR" : nil,
-            audio?.codec?.uppercased(),audio?.channels.map { String($0) + " ch" }
-        ]
-        return summary.compactMap { $0 }.joined(separator:"   ·   ")
+    @State private var showFullPlot = false
+    @State private var showVersionsSheet = false
+
+    @FocusState private var heroFocus: HeroAction?
+
+    private enum HeroAction: Hashable {
+        case primary
+        case favorite
+        case watched
+        case sharePlay
     }
+
+    private var focusedIconCaption: String? {
+        switch heroFocus {
+        case .favorite:
+            return movie.favorite ? "Remove favorite" : "Add to Favorites"
+        case .watched:
+            return movie.watched ? "Mark unwatched" : "Mark watched"
+        case .sharePlay:
+            return room.together.joined ? "Leave SharePlay" : "Watch with SharePlay"
+        default:
+            return nil
+        }
+    }
+
+    var movie: Film { full ?? item }
+
+    private var activeEpisodes: [Film] {
+        if !seasons.isEmpty { return seasonEpisodes }
+        if members.first?.type == .episode { return members }
+        return []
+    }
+
+    private var nextPlayableEpisode: Film? {
+        let eps = activeEpisodes.filter(\.playable)
+        if let resuming = eps.first(where: { $0.position > 0 && !$0.watched }) { return resuming }
+        if let unwatched = eps.first(where: { !$0.watched }) { return unwatched }
+        return eps.first
+    }
+
+    private var mediaBadges: [TheatreMediaBadge] {
+        TheatreMediaSpecs.badges(for: versions.first)
+    }
+
+    private var metadataLine: String {
+        var parts: [String] = []
+        if movie.type == .episode, let ep = movie.episode {
+            parts.append(ep)
+        }
+        if let year = movie.year { parts.append(String(year)) }
+        if let age = movie.age, !age.isEmpty { parts.append(age) }
+        if movie.duration > 0 { parts.append(minutes(movie.duration)) }
+        if let rating = movie.rating, !rating.isEmpty { parts.append("★ " + rating) }
+        if !movie.genres.isEmpty {
+            parts.append(movie.genres.prefix(2).joined(separator: " · "))
+        }
+        return parts.joined(separator: "   ·   ")
+    }
+
     var body: some View {
         ZStack {
-            Backdrop(item: movie, jelly: room.jelly)
-            HStack(alignment: .center, spacing: 90) {
-                VStack(alignment: .leading, spacing: 25) {
-                    Text(movie.title).font(.system(size: 78, design: .serif)).lineLimit(3).minimumScaleFactor(0.55)
-                    if movie.type == .episode { Text(movie.name).font(.title2) }
-                    Text(movie.more).font(.headline).foregroundStyle(Color.amber)
-                    if !mediaLabel.isEmpty { Text(mediaLabel).font(.caption).foregroundStyle(Color.sea) }
-                    if !movie.synopsis.isEmpty { Text(movie.synopsis).lineLimit(6).font(.body) }
-                    if !people.isEmpty {
-                        Text(people.compactMap(\.name).prefix(4).joined(separator: "   ·   ")).lineLimit(2).font(.caption)
-                            .foregroundStyle(.secondary)
+            if movie.type == .person {
+                TheatreTheme.obsidian.ignoresSafeArea()
+            } else {
+                TheatreHeroBackdrop(film: movie, jelly: room.jelly)
+            }
+
+            ScrollView(.vertical) {
+                VStack(alignment: .leading, spacing: 56) {
+                    if movie.type == .person {
+                        personHeader
+                        personFilmographySection
+                    } else {
+                        heroStage
+                        belowTheFoldSections
                     }
-                    HStack {
-                        Button(movie.favorite ? "Remove favorite" : "Favorite") { mark(true) }
-                        if movie.type != .person { Button(movie.watched ? "Mark unwatched" : "Mark watched") { mark(false) }}
-                    }.buttonStyle(FoyerButton())
-                    if members.count > 16 && members.first?.type == .episode {
-                        HStack {
-                            Menu("Jump to episode") {
-                                ForEach(Array(stride(from: 0, to: members.count, by: 20)), id: \.self) { index in
-                                    let slice = Array(members[index ..< min(index + 20, members.count)])
-                                    Menu((slice.first?.episode ?? "") + " – " + (slice.last?.episode ?? "")) {
-                                        ForEach(slice) { ep in
-                                            Button((ep.episode ?? "") + " · " + ep.name) { requestedEpisode = ep.id }
-                                        }
-                                    }
-                                }
-                            }
-                            Button("Shuffle unwatched") {
-                                if let ep = members.filter({ !$0.watched && $0.playable }).randomElement() { room.play(ep) }
-                            }.disabled(!members.contains { !$0.watched && $0.playable })
-                        }.buttonStyle(FoyerButton())
-                    }
-                    if !people.isEmpty || !recommendations.isEmpty {
-                        HStack {
-                            if !people.isEmpty {
-                                Menu("Cast & crew") {
-                                    ForEach(people.indices, id: \.self) { i in
-                                        let p = people[i]
-                                        if let id = p.id, let name = p.name {
-                                            Button([name, p.role ?? p.type?.rawValue].compactMap { $0 }.joined(
-                                                separator: " · "
-                                            )) {
-                                                Task { await room.byID(id) }}
-                                        }
-                                    }
-                                }
-                            }
-                            if !recommendations.isEmpty {
-                                Menu("More like this") { ForEach(recommendations) { f in Button(f.name) { room.open(f) }}}
-                            }
-                        }.buttonStyle(FoyerButton())
-                    }
-                }.frame(maxWidth: 850, alignment: .leading)
-                if !movie.playable && !members.isEmpty {
-                    EpisodeList(rows: members, room: room, focused: $focused, request: $requestedEpisode).frame(maxWidth: 740)
-                } else {
-                    ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 17) {
-                            if let failed {
-                                Text(failed)
-                                Button("Retry") { retry += 1 }
-                            }
-                            if movie.playable {
-                                Button { room.play(movie) } label: { Label(movie.position > 0 ? "Resume at " + stamp(movie.position) : "Play",systemImage:"play.fill").frame(minWidth:300,alignment:.leading) }
-                                    .accessibilityIdentifier("playTitle")
-                                if movie.position > 0 { Button("Play from start") { room.play(movie, fromStart: true) }}
-                                if movie.type == .episode && room.privateTools {
-                                    if versions.count > 1 && !matching {
-                                        Menu("Find intro and credits") {
-                                            ForEach(versions.indices, id: \.self) { i in
-                                                Button(versions[i].name ?? "Version \(i + 1)") { analysisVersion = versions[i].id
-                                                    matching = true }
-                                            }
-                                        }
-                                    } else {
-                                        Button(matching ? "Cancel analysis" : "Find intro and credits") { analysisVersion = nil
-                                            matching.toggle() }}
-                                    if let markerResult { Text(markerResult).font(.caption) }
-                                }
-                                if !room.restricted && !room.party.joined {
-                                    if room.together.joined { Button("Leave SharePlay") { room.together.leave() }}
-                                    else { Button("SharePlay") { Task { do { try await room.together.activate(
-                                        movie,
-                                        server: room.jelly.profile.serverID
-                                    ) } catch { room.error = "Start a FaceTime call to use SharePlay." }}}}
-                                }
-                                if versions.count > 1 {
-                                    Text("Versions").font(.headline)
-                                    ForEach(versions.indices, id: \.self) { i in
-                                        Button(versions[i].name ?? "Version \(i + 1)") {
-                                            room.play(movie, version: versions[i].id) }
-                                    }
-                                }
-                            } else {
-                                if reading { ProgressView() } else if members.isEmpty { Text("No episodes or titles available.") }
-                            }
-                        }.buttonStyle(FoyerButton()).padding(25)
-                    }.frame(maxHeight: movie.playable ? (versions.count > 1 || movie.type == .episode ? 650 : 380) : 600)
-                        .focusSection().scrollIndicators(.hidden)
                 }
-            }.padding(.horizontal, 45)
+                .padding(.horizontal, 84)
+                .padding(.bottom, 96)
+            }
+            .scrollIndicators(.hidden)
         }
-        .onPlayPauseCommand { if movie.playable { room.play(movie) }}
+        .onPlayPauseCommand {
+            if movie.playable {
+                room.play(movie)
+            } else if let nextEp = nextPlayableEpisode {
+                room.play(nextEp)
+            }
+        }
         .onAppear {
-            if [.movie,.series,.episode,.season].contains(movie.type) { room.ambience.enterTitlePage(film: movie) }
+            if [.movie, .series, .episode, .season].contains(movie.type) {
+                room.ambience.enterTitlePage(film: movie)
+            }
         }
-        .onDisappear { room.ambience.leaveTitlePage(filmID: movie.id) }
+        .task {
+            await Task.yield()
+            if heroFocus == nil {
+                heroFocus = .primary
+            }
+        }
+        .onChange(of: nextPlayableEpisode?.id) { old, new in
+            if old == nil && new != nil && heroFocus == nil {
+                heroFocus = .primary
+            }
+        }
+        .onDisappear {
+            room.ambience.leaveTitlePage(filmID: movie.id)
+        }
         .task(id: matching) {
             guard matching else { return }
             room.ambience.stopThemeImmediately()
             do {
                 let count = try await room.markers.compare(movie, version: analysisVersion)
                 try Task.checkCancellation()
-                markerResult = count == 0 ? "No reliable match in adjacent episodes." : "Found " + String(count) + " matching segments. Select during playback to skip."
-            } catch { if !Task.isCancelled { markerResult = explain(error) }}
+                markerResult = count == 0
+                    ? "No reliable match in adjacent episodes."
+                    : "Found \(count) matching segment\(count == 1 ? "" : "s"). Select during playback to skip."
+            } catch {
+                if !Task.isCancelled { markerResult = explain(error) }
+            }
             matching = false
-        }.onChange(of: room.preparing) { _, value in if value { matching = false }}
+        }
+        .onChange(of: room.preparing) { _, value in
+            if value { matching = false }
+        }
         .task(id: "\(retry)-\(room.revision)") {
-            reading = true
-            failed = nil
-            do {
-                let dto = try await room.jelly.full(item.id)
-                full = Film(dto)
-                versions = dto.mediaSources ?? []
-                people = (dto.people ?? []).filter { $0.id != nil && $0.name != nil }
-                if !movie.playable { members = try await room.jelly.children(movie) }
-                if
-                    movie.type == .movie || movie
-                        .type == .series { recommendations = (try? await room.jelly.similar(movie.id)) ?? [] }
-            } catch { if !Task.isCancelled { failed = explain(error) }}
-            reading = false
+            await loadTitleData()
+        }
+        .task(id: selectedSeasonID) {
+            guard let sid = selectedSeasonID, movie.type == .series else { return }
+            await loadSeasonEpisodes(seriesID: movie.id, seasonID: sid)
+        }
+        .sheet(isPresented: $showFullPlot) {
+            SynopsisSheet(film: movie, metadata: metadataLine)
+        }
+        .sheet(isPresented: $showVersionsSheet) {
+            VersionPickerSheet(film: movie, versions: versions) { chosenID in
+                showVersionsSheet = false
+                room.play(movie, version: chosenID)
+            }
         }
     }
 
-    func mark(_ favorite: Bool) {
+    // MARK: - Above-the-Fold Cinema Hero Stage
+
+    private var heroStage: some View {
+        VStack(alignment: .leading, spacing: 24) {
+            Spacer(minLength: movie.type == .episode ? 200 : 250)
+
+            // Series breadcrumb for episodes/seasons so there is never a dead end.
+            if let seriesID = movie.seriesID, let seriesName = movie.series,
+               movie.type == .episode || movie.type == .season
+            {
+                Button {
+                    Task { await room.byID(seriesID) }
+                } label: {
+                    HStack(spacing: 10) {
+                        Text(seriesName)
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 18, weight: .semibold))
+                    }
+                }
+                .buttonStyle(TheatreGlassButtonStyle(compact: true))
+            }
+
+            // Real ClearLogo or balanced editorial title via shared FilmTitle component.
+            if movie.type == .episode {
+                Text(movie.name)
+                    .font(.system(size: 66, weight: .medium, design: .serif))
+                    .foregroundStyle(Color.linen)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.65)
+                    .frame(maxWidth: 960, alignment: .leading)
+                    .shadow(color: .black.opacity(0.65), radius: 18, y: 6)
+            } else {
+                FilmTitle(film: movie, jelly: room.jelly, width: 640, height: 148)
+                    .shadow(color: .black.opacity(0.6), radius: 18, y: 6)
+            }
+
+            if !metadataLine.isEmpty {
+                Text(metadataLine)
+                    .font(.system(size: 25, weight: .medium))
+                    .foregroundStyle(Color.amber)
+            }
+
+            if !mediaBadges.isEmpty || versions.count > 1 {
+                TheatreMediaBadgeRow(
+                    badges: mediaBadges,
+                    extraLabel: versions.count > 1 ? "\(versions.count) Versions" : nil
+                )
+            }
+
+            if !movie.synopsis.isEmpty {
+                synopsisBlock
+            }
+
+            if movie.playable, let progress = movie.progress, movie.duration > movie.position {
+                HStack(spacing: 18) {
+                    WatchLine(progress: progress)
+                        .frame(width: 260)
+                    Text("\(minutes(movie.duration - movie.position)) left")
+                        .font(.system(size: 21, weight: .medium))
+                        .foregroundStyle(TheatreTheme.secondaryText)
+                        .monospacedDigit()
+                }
+                .padding(.top, 2)
+            }
+
+            if let failed {
+                HStack(spacing: 18) {
+                    Text(failed)
+                        .font(.system(size: 24))
+                        .foregroundStyle(Color.amber)
+                    Button("Retry") { retry += 1 }
+                        .buttonStyle(TheatreGlassButtonStyle(compact: true))
+                }
+            }
+
+            heroActionBar
+                .padding(.top, 8)
+
+            if let markerResult {
+                Text(markerResult)
+                    .font(.system(size: 22, weight: .medium))
+                    .foregroundStyle(Color.sea)
+            }
+        }
+        .frame(maxWidth: 1080, alignment: .leading)
+        .frame(minHeight: 840, alignment: .bottomLeading)
+        .focusSection()
+    }
+
+    @ViewBuilder
+    private var synopsisBlock: some View {
+        let longPlot = movie.synopsis.count > 190
+        if longPlot {
+            Button {
+                showFullPlot = true
+            } label: {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(movie.synopsis)
+                        .font(.system(size: 27, weight: .regular))
+                        .foregroundStyle(Color.linen.opacity(0.90))
+                        .lineLimit(3)
+                        .multilineTextAlignment(.leading)
+                    Text("More…")
+                        .font(.system(size: 21, weight: .semibold))
+                        .foregroundStyle(Color.amber.opacity(0.88))
+                }
+                .frame(maxWidth: 880, alignment: .leading)
+            }
+            .buttonStyle(TheatreSynopsisButtonStyle())
+        } else {
+            Text(movie.synopsis)
+                .font(.system(size: 27, weight: .regular))
+                .foregroundStyle(Color.linen.opacity(0.90))
+                .lineLimit(4)
+                .frame(maxWidth: 880, alignment: .leading)
+        }
+    }
+
+    private var heroActionBar: some View {
+        HStack(spacing: 18) {
+            if movie.playable {
+                Button {
+                    room.play(movie)
+                } label: {
+                    Label(
+                        movie.position > 0 ? "Resume · \(stamp(movie.position))" : "Play",
+                        systemImage: "play.fill"
+                    )
+                }
+                .buttonStyle(TheatrePrimaryButtonStyle())
+                .focused($heroFocus, equals: .primary)
+                .accessibilityIdentifier("playTitle")
+
+                if movie.position > 0 {
+                    Button {
+                        room.play(movie, fromStart: true)
+                    } label: {
+                        Label("Start Over", systemImage: "backward.end.fill")
+                    }
+                    .buttonStyle(TheatreGlassButtonStyle())
+                }
+
+                if versions.count > 1 {
+                    Button {
+                        showVersionsSheet = true
+                    } label: {
+                        Label("Versions", systemImage: "square.stack.3d.up")
+                    }
+                    .buttonStyle(TheatreGlassButtonStyle())
+                }
+            } else if let nextEp = nextPlayableEpisode {
+                Button {
+                    room.play(nextEp)
+                } label: {
+                    let tag = nextEp.episode.map { " \($0)" } ?? ""
+                    let verb = nextEp.position > 0 ? "Resume\(tag)" : "Play\(tag)"
+                    Label(verb, systemImage: "play.fill")
+                }
+                .buttonStyle(TheatrePrimaryButtonStyle())
+                .focused($heroFocus, equals: .primary)
+                .accessibilityIdentifier("playTitle")
+
+                let unwatched = activeEpisodes.filter { !$0.watched && $0.playable }
+                if unwatched.count > 1 {
+                    Button {
+                        if let pick = unwatched.randomElement() { room.play(pick) }
+                    } label: {
+                        Label("Shuffle", systemImage: "shuffle")
+                    }
+                    .buttonStyle(TheatreGlassButtonStyle())
+                }
+            } else if reading {
+                ProgressView()
+                    .tint(Color.linen)
+            }
+
+            // Secondary circular icon controls aligned on the exact same baseline.
+            Button {
+                mark(true)
+            } label: {
+                Image(systemName: movie.favorite ? "heart.fill" : "heart")
+            }
+            .buttonStyle(TheatreIconPillStyle(active: movie.favorite, accent: .amber))
+            .focused($heroFocus, equals: .favorite)
+            .accessibilityLabel(movie.favorite ? "Remove favorite" : "Favorite")
+
+            if movie.type != .person {
+                Button {
+                    mark(false)
+                } label: {
+                    Image(systemName: movie.watched ? "checkmark.circle.fill" : "checkmark.circle")
+                }
+                .buttonStyle(TheatreIconPillStyle(active: movie.watched, accent: .sea))
+                .focused($heroFocus, equals: .watched)
+                .accessibilityLabel(movie.watched ? "Mark unwatched" : "Mark watched")
+            }
+
+            if movie.playable && !room.restricted && !room.party.joined {
+                if room.together.joined {
+                    Button {
+                        room.together.leave()
+                    } label: {
+                        Image(systemName: "shareplay.slash")
+                    }
+                    .buttonStyle(TheatreIconPillStyle(active: true, accent: .sea))
+                    .focused($heroFocus, equals: .sharePlay)
+                    .accessibilityLabel("Leave SharePlay")
+                } else {
+                    Button {
+                        Task {
+                            do {
+                                try await room.together.activate(movie, server: room.jelly.profile.serverID)
+                            } catch {
+                                room.error = "Start a FaceTime call to use SharePlay."
+                            }
+                        }
+                    } label: {
+                        Image(systemName: "shareplay")
+                    }
+                    .buttonStyle(TheatreIconPillStyle())
+                    .focused($heroFocus, equals: .sharePlay)
+                    .accessibilityLabel("SharePlay")
+                }
+            }
+
+            if let caption = focusedIconCaption {
+                Text(caption)
+                    .font(.system(size: 22, weight: .medium))
+                    .foregroundStyle(Color.linen.opacity(0.86))
+                    .padding(.leading, 6)
+                    .transition(.opacity)
+            }
+
+            if movie.type == .episode && room.privateTools {
+                if versions.count > 1 && !matching {
+                    Menu {
+                        ForEach(versions.indices, id: \.self) { index in
+                            Button(versions[index].name ?? "Version \(index + 1)") {
+                                analysisVersion = versions[index].id
+                                matching = true
+                            }
+                        }
+                    } label: {
+                        Label("Detect Intro", systemImage: "waveform.badge.magnifyingglass")
+                    }
+                    .buttonStyle(TheatreGlassButtonStyle(compact: true))
+                } else {
+                    Button {
+                        analysisVersion = nil
+                        matching.toggle()
+                    } label: {
+                        HStack(spacing: 10) {
+                            if matching {
+                                ProgressView().scaleEffect(0.75)
+                                Text("Cancel Scan")
+                            } else {
+                                Image(systemName: "waveform.badge.magnifyingglass")
+                                Text("Detect Intro")
+                            }
+                        }
+                    }
+                    .buttonStyle(TheatreGlassButtonStyle(selected: matching, compact: true))
+                }
+            }
+        }
+    }
+
+    // MARK: - Below-the-Fold Visual Rails
+
+    @ViewBuilder
+    private var belowTheFoldSections: some View {
+        // 1. Episodes / Seasons / Collection items
+        if !movie.playable {
+            if !seasons.isEmpty || !activeEpisodes.isEmpty {
+                episodesSection
+            } else if !members.isEmpty {
+                collectionItemsSection
+            } else if !reading {
+                Text("No episodes or titles available.")
+                    .font(.system(size: 26))
+                    .foregroundStyle(TheatreTheme.mutedText)
+            }
+        }
+
+        // 2. Cast & Crew visual portrait rail
+        if !people.isEmpty {
+            VStack(alignment: .leading, spacing: 26) {
+                TheatreSectionHeader(title: "Cast & Crew")
+                ScrollView(.horizontal) {
+                    LazyHStack(alignment: .top, spacing: 34) {
+                        ForEach(0 ..< min(people.count, 18), id: \.self) { index in
+                            let person = people[index]
+                            if let id = person.id {
+                                TheatrePersonCard(person: person, jelly: room.jelly) {
+                                    Task { await room.byID(id) }
+                                }
+                            }
+                        }
+                    }
+                    .padding(.vertical, 16)
+                }
+                .scrollClipDisabled()
+                .scrollIndicators(.hidden)
+                .focusSection()
+            }
+        }
+
+        // 3. More Like This visual poster rail
+        if !recommendations.isEmpty {
+            VStack(alignment: .leading, spacing: 26) {
+                TheatreSectionHeader(title: "More Like This")
+                ScrollView(.horizontal) {
+                    LazyHStack(alignment: .top, spacing: 34) {
+                        ForEach(recommendations) { rec in
+                            VStack(alignment: .leading, spacing: 12) {
+                                Button {
+                                    room.open(rec)
+                                } label: {
+                                    PosterTile(film: rec, jelly: room.jelly, width: 236)
+                                }
+                                .buttonStyle(ArtFocus())
+                                .onPlayPauseCommand { room.play(rec) }
+
+                                Text(rec.title)
+                                    .font(.system(size: 23, weight: .medium))
+                                    .foregroundStyle(Color.linen.opacity(0.88))
+                                    .lineLimit(1)
+                                    .frame(width: 236, alignment: .leading)
+                            }
+                        }
+                    }
+                    .padding(.vertical, 16)
+                }
+                .scrollClipDisabled()
+                .scrollIndicators(.hidden)
+                .focusSection()
+            }
+        }
+
+        // 4. Restrained Technical Dossier footer (for playable items with media streams)
+        if movie.playable, let source = versions.first {
+            technicalDossier(for: source)
+        }
+    }
+
+    private var episodesSection: some View {
+        VStack(alignment: .leading, spacing: 26) {
+            HStack(alignment: .center, spacing: 24) {
+                TheatreSectionHeader(
+                    title: "Episodes",
+                    detail: activeEpisodes.isEmpty ? nil : "\(activeEpisodes.count) episode\(activeEpisodes.count == 1 ? "" : "s")"
+                )
+            }
+
+            // Inline Season Selector Pills for multi-season series
+            if seasons.count > 1 {
+                ScrollView(.horizontal) {
+                    HStack(spacing: 14) {
+                        ForEach(seasons) { season in
+                            Button(season.name) {
+                                selectedSeasonID = season.id
+                            }
+                            .buttonStyle(TheatreGlassButtonStyle(selected: selectedSeasonID == season.id, compact: true))
+                        }
+                    }
+                    .padding(.vertical, 8)
+                }
+                .scrollClipDisabled()
+                .scrollIndicators(.hidden)
+                .focusSection()
+            }
+
+            if loadingSeason {
+                HStack(spacing: 16) {
+                    ProgressView().tint(Color.linen)
+                    Text("Loading episodes…")
+                        .font(.system(size: 24))
+                        .foregroundStyle(TheatreTheme.secondaryText)
+                }
+                .padding(.vertical, 40)
+            } else if activeEpisodes.count > 20 {
+                // High-performance diffable visual EpisodeList + quick range jump for long seasons (e.g. 50-389 eps).
+                VStack(alignment: .leading, spacing: 20) {
+                    ScrollView(.horizontal) {
+                        HStack(spacing: 12) {
+                            ForEach(Array(stride(from: 0, to: activeEpisodes.count, by: 25)), id: \.self) { start in
+                                let end = min(start + 25, activeEpisodes.count)
+                                let firstTag = activeEpisodes[start].episode ?? "E\(start + 1)"
+                                let lastTag = activeEpisodes[end - 1].episode ?? "E\(end)"
+                                Button("\(firstTag) – \(lastTag)") {
+                                    requestedEpisode = activeEpisodes[start].id
+                                }
+                                .buttonStyle(TheatreGlassButtonStyle(compact: true))
+                            }
+                        }
+                        .padding(.vertical, 6)
+                    }
+                    .scrollClipDisabled()
+                    .scrollIndicators(.hidden)
+                    .focusSection()
+
+                    EpisodeList(
+                        rows: activeEpisodes,
+                        room: room,
+                        focused: $focusedEpisode,
+                        request: $requestedEpisode
+                    )
+                    .frame(height: 620)
+                }
+            } else {
+                // Crisp 16:9 horizontal episode still cards for standard seasons.
+                ScrollView(.horizontal) {
+                    LazyHStack(alignment: .top, spacing: 34) {
+                        ForEach(activeEpisodes) { episode in
+                            TheatreEpisodeCard(
+                                episode: episode,
+                                jelly: room.jelly,
+                                width: 440,
+                                onSelect: { room.open(episode) },
+                                onPlay: { room.play(episode) }
+                            )
+                        }
+                    }
+                    .padding(.vertical, 16)
+                }
+                .scrollClipDisabled()
+                .scrollIndicators(.hidden)
+                .focusSection()
+            }
+        }
+    }
+
+    private var collectionItemsSection: some View {
+        let columns = Array(repeating: GridItem(.flexible(), spacing: 34), count: 6)
+        return VStack(alignment: .leading, spacing: 26) {
+            TheatreSectionHeader(
+                title: movie.type == .playlist ? "Playlist" : "Titles",
+                detail: "\(members.count) title\(members.count == 1 ? "" : "s")"
+            )
+            LazyVGrid(columns: columns, alignment: .leading, spacing: 42) {
+                ForEach(members) { child in
+                    VStack(alignment: .leading, spacing: 12) {
+                        Button {
+                            room.open(child)
+                        } label: {
+                            PosterTile(film: child, jelly: room.jelly, width: 250)
+                        }
+                        .buttonStyle(ArtFocus())
+                        .onPlayPauseCommand { room.play(child) }
+
+                        Text(child.title)
+                            .font(.system(size: 22, weight: .medium))
+                            .foregroundStyle(Color.linen.opacity(0.88))
+                            .lineLimit(1)
+                    }
+                }
+            }
+            .focusSection()
+        }
+    }
+
+    // MARK: - Person Filmography Layout (Zero Dead Ends)
+
+    private var personHeader: some View {
+        HStack(alignment: .center, spacing: 52) {
+            ZStack {
+                Circle().fill(TheatreTheme.surface)
+                FoyerImage(id: movie.id, type: "Primary", width: 420, jelly: room.jelly)
+                    .frame(width: 220, height: 220)
+            }
+            .frame(width: 220, height: 220)
+            .clipShape(Circle())
+            .overlay(Circle().strokeBorder(Color.amber.opacity(0.35), lineWidth: 2))
+
+            VStack(alignment: .leading, spacing: 18) {
+                Text(movie.name)
+                    .font(.system(size: 64, weight: .medium, design: .serif))
+                    .foregroundStyle(Color.linen)
+                if !movie.synopsis.isEmpty {
+                    Text(movie.synopsis)
+                        .font(.system(size: 25))
+                        .foregroundStyle(TheatreTheme.secondaryText)
+                        .lineLimit(4)
+                        .frame(maxWidth: 1100, alignment: .leading)
+                }
+                Button {
+                    mark(true)
+                } label: {
+                    Label(movie.favorite ? "Favorited" : "Favorite", systemImage: movie.favorite ? "heart.fill" : "heart")
+                }
+                .buttonStyle(TheatreGlassButtonStyle(selected: movie.favorite, compact: true))
+            }
+            Spacer()
+        }
+        .padding(.top, 70)
+    }
+
+    private var personFilmographySection: some View {
+        let columns = Array(repeating: GridItem(.flexible(), spacing: 34), count: 6)
+        return VStack(alignment: .leading, spacing: 26) {
+            TheatreSectionHeader(
+                title: "In Your Library",
+                detail: members.isEmpty ? nil : "\(members.count) title\(members.count == 1 ? "" : "s")"
+            )
+            if reading && members.isEmpty {
+                ProgressView().tint(Color.linen)
+            } else if members.isEmpty {
+                Text("No matching films or series found in this library.")
+                    .font(.system(size: 25))
+                    .foregroundStyle(TheatreTheme.mutedText)
+            } else {
+                LazyVGrid(columns: columns, alignment: .leading, spacing: 42) {
+                    ForEach(members) { title in
+                        VStack(alignment: .leading, spacing: 12) {
+                            Button {
+                                room.open(title)
+                            } label: {
+                                PosterTile(film: title, jelly: room.jelly, width: 250)
+                            }
+                            .buttonStyle(ArtFocus())
+                            .onPlayPauseCommand { room.play(title) }
+
+                            Text(title.title)
+                                .font(.system(size: 22, weight: .medium))
+                                .foregroundStyle(Color.linen.opacity(0.88))
+                                .lineLimit(1)
+                            if let year = title.year {
+                                Text(String(year))
+                                    .font(.system(size: 19))
+                                    .foregroundStyle(TheatreTheme.mutedText)
+                            }
+                        }
+                    }
+                }
+                .focusSection()
+            }
+        }
+    }
+
+    // MARK: - Quiet Technical Dossier Footer
+
+    private func technicalDossier(for source: MediaSourceInfo) -> some View {
+        let streams = source.mediaStreams ?? []
+        let video = streams.first { $0.type == .video }
+        let audios = streams.filter { $0.type == .audio }
+        let subs = streams.filter { $0.type == .subtitle }
+
+        let videoSummary = [
+            video?.width.flatMap { w in video?.height.map { "\(w)×\($0)" } },
+            video?.codec?.uppercased(),
+            TheatreMediaSpecs.formattedBitrate(source.bitrate),
+            source.container?.uppercased(),
+            TheatreMediaSpecs.formattedSize(source.size),
+        ].compactMap { $0 }.joined(separator: "  ·  ")
+
+        let audioLanguages = Array(Set(audios.map { languageName($0.language) })).sorted()
+        let subLanguages = Array(Set(subs.map { languageName($0.language) })).sorted()
+
+        return VStack(alignment: .leading, spacing: 20) {
+            Rectangle().fill(TheatreTheme.hairline).frame(height: 1)
+
+            HStack(alignment: .top, spacing: 64) {
+                if !videoSummary.isEmpty {
+                    dossierColumn(title: "Media", value: videoSummary)
+                }
+                if !audioLanguages.isEmpty {
+                    dossierColumn(title: "Audio (\(audios.count))", value: audioLanguages.prefix(6).joined(separator: ", "))
+                }
+                if !subLanguages.isEmpty {
+                    dossierColumn(title: "Subtitles (\(subs.count))", value: subLanguages.prefix(8).joined(separator: ", "))
+                }
+            }
+        }
+        .padding(.top, 16)
+    }
+
+    private func dossierColumn(title: String, value: String) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title.uppercased())
+                .font(.system(size: 17, weight: .bold))
+                .tracking(1.1)
+                .foregroundStyle(TheatreTheme.mutedText)
+            Text(value)
+                .font(.system(size: 22))
+                .foregroundStyle(TheatreTheme.secondaryText)
+                .lineLimit(2)
+        }
+        .frame(maxWidth: 520, alignment: .leading)
+    }
+
+    // MARK: - Data Loading
+
+    private func loadTitleData() async {
+        reading = true
+        failed = nil
+        do {
+            let dto = try await room.jelly.full(item.id)
+            try Task.checkCancellation()
+            fullDTO = dto
+            full = Film(dto)
+            versions = dto.mediaSources ?? []
+            people = (dto.people ?? []).filter { $0.id != nil && $0.name != nil }
+
+            let current = full ?? item
+            if !current.playable {
+                let kids = try await room.jelly.children(current)
+                try Task.checkCancellation()
+                members = kids
+                if current.type == .series, kids.first?.type == .season {
+                    seasons = kids
+                    if selectedSeasonID == nil || !kids.contains(where: { $0.id == selectedSeasonID }) {
+                        let preferred = kids.first(where: { !$0.watched }) ?? kids.first
+                        selectedSeasonID = preferred?.id
+                    }
+                } else {
+                    seasons = []
+                    seasonEpisodes = []
+                }
+            }
+
+            if current.type == .movie || current.type == .series {
+                recommendations = (try? await room.jelly.similar(current.id)) ?? []
+            }
+        } catch {
+            if !Task.isCancelled { failed = explain(error) }
+        }
+        reading = false
+    }
+
+    private func loadSeasonEpisodes(seriesID: String, seasonID: String) async {
+        loadingSeason = true
+        defer { loadingSeason = false }
+        do {
+            let eps = try await room.jelly.episodes(seriesID, season: seasonID)
+            guard !Task.isCancelled, selectedSeasonID == seasonID else { return }
+            seasonEpisodes = eps
+        } catch {
+            if !Task.isCancelled { failed = explain(error) }
+        }
+    }
+
+    private func mark(_ favorite: Bool) {
         Task {
-            do { full = try await room.jelly.mark(movie, favorite: favorite)
-                room.revision += 1 } catch { room.error = explain(error) }
+            do {
+                full = try await room.jelly.mark(movie, favorite: favorite)
+                room.revision += 1
+            } catch {
+                room.error = explain(error)
+            }
+        }
+    }
+}
+
+// MARK: - Clean Full-Plot Reader Sheet
+
+private struct SynopsisSheet: View {
+    let film: Film
+    let metadata: String
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        ZStack {
+            TheatreTheme.obsidian.ignoresSafeArea()
+            VStack(alignment: .leading, spacing: 28) {
+                Text(film.title)
+                    .font(.system(size: 56, weight: .medium, design: .serif))
+                    .foregroundStyle(Color.linen)
+                if !metadata.isEmpty {
+                    Text(metadata)
+                        .font(.system(size: 24, weight: .medium))
+                        .foregroundStyle(Color.amber)
+                }
+                ScrollView {
+                    Text(film.synopsis)
+                        .font(.system(size: 31, weight: .regular))
+                        .lineSpacing(8)
+                        .foregroundStyle(Color.linen.opacity(0.92))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                Button("Done") { dismiss() }
+                    .buttonStyle(TheatrePrimaryButtonStyle())
+            }
+            .padding(84)
+            .frame(maxWidth: 1320)
+        }
+    }
+}
+
+// MARK: - Cinema Version Picker Sheet
+
+private struct VersionPickerSheet: View {
+    let film: Film
+    let versions: [MediaSourceInfo]
+    let onSelect: (String?) -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        ZStack {
+            TheatreTheme.obsidian.ignoresSafeArea()
+            VStack(alignment: .leading, spacing: 30) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Choose a version")
+                        .font(.system(size: 50, weight: .medium, design: .serif))
+                        .foregroundStyle(Color.linen)
+                    Text(film.title)
+                        .font(.system(size: 25))
+                        .foregroundStyle(Color.amber)
+                }
+
+                ScrollView {
+                    VStack(spacing: 18) {
+                        ForEach(versions.indices, id: \.self) { index in
+                            let source = versions[index]
+                            let badges = TheatreMediaSpecs.badges(for: source)
+                            let detail = [
+                                source.container?.uppercased(),
+                                TheatreMediaSpecs.formattedSize(source.size),
+                                TheatreMediaSpecs.formattedBitrate(source.bitrate),
+                            ].compactMap { $0 }.joined(separator: "  ·  ")
+
+                            Button {
+                                onSelect(source.id)
+                            } label: {
+                                HStack(spacing: 24) {
+                                    VStack(alignment: .leading, spacing: 10) {
+                                        Text(source.name ?? "Version \(index + 1)")
+                                            .font(.system(size: 28, weight: .semibold))
+                                            .lineLimit(1)
+                                        if !detail.isEmpty {
+                                            Text(detail)
+                                                .font(.system(size: 22))
+                                                .opacity(0.76)
+                                        }
+                                    }
+                                    Spacer()
+                                    if !badges.isEmpty {
+                                        TheatreMediaBadgeRow(badges: badges)
+                                    }
+                                }
+                            }
+                            .buttonStyle(TheatreRowButtonStyle())
+                        }
+                    }
+                    .padding(.vertical, 8)
+                }
+
+                Button("Cancel") { dismiss() }
+                    .buttonStyle(TheatreGlassButtonStyle())
+            }
+            .padding(84)
+            .frame(maxWidth: 1420)
         }
     }
 }

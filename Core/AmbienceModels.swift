@@ -8,7 +8,7 @@ enum AmbienceWallStyle: String, Codable, CaseIterable, Identifiable, Sendable {
 
     var caption: String {
         switch self {
-        case .mosaic: "5×3 poster grid with calm 3D tile flips"
+        case .mosaic: "Two rows of six posters with slow transitions"
         case .gallery: "Full-screen library backdrops with slow drift"
         }
     }

@@ -41,6 +41,9 @@ struct Film: Identifiable, Hashable, Sendable {
     let year: Int?
     let art: String?
     let poster: Bool
+    let posterID, backdropID, thumbID, logoID, stillID: String?
+    let genres: [String]
+    let artTags: [String:String]
     let synopsis: String
     let rating: String?
     let duration: Double
@@ -51,6 +54,20 @@ struct Film: Identifiable, Hashable, Sendable {
     let age: String?
     var playable: Bool { type == .movie || type == .episode || type == .video || type == .musicVideo }
     var title: String { series ?? name }
+    var progress: Double? {
+        guard position > 0, duration > position else { return nil }
+        return min(1, position / duration)
+    }
+
+    var metadata: String {
+        var facts = [String]()
+        if let year { facts.append(String(year)) }
+        if let genre = genres.first { facts.append(genre) }
+        if duration > 0 && playable { facts.append(minutes(duration)) }
+        if let age, !age.isEmpty { facts.append(age) }
+        return facts.joined(separator:"   ·   ")
+    }
+
     var more: String {
         if let episode { return episode + "  ·  " + name }
         return [year.map(String.init), age, rating.map { "★ " + $0 }, duration > 0 ? minutes(duration) : nil].compactMap { $0 }
@@ -76,8 +93,24 @@ struct Film: Identifiable, Hashable, Sendable {
             let number = dto.indexNumber,
             t == .episode { episode = "S\(dto.parentIndexNumber ?? 1) E\(number)" } else { episode = nil }
         year = dto.productionYear
+        let tags = dto.imageTags ?? [:]
+        let primary = tags["Primary"] != nil ? i : nil
         let backdrop = dto.backdropImageTags?.isEmpty == false ? i : dto.parentBackdropItemID
-        art = backdrop ?? (dto.imageTags?["Primary"] != nil ? i : dto.seriesID)
+        let showPoster = dto.seriesPrimaryImageTag == nil ? nil : dto.seriesID
+        backdropID = backdrop
+        stillID = t == .episode ? primary : nil
+        posterID = t == .episode ? (showPoster ?? dto.parentPrimaryImageItemID) : (primary ?? dto.parentPrimaryImageItemID ?? showPoster)
+        thumbID = tags["Thumb"] != nil ? i : dto.parentThumbItemID ?? (dto.seriesThumbImageTag == nil ? nil : dto.seriesID)
+        logoID = tags["Logo"] != nil ? i : dto.parentLogoItemID
+        genres = dto.genres ?? []
+        var all = tags
+        all["Backdrop"] = dto.backdropImageTags?.first ?? dto.parentBackdropImageTags?.first
+        all["Logo"] = tags["Logo"] ?? dto.parentLogoImageTag
+        all["Thumb"] = tags["Thumb"] ?? dto.parentThumbImageTag ?? dto.seriesThumbImageTag
+        all["Still"] = tags["Primary"]
+        if t == .episode { all["Primary"] = dto.seriesPrimaryImageTag ?? dto.parentPrimaryImageTag }
+        artTags = all
+        art = backdrop ?? primary ?? posterID
         poster = backdrop == nil
         synopsis = dto.overview ?? ""
         rating = dto.communityRating.map { String(format: "%.1f", Double($0)) }

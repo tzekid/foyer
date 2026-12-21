@@ -54,7 +54,7 @@ struct Account: Codable, Hashable, Identifiable, Sendable {
                 client: name,
                 deviceName: hardware,
                 deviceID: device,
-                version: "0.2.1"
+                version: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.3.0"
             ),
             sessionConfiguration: .ephemeral,
             sessionDelegate: NoRedirect()

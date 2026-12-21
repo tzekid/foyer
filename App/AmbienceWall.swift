@@ -1,43 +1,58 @@
 import SwiftUI
 import UIKit
 
-/// Native living-room idle Cover Wall supporting both a 5×3 3D flipping poster mosaic
-/// and a full-bleed slow-drift Cinema Gallery, with OLED burn-in pixel orbit and
-/// press-consuming dismiss capture so waking never activates items underneath.
+/// Native living-room idle Cover Wall supporting a true 2:3 cinema Poster Mosaic (6×2)
+/// and a full-bleed 16:9 ClearLogo Cinema Gallery, with OLED burn-in pixel orbit and
+/// press-consuming dismiss capture so waking never triggers views underneath.
 struct AmbienceCoverWallView: View {
     let coordinator: AmbienceCoordinator
     let jelly: Jelly
 
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var elapsedSeconds: Double = 0
     @State private var showWakeHint: Bool = true
+    @State private var galleryLogo: UIImage?
+
+    private static let visiblePosterCount = 12
 
     private var orbitOffset: CGSize {
         let shift = AmbienceWallEngine.burnInOrbitOffset(elapsedSeconds: elapsedSeconds, maxAmplitude: 18.0)
         return CGSize(width: shift.dx, height: shift.dy)
     }
 
+    private var visibleMosaicTiles: [AmbienceWallTile] {
+        Array(coordinator.wallEngine.tiles.prefix(Self.visiblePosterCount))
+    }
+
+    private var activeSpotlightItem: AmbienceWallItem? {
+        switch coordinator.wallStyle {
+        case .mosaic:
+            let tiles = visibleMosaicTiles
+            guard !tiles.isEmpty else { return nil }
+            let idx = coordinator.wallEngine.spotlightSlot % tiles.count
+            return tiles[idx].activeItem
+        case .gallery:
+            return coordinator.wallEngine.currentGalleryItem
+        }
+    }
+
     var body: some View {
         ZStack {
-            Color.theatre.ignoresSafeArea()
+            TheatreTheme.obsidian.ignoresSafeArea()
 
             if coordinator.wallEngine.catalog.isEmpty {
-                EmptyStage()
-                    .overlay(alignment: .center) {
-                        VStack(spacing: 18) {
-                            Marque()
-                            Text("Your library artwork appears here when titles are loaded.")
-                                .font(.title3)
-                                .foregroundStyle(Color.linen.opacity(0.75))
-                        }
-                        .offset(orbitOffset)
-                    }
+                VStack(spacing: 22) {
+                    Marque()
+                    Text("Your library artwork appears here when titles are loaded.")
+                        .font(.system(size: 26))
+                        .foregroundStyle(TheatreTheme.secondaryText)
+                }
+                .offset(orbitOffset)
             } else {
                 switch coordinator.wallStyle {
                 case .mosaic:
-                    AmbienceMosaicWallView(
-                        tiles: coordinator.wallEngine.tiles,
-                        spotlightSlot: coordinator.wallEngine.spotlightSlot,
+                    AmbiencePosterWallView(
+                        tiles: visibleMosaicTiles,
+                        spotlightIndex: coordinator.wallEngine.spotlightSlot % max(1, visibleMosaicTiles.count),
                         jelly: jelly,
                         orbitOffset: orbitOffset
                     )
@@ -50,16 +65,13 @@ struct AmbienceCoverWallView: View {
                 }
             }
 
-            // Warm theatre vignette framing the edges for living-room calm and HUD legibility.
             vignetteOverlay
                 .allowsHitTesting(false)
 
-            // Floating HUD (spotlight title + living-room clock) with gentle OLED drift.
             hudOverlay
                 .offset(orbitOffset)
                 .allowsHitTesting(false)
 
-            // Focus-owning input layer that consumes any remote press or swipe to dismiss cleanly.
             AmbienceDismissCapture {
                 coordinator.dismissWall()
             }
@@ -71,10 +83,22 @@ struct AmbienceCoverWallView: View {
             await runAnimationLoop()
         }
         .task {
-            try? await Task.sleep(for: .seconds(9))
+            try? await Task.sleep(for: .seconds(8))
             guard !Task.isCancelled else { return }
             withAnimation(.easeOut(duration: 1.2)) {
                 showWakeHint = false
+            }
+        }
+        .task(id: "\(coordinator.wallStyle.rawValue)|\(activeSpotlightItem?.id ?? "")") {
+            guard coordinator.wallStyle == .gallery, let item = activeSpotlightItem else {
+                galleryLogo = nil
+                return
+            }
+            let url = jelly.image(item.id, type: "Logo", width: 720)
+            let fetched = await Artwork.shared.fetch(url, profile: jelly.profile, maxWidth: 720)
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeInOut(duration: 0.5)) {
+                galleryLogo = fetched
             }
         }
     }
@@ -83,20 +107,21 @@ struct AmbienceCoverWallView: View {
         ZStack {
             LinearGradient(
                 stops: [
-                    .init(color: Color.theatre.opacity(0.78), location: 0.0),
-                    .init(color: .clear, location: 0.22),
-                    .init(color: .clear, location: 0.68),
-                    .init(color: Color.theatre.opacity(0.92), location: 1.0),
+                    .init(color: TheatreTheme.obsidian.opacity(0.62), location: 0.0),
+                    .init(color: .clear, location: 0.16),
+                    .init(color: .clear, location: 0.62),
+                    .init(color: TheatreTheme.obsidian.opacity(0.86), location: 0.86),
+                    .init(color: TheatreTheme.obsidian.opacity(0.96), location: 1.0),
                 ],
                 startPoint: .top,
                 endPoint: .bottom
             )
             LinearGradient(
                 stops: [
-                    .init(color: Color.theatre.opacity(0.55), location: 0.0),
-                    .init(color: .clear, location: 0.14),
-                    .init(color: .clear, location: 0.86),
-                    .init(color: Color.theatre.opacity(0.55), location: 1.0),
+                    .init(color: TheatreTheme.obsidian.opacity(0.45), location: 0.0),
+                    .init(color: .clear, location: 0.12),
+                    .init(color: .clear, location: 0.88),
+                    .init(color: TheatreTheme.obsidian.opacity(0.45), location: 1.0),
                 ],
                 startPoint: .leading,
                 endPoint: .trailing
@@ -106,36 +131,44 @@ struct AmbienceCoverWallView: View {
     }
 
     private var hudOverlay: some View {
-        let spotlight: AmbienceWallItem? = switch coordinator.wallStyle {
-        case .mosaic: coordinator.wallEngine.spotlightItem
-        case .gallery: coordinator.wallEngine.currentGalleryItem
-        }
+        let spotlight = activeSpotlightItem
 
         return VStack {
             Spacer()
-            HStack(alignment: .bottom, spacing: 36) {
+            HStack(alignment: .bottom, spacing: 40) {
                 if coordinator.preferences.coverWallShowTitles, let spotlight {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(spotlight.title)
-                            .font(.system(
-                                size: coordinator.wallStyle == .gallery ? 64 : 42,
-                                weight: .regular,
-                                design: .serif
-                            ))
-                            .foregroundStyle(Color.linen)
-                            .lineLimit(2)
-                            .shadow(color: .black.opacity(0.65), radius: 12, y: 4)
-                            .id(spotlight.id)
-                            .transition(.opacity)
+                    VStack(alignment: .leading, spacing: 10) {
+                        if coordinator.wallStyle == .gallery, let galleryLogo {
+                            Image(uiImage: galleryLogo)
+                                .resizable()
+                                .scaledToFit()
+                                .frame(maxWidth: 560, maxHeight: 130, alignment: .leading)
+                                .shadow(color: .black.opacity(0.75), radius: 18, y: 6)
+                                .id(spotlight.id)
+                                .transition(.opacity)
+                        } else {
+                            Text(spotlight.title)
+                                .font(.system(
+                                    size: coordinator.wallStyle == .gallery ? 66 : 44,
+                                    weight: .regular,
+                                    design: .serif
+                                ))
+                                .foregroundStyle(Color.linen)
+                                .lineLimit(2)
+                                .shadow(color: .black.opacity(0.75), radius: 16, y: 5)
+                                .id(spotlight.id)
+                                .transition(.opacity)
+                        }
+
                         if !spotlight.subtitle.isEmpty {
                             Text(spotlight.subtitle)
-                                .font(.title3.weight(.medium))
+                                .font(.system(size: 24, weight: .medium))
                                 .foregroundStyle(Color.amber.opacity(0.92))
-                                .shadow(color: .black.opacity(0.55), radius: 8, y: 2)
+                                .shadow(color: .black.opacity(0.65), radius: 10, y: 2)
                         }
                     }
                     .frame(maxWidth: 1080, alignment: .leading)
-                    .animation(.easeInOut(duration: 0.75), value: spotlight.id)
+                    .animation(.easeInOut(duration: 0.7), value: spotlight.id)
                 }
 
                 Spacer(minLength: 24)
@@ -144,22 +177,22 @@ struct AmbienceCoverWallView: View {
                     if coordinator.preferences.coverWallShowClock {
                         TimelineView(.periodic(from: .now, by: 30)) { context in
                             Text(context.date, format: .dateTime.hour().minute())
-                                .font(.system(size: 54, weight: .light, design: .rounded))
+                                .font(.system(size: 58, weight: .light, design: .rounded))
                                 .monospacedDigit()
                                 .foregroundStyle(Color.linen.opacity(0.92))
-                                .shadow(color: .black.opacity(0.65), radius: 12, y: 4)
+                                .shadow(color: .black.opacity(0.75), radius: 16, y: 4)
                         }
                     }
                     if showWakeHint {
                         Text("Press any button to return")
-                            .font(.callout)
-                            .foregroundStyle(Color.linen.opacity(0.62))
+                            .font(.system(size: 20, weight: .medium))
+                            .foregroundStyle(Color.linen.opacity(0.58))
                             .transition(.opacity)
                     }
                 }
             }
-            .padding(.horizontal, 74)
-            .padding(.bottom, 58)
+            .padding(.horizontal, 84)
+            .padding(.bottom, 52)
         }
     }
 
@@ -170,13 +203,6 @@ struct AmbienceCoverWallView: View {
             try? await Task.sleep(for: .milliseconds(Int64(stepSeconds * 1000)))
             guard !Task.isCancelled else { break }
 
-            if reduceMotion {
-                switch coordinator.wallStyle {
-                case .mosaic: _ = coordinator.wallEngine.advanceMosaicFlip()
-                case .gallery: _ = coordinator.wallEngine.advanceGallery()
-                }
-                continue
-            }
             withAnimation(.linear(duration: stepSeconds)) {
                 elapsedSeconds += stepSeconds
             }
@@ -184,7 +210,14 @@ struct AmbienceCoverWallView: View {
             switch coordinator.wallStyle {
             case .mosaic:
                 withAnimation(.easeInOut(duration: 1.05)) {
-                    _ = coordinator.wallEngine.advanceMosaicFlip()
+                    // Advance until a visible slot (0 ..< 12) flips so every tick visibly refreshes the 6×2 wall.
+                    for _ in 0 ..< 4 {
+                        if let flipped = coordinator.wallEngine.advanceMosaicFlip(),
+                           flipped < Self.visiblePosterCount
+                        {
+                            break
+                        }
+                    }
                 }
             case .gallery:
                 withAnimation(.easeInOut(duration: 1.4)) {
@@ -195,41 +228,43 @@ struct AmbienceCoverWallView: View {
     }
 }
 
-// MARK: - 5×3 3D Flipping Mosaic Grid
+// MARK: - True 6×2 (2:3 Cinema Poster Aspect Ratio) Wall
 
-private struct AmbienceMosaicWallView: View {
+private struct AmbiencePosterWallView: View {
     let tiles: [AmbienceWallTile]
-    let spotlightSlot: Int
+    let spotlightIndex: Int
     let jelly: Jelly
     let orbitOffset: CGSize
 
-    private let columns = Array(
-        repeating: GridItem(.flexible(), spacing: 18),
-        count: AmbienceWallEngine.columns
-    )
+    private let columnsCount = 6
+    private let rowsCount = 2
+    private let spacing: CGFloat = 26
 
     var body: some View {
         GeometryReader { proxy in
-            let insetX: CGFloat = 46
-            let insetY: CGFloat = 42
-            let totalHSpacing = CGFloat(AmbienceWallEngine.columns - 1) * 18
-            let totalVSpacing = CGFloat(AmbienceWallEngine.rows - 1) * 18
-            let cardWidth = max(120, (proxy.size.width - insetX * 2 - totalHSpacing) / CGFloat(AmbienceWallEngine.columns))
-            let cardHeight = max(120, (proxy.size.height - insetY * 2 - totalVSpacing) / CGFloat(AmbienceWallEngine.rows))
+            let availW = max(200, proxy.size.width - 132)
+            let availH = max(200, proxy.size.height - 156)
+            let maxCardH = (availH - spacing) / CGFloat(rowsCount)
+            let maxCardW = (availW - spacing * CGFloat(columnsCount - 1)) / CGFloat(columnsCount)
+            // Exact 2:3 cinema poster proportion without squashing or cropping sides.
+            let cardW = min(maxCardW, maxCardH * (2.0 / 3.0)).rounded(.down)
+            let cardH = (cardW * 1.5).rounded(.down)
 
-            LazyVGrid(columns: columns, spacing: 18) {
-                ForEach(tiles) { tile in
+            let gridColumns = Array(repeating: GridItem(.fixed(cardW), spacing: spacing), count: columnsCount)
+
+            LazyVGrid(columns: gridColumns, spacing: spacing) {
+                ForEach(tiles.indices, id: \.self) { index in
+                    let tile = tiles[index]
                     AmbienceFlipCard(
                         tile: tile,
-                        highlighted: tile.slotIndex == spotlightSlot,
+                        highlighted: index == spotlightIndex,
                         jelly: jelly
                     )
-                    .frame(width: cardWidth, height: cardHeight)
+                    .frame(width: cardW, height: cardH)
                 }
             }
-            .padding(.horizontal, insetX)
-            .padding(.vertical, insetY)
-            .offset(orbitOffset)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+            .offset(x: orbitOffset.width, y: orbitOffset.height - 18)
         }
     }
 }
@@ -241,9 +276,9 @@ private struct AmbienceFlipCard: View {
 
     var body: some View {
         AmbienceFlipContainer(angle: Double(tile.flipCount) * 180.0) {
-            AmbienceTileFace(item: tile.front, highlighted: highlighted && tile.showingFront, jelly: jelly)
+            AmbiencePosterFace(item: tile.front, highlighted: highlighted && tile.showingFront, jelly: jelly)
         } back: {
-            AmbienceTileFace(item: tile.back, highlighted: highlighted && !tile.showingFront, jelly: jelly)
+            AmbiencePosterFace(item: tile.back, highlighted: highlighted && !tile.showingFront, jelly: jelly)
         }
     }
 }
@@ -278,7 +313,7 @@ private struct AmbienceFlipContainer<Front: View, Back: View>: View, Animatable 
     }
 }
 
-private struct AmbienceTileFace: View {
+private struct AmbiencePosterFace: View {
     let item: AmbienceWallItem
     let highlighted: Bool
     let jelly: Jelly
@@ -290,10 +325,7 @@ private struct AmbienceTileFace: View {
             RoundedRectangle(cornerRadius: 18, style: .continuous)
                 .fill(
                     LinearGradient(
-                        colors: [
-                            Color(red: 0.08, green: 0.18, blue: 0.21),
-                            Color.theatre,
-                        ],
+                        colors: [TheatreTheme.elevated, TheatreTheme.obsidian],
                         startPoint: .topLeading,
                         endPoint: .bottomTrailing
                     )
@@ -306,33 +338,42 @@ private struct AmbienceTileFace: View {
                     .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
                     .clipped()
             } else {
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: 8) {
                     Spacer()
                     Text(item.title)
-                        .font(.system(size: 22, design: .serif))
-                        .foregroundStyle(Color.linen.opacity(0.82))
-                        .lineLimit(2)
+                        .font(.system(size: 24, design: .serif))
+                        .foregroundStyle(Color.linen.opacity(0.86))
+                        .lineLimit(3)
                     if !item.subtitle.isEmpty {
                         Text(item.subtitle)
-                            .font(.caption)
-                            .foregroundStyle(Color.amber.opacity(0.75))
+                            .font(.system(size: 18, weight: .medium))
+                            .foregroundStyle(Color.amber.opacity(0.8))
                     }
                 }
-                .padding(18)
+                .padding(20)
             }
         }
         .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 18, style: .continuous)
                 .strokeBorder(
-                    highlighted ? Color.amber.opacity(0.55) : Color.white.opacity(0.08),
-                    lineWidth: highlighted ? 2.5 : 1
+                    highlighted ? Color.amber.opacity(0.75) : Color.white.opacity(0.09),
+                    lineWidth: highlighted ? 3 : 1
                 )
         )
-        .shadow(color: .black.opacity(0.42), radius: 14, y: 6)
+        .shadow(
+            color: highlighted ? Color.amber.opacity(0.22) : Color.black.opacity(0.5),
+            radius: highlighted ? 22 : 14,
+            y: 8
+        )
         .task(id: item.id + "|" + item.artID) {
-            let url = jelly.image(item.artID, type: item.isPoster ? "Primary" : "Backdrop", width: 480)
-            let fetched = await Artwork.shared.fetch(url, profile: jelly.profile, maxWidth: 480)
+            // Prefer true 2:3 Primary poster art, falling back to artID (Backdrop/Primary) cleanly.
+            let primaryURL = jelly.image(item.id, type: "Primary", width: 420)
+            var fetched = await Artwork.shared.fetch(primaryURL, profile: jelly.profile, maxWidth: 420)
+            if fetched == nil, !Task.isCancelled {
+                let fallbackURL = jelly.image(item.artID, type: item.isPoster ? "Primary" : "Backdrop", width: 480)
+                fetched = await Artwork.shared.fetch(fallbackURL, profile: jelly.profile, maxWidth: 480)
+            }
             guard !Task.isCancelled else { return }
             withAnimation(.easeOut(duration: 0.35)) {
                 image = fetched
@@ -341,7 +382,7 @@ private struct AmbienceTileFace: View {
     }
 }
 
-// MARK: - Full-Bleed Cinema Gallery Mode
+// MARK: - Full-Bleed 16:9 Cinema Gallery Mode
 
 private struct AmbienceGalleryWallView: View {
     let item: AmbienceWallItem?
@@ -354,7 +395,7 @@ private struct AmbienceGalleryWallView: View {
     var body: some View {
         GeometryReader { proxy in
             ZStack {
-                EmptyStage()
+                TheatreTheme.obsidian
 
                 if let image {
                     Image(uiImage: image)
@@ -380,8 +421,8 @@ private struct AmbienceGalleryWallView: View {
                 image = nil
                 return
             }
-            let url = jelly.image(item.artID, type: item.isPoster ? "Primary" : "Backdrop", width: 1780)
-            let fetched = await Artwork.shared.fetch(url, profile: jelly.profile, maxWidth: 1780)
+            let url = jelly.image(item.artID, type: item.isPoster ? "Primary" : "Backdrop", width: 1920)
+            let fetched = await Artwork.shared.fetch(url, profile: jelly.profile, maxWidth: 1920)
             guard !Task.isCancelled else { return }
             kenBurnsExpanded = false
             withAnimation(.easeInOut(duration: 1.25)) {
@@ -434,7 +475,25 @@ struct AmbienceDismissCapture: UIViewRepresentable {
 
         override func didMoveToWindow() {
             super.didMoveToWindow()
+            claimFocus()
+        }
+
+        private func claimFocus() {
             setNeedsFocusUpdate()
+            Task { @MainActor [weak self] in
+                await Task.yield()
+                guard let self, let window = self.window else { return }
+                let system = UIFocusSystem.focusSystem(for: window)
+                system?.requestFocusUpdate(to: self)
+                system?.updateFocusIfNeeded()
+                try? await Task.sleep(for: .milliseconds(80))
+                guard !Task.isCancelled, !self.dismissed, let liveWindow = self.window else { return }
+                let liveSystem = UIFocusSystem.focusSystem(for: liveWindow)
+                if liveSystem?.focusedItem !== self {
+                    liveSystem?.requestFocusUpdate(to: self)
+                    liveSystem?.updateFocusIfNeeded()
+                }
+            }
         }
 
         override func accessibilityActivate() -> Bool {

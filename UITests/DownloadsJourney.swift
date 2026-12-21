@@ -29,17 +29,64 @@ final class DownloadsJourney: XCTestCase {
         }
         remote.press(.select)
         XCTAssertTrue(app.buttons["Storage"].waitForExistence(timeout: 8), app.debugDescription)
-        remote.press(.down)
         expectHeader()
         remote.press(.down)
-        expectFocus(app.buttons.matching(NSPredicate(format: "label CONTAINS 'Play'")).firstMatch)
+        expectFocus(app.buttons["download.ready"])
         #else
         throw XCTSkip("Downloads remote tests run only in the local tvOS simulator.")
         #endif
     }
 
+    private func capture(_ name: String) {
+        let photo = XCTAttachment(screenshot: app.screenshot())
+        photo.name = name
+        photo.lifetime = .keepAlways
+        add(photo)
+    }
+
+    func testFindSeasonAndBackToTheSameResult() throws {
+        #if targetEnvironment(simulator)
+        continueAfterFailure = false
+        app.launchEnvironment = ["FOYER_FIXTURE": "1"]
+        app.launch()
+        expectFocus(app.buttons["Tonight"])
+        XCTAssertTrue(app.buttons["film.film"].waitForExistence(timeout: 8), app.debugDescription)
+        remote.press(.down)
+        expectFocus(app.buttons["film.film"])
+        remote.press(.right)
+        expectFocus(app.buttons["Find"])
+        remote.press(.down)
+        let result = app.buttons["find.title.sample"]
+        XCTAssertTrue(result.waitForExistence(timeout: 8), app.debugDescription)
+        if !result.hasFocus { remote.press(.down) }
+        expectFocus(result)
+        capture("Find results")
+        remote.press(.select)
+        let review = app.buttons["Review storage"]
+        XCTAssertTrue(review.waitForExistence(timeout: 7), app.debugDescription)
+        XCTAssertFalse(app.buttons["Choose a season"].exists)
+        XCTAssertTrue(app.staticTexts["389 episodes"].waitForExistence(timeout: 4))
+        capture("One season")
+        remote.press(.menu)
+        expectFocus(result)
+        remote.press(.right)
+        expectFocus(app.buttons["Library"])
+        remote.press(.down)
+        expectFocus(app.buttons["Movies"])
+        remote.press(.select)
+        XCTAssertTrue(app.buttons["film.film"].waitForExistence(timeout: 8), app.debugDescription)
+        remote.press(.menu)
+        expectFocus(app.buttons["Movies"])
+        remote.press(.left)
+        expectFocus(app.buttons["Find"])
+        #else
+        throw XCTSkip("Local TV fixture only")
+        #endif
+    }
+
     func testUpToControlsAndBackFromStorage() throws {
         try enterDownloads()
+        capture("Downloads")
         remote.press(.up)
         expectHeader()
         if app.buttons["Storage"].hasFocus { remote.press(.right) }
@@ -49,6 +96,7 @@ final class DownloadsJourney: XCTestCase {
         expectFocus(app.buttons["Storage"])
         remote.press(.select)
         XCTAssertTrue(app.buttons["Refresh inventory"].waitForExistence(timeout: 5))
+        capture("Storage")
         remote.press(.menu)
         expectFocus(app.buttons["Storage"])
         remote.press(.up)

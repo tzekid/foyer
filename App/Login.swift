@@ -27,13 +27,18 @@ struct Login: View {
     var body: some View {
         ZStack {
             EmptyStage()
-            HStack(spacing: 100) {
+            HStack(spacing: 92) {
                 VStack(alignment: .leading, spacing: 30) {
                     Marque()
-                    Text(code == nil ? "Settle in." : "One last step.").font(.system(size: 108, weight: .medium, design: .serif))
-                    Text(code == nil ? "Your library, the next episode and what’s arriving tonight." :
-                        "In your signed-in Jellyfin app, open your profile, choose Quick Connect and enter this code.")
-                        .font(.title3).foregroundStyle(.white.opacity(0.82))
+                    Text(code == nil ? (house.profiles.isEmpty ? "Connect to Jellyfin" : "Who’s watching?") : "Enter this code in Jellyfin")
+                        .font(.system(size: 87, weight: .medium, design: .serif))
+                        .lineLimit(3).minimumScaleFactor(0.8)
+                    Text(code == nil
+                         ? (house.profiles.isEmpty ? "Use the same server address you use on your phone or computer." :
+                            "Choose a profile or sign in to another server.")
+                         : "On your phone or computer, open Jellyfin, choose your profile, then Quick Connect.")
+                        .font(.system(size: 31)).foregroundStyle(.white.opacity(0.82))
+                        .lineSpacing(5)
                     if let s = errorText { Text(s).foregroundStyle(Color.amber).font(.body) }
                 }.frame(width: 740, alignment: .leading)
                 VStack(alignment: .leading, spacing: 22) {
@@ -94,7 +99,9 @@ struct Login: View {
                                     }
                                 }
                             }
-                            Button("Use a username and password") { manual = true }
+                            Button { manual = true } label: {
+                                Label("Username and password", systemImage: "person.crop.circle")
+                            }
                             if discovered.isEmpty {
                                 Button(finding ? "Looking nearby…" : "Find nearby servers") { discover() }.disabled(finding)
                             } else {
@@ -103,7 +110,7 @@ struct Login: View {
                             }
                         }
                     }
-                }.frame(width: 680).buttonStyle(FoyerButton())
+                }.frame(width: 690).buttonStyle(TheatreRowButtonStyle())
             }
         }.onDisappear { cancel() }
             .task(id: address) {

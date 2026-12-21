@@ -105,7 +105,10 @@ class Fixture(BaseHTTPRequestHandler):
             if loc.path == "/Users/Me":
                 return self.reply({"Id": "viewer", "Name": "Settings"})
             if loc.path in {"/UserItems/Resume", "/Shows/NextUp", "/Items"}:
-                return self.reply({"Items": [], "TotalRecordCount": 0, "StartIndex": 0})
+                data = []
+                if loc.path == "/Items" and "Movie" in parse_qs(loc.query).get("includeItemTypes", []):
+                    data = [dict(Id="film", Name="Night Ferry", Type="Movie", ProductionYear=2025)]
+                return self.reply({"Items": data, "TotalRecordCount": len(data), "StartIndex": 0})
             if loc.path == "/Items/Filters2":
                 return self.reply({"Genres": []})
         downloads = self.command == "GET" and auth == "FoyerTV downloads"
@@ -140,6 +143,8 @@ class Fixture(BaseHTTPRequestHandler):
                 self.title
                 | {"id": "expired", "releases": [self.title["releases"][0] | {"selection": "replacement"}]}
             )
+        if downloads and endpoint == "catalog":
+            return self.reply({"movies": [self.title]})
         if endpoint == "catalog" and params.get("q") == ["sample"]:
             Fixture.freed = Fixture.accepted = False
             return self.reply({"movies": [self.title]})
@@ -172,7 +177,7 @@ class Fixture(BaseHTTPRequestHandler):
                     can_cancel_downloads=True,
                     watch_downloads_enabled=True,
                     available_gb=30.3,
-                    downloadable_gb=19.6 if self.freed else 15.5,
+                    downloadable_gb=19.6 if self.freed and not downloads else 15.5,
                     reserved_pending_bytes=0,
                 )
             )

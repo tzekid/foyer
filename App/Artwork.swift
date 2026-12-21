@@ -3,45 +3,13 @@ import ImageIO
 
 struct EmptyStage: View {
     var body: some View {
-        GeometryReader { space in
-            let w = space.size.width, h = space.size.height
-            ZStack {
-                LinearGradient(
-                    colors: [.init(red: 0.09, green: 0.25, blue: 0.31), .init(red: 0.32, green: 0.51, blue: 0.52), .init(
-                        red: 0.95,
-                        green: 0.60,
-                        blue: 0.39
-                    ), .theatre],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-                Circle().fill(LinearGradient(colors: [.linen, .amber], startPoint: .top, endPoint: .bottom))
-                    .frame(width: 0.24 * w).position(
-                        x: 0.77 * w,
-                        y: 0.42 * h
-                    )
-                Canvas { c, _ in
-                    for n in 0 ..< 4 {
-                        let j = Double(n)
-                        var p = Path()
-                        p.move(to: CGPoint(x: 0, y: h))
-                        for i in 0 ... 68 {
-                            let x = Double(i) / 68.0
-                            let y = 0.51 + 0.086 * j + 0.085 * sin(10 * x + j) + 0.026 * sin(31 * x + j * 1.1) + 0.012 *
-                                cos(144 * x)
-                            p.addLine(to: CGPoint(x: w * x, y: h * y))
-                        }
-                        p.addLine(to: CGPoint(x: w, y: h))
-                        p.closeSubpath()
-                        c.fill(p, with: .color(.theatre.opacity(0.26 + 0.19 * j)))
-                    }
-                }
-            }
-        }.ignoresSafeArea().overlay(LinearGradient(
-            colors: [.theatre, .theatre.opacity(0.9), .clear],
-            startPoint: .leading,
-            endPoint: .trailing
-        ).ignoresSafeArea())
+        ZStack {
+            TheatreTheme.obsidian
+            RadialGradient(colors: [Color(red: 0.12, green: 0.26, blue: 0.29), .clear],
+                           center: .init(x: 0.12, y: 0.24), startRadius: 0, endRadius: 1070)
+            RadialGradient(colors: [Color.amber.opacity(0.13), .clear],
+                           center: .init(x: 1.0, y: 1.15), startRadius: 0, endRadius: 830)
+        }.ignoresSafeArea().accessibilityHidden(true)
     }
 }
 
@@ -104,6 +72,7 @@ actor Artwork {
 struct Backdrop: View {
     let item: Film?
     let jelly: Jelly
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var art: UIImage?
     var body: some View {
         GeometryReader { s in
@@ -133,14 +102,15 @@ struct Backdrop: View {
             .task(id: item?.art) {
                 guard let item, let id = item.art else { art = nil
                     return }
-                try? await Task.sleep(for: .milliseconds(130))
+                if art != nil { try? await Task.sleep(for: .milliseconds(100)) }
                 guard !Task.isCancelled else { return }
                 let img = await Artwork.shared.fetch(
-                    jelly.image(id, type: item.poster ? "Primary" : "Backdrop", width: 1780),
+                    jelly.image(id, type: item.poster ? "Primary" : "Backdrop", width: 1780,
+                                tag: item.artTags[item.poster ? "Primary" : "Backdrop"]),
                     profile: jelly.profile
                 )
                 guard !Task.isCancelled else { return }
-                withAnimation(.easeOut(duration: 0.25)) { art = img }
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.23)) { art = img }
             }
     }
 }

@@ -10,29 +10,61 @@ struct Release: Decodable, Sendable, Identifiable {
     let freeleech: Bool?
     let profile: Format?
     var id: String { selection }
-    struct Format: Decodable, Sendable { let label, source, codec: String?
+    struct Format: Decodable, Sendable { let label, source, codec, resolution: String?
         let hdr: Bool? }
 
+    var coverage: String? {
+        guard let season_group else { return scope?.isEmpty == false ? scope : nil }
+        let label = season_group == "0" ? "Specials" : season_group == "boxset" ? "Box set" : "Season " + season_group
+        guard let scope, !scope.isEmpty, scope != "Season 0" else { return label }
+        return scope.hasPrefix("Episode ") ? label + " · " + scope : scope
+    }
+
+    var format: String {
+        [profile?.label ?? profile?.resolution, profile?.hdr == true ? "HDR" : nil,
+         profile?.source, profile?.codec].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+
+    var peers: String {
+        [freeleech == true ? "Freeleech" : nil, "\(seeders) " + (seeders == 1 ? "seed" : "seeds")]
+            .compactMap { $0 }.joined(separator: " · ")
+    }
+
     var subtitle: String {
-        [
-            scope,
-            profile?.label,
-            profile?.source,
-            profile?.codec,
-            profile?.hdr == true ? "HDR" : nil,
-            freeleech == true ? "Freeleech" : nil,
-            "\(seeders) seeds"
-        ].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+        [coverage, format, peers].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
     }
 }
 
 struct CatalogTitle: Decodable, Sendable, Identifiable {
+    struct Rating: Decodable, Sendable {
+        let source: String
+        let value, scale: Double
+    }
+
     let id, title, media_type: String
     let year: Int?
     let imdb: String?
     let overview: String?
     let releases: [Release]
     let available: ItemRef?
+    let poster, certificate, directors, cast, genre: String?
+    let runtime_minutes: Int?
+    let ratings: [Rating]?
+
+    var groups: [String] {
+        func order(_ key: String) -> Int {
+            if key == "0" { return Int.max - 1 }
+            return Int(key) ?? Int.max
+        }
+        return Set(releases.compactMap(\.season_group)).sorted { order($0) < order($1) }
+    }
+
+    func includes(_ selected: Release) -> Bool {
+        releases.contains {
+            $0.selection == selected.selection && $0.season_group == selected.season_group &&
+            $0.release == selected.release && $0.size_gb == selected.size_gb && $0.seeders > 0
+        }
+    }
 }
 
 struct CatalogPage: Decodable, Sendable {
@@ -40,9 +72,19 @@ struct CatalogPage: Decodable, Sendable {
     let next_cursor: String?
 
     func appending(_ page: CatalogPage) -> CatalogPage {
-        var seen = Set(movies.map(\.id))
-        return CatalogPage(movies: movies + page.movies.filter { seen.insert($0.id).inserted },
-                           next_cursor: next_cursor == page.next_cursor ? nil : page.next_cursor)
+        // Pages can add releases to a previously returned title. Keep its position.
+        var merged = movies
+        var positions = [String: Int]()
+        for (index, item) in merged.enumerated() { positions[item.id] = index }
+        for item in page.movies {
+            if let index = positions[item.id] {
+                merged[index] = item
+            } else {
+                positions[item.id] = merged.count
+                merged.append(item)
+            }
+        }
+        return CatalogPage(movies: merged, next_cursor: next_cursor == page.next_cursor ? nil : page.next_cursor)
     }
 }
 
@@ -51,8 +93,22 @@ enum SelectionIssue: Error {
 }
 
 struct ReleaseContents: Decodable, Sendable {
-    let episode_count, file_count: Int?
+    struct Episode: Decodable, Sendable {
+        let season, year: Int?
+        let numbers: [Int]
+        let title: String
+    }
+    let episode_count, video_count, file_count: Int?
     let resolution, synopsis: String?
+    let formats: [String]?
+    let episodes: [Episode]?
+
+    var countLabel: String? {
+        if let n = episode_count, n > 0 { return "\(n) " + (n == 1 ? "episode" : "episodes") }
+        if let n = video_count, n > 0 { return "\(n) " + (n == 1 ? "video" : "videos") }
+        if let n = file_count, n > 0 { return "\(n) " + (n == 1 ? "file" : "files") }
+        return nil
+    }
 }
 
 struct Job: Decodable, Sendable, Identifiable {
@@ -179,7 +235,9 @@ actor FileList {
             switch (response as? HTTPURLResponse)?.statusCode {
             case 401: throw Failure("Sign in again to use this service.")
             case 403: throw Failure("This profile does not have permission.")
-            case 404, 410: throw Failure("This selection has expired. Find the title again.")
+            case 404, 410:
+                if route == "movie" { throw SelectionIssue.changed }
+                throw Failure("This selection has expired. Find the title again.")
             case 409: throw Failure("The selection or stored files changed. Review them again.")
             case 400: throw Failure("Check the selected version, available space and seeders.")
             default: throw Failure("The server is unavailable. Check Downloads before retrying.")
@@ -211,10 +269,11 @@ actor FileList {
         do {
             title = try await details(id)
             capacity = try await jobs()
-        } catch { throw SelectionIssue.unavailable }
-        guard title.id == id, let current = title.releases.first(where: { $0.selection == r.selection }),
-              current.season_group == r.season_group, current.release == r.release, current.size_gb == r.size_gb,
-              current.seeders > 0, (!watch || capacity.watch_downloads_enabled) else { throw SelectionIssue.changed }
+        } catch SelectionIssue.changed { throw SelectionIssue.changed }
+          catch { throw SelectionIssue.unavailable }
+        guard title.id == id, title.includes(r), !watch || capacity.watch_downloads_enabled else {
+            throw SelectionIssue.changed
+        }
         guard r.size_gb <= capacity.downloadable_gb else { throw SelectionIssue.insufficient }
         try Task.checkCancellation()
         var b: [String: Any] = ["movie": id, "selection": r.selection, "confirmed": true, "watch": watch]

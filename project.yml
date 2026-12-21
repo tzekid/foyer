@@ -22,8 +22,8 @@ settings:
     SWIFT_STRICT_CONCURRENCY: complete
     CODE_SIGN_STYLE: Automatic
     EXCLUDED_ARCHS[sdk=appletvsimulator*]: x86_64
-    MARKETING_VERSION: '0.2.1'
-    CURRENT_PROJECT_VERSION: '3'
+    MARKETING_VERSION: '0.3.0'
+    CURRENT_PROJECT_VERSION: '4'
     GENERATE_INFOPLIST_FILE: YES
 schemes:
   FoyerDownloads:
@@ -33,7 +33,7 @@ schemes:
     test:
       targets:
         - name: FoyerUITests
-          selectedTests: [DownloadsJourney]
+          selectedTests: [DownloadsJourney, Journey]
 targets:
   Foyer:
     type: application

@@ -1,352 +1,421 @@
 import SwiftUI
 
-struct Discover: View {
-    @Environment(Room.self) var room
-    @State private var term = ""
-    @State private var history: [String] = []
-    var historyKey: String { "recent.search." + room.jelly.profile.id }
-    @State private var local: [Film] = []
-    @State private var page: CatalogPage?
-    @State private var filters = [String: String]()
-    @State private var requests = false
-    @State private var failure: String?
-    @State private var remoteError: String?
-    @State private var chosen: CatalogTitle?
-    @State private var loading = false
-    @State private var more = false
-    @State private var again = 0
-    var identity: String {
-        [term, filters.keys.sorted().map { filters[$0] ?? "" }.joined(separator: "|"), String(again)].joined(separator: "/") }
+struct FindCriteria: Equatable {
+    let query: String
+    let filters: [String: String]
+}
 
-    var linked: Bool { room.privateTools }
-    var body: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            HStack(spacing: 18) {
-                TextField("Search films and series", text: $term).accessibilityIdentifier("find").autocorrectionDisabled()
-                    .frame(maxWidth: 630).onSubmit { remember() }
-                if linked {
-                    filter("Media", "media", [("Movies", "movie"), ("Series", "series")])
-                    filter("Quality", "quality", [("4K", "2160p"), ("1080p", "1080p"), ("720p or less", "small")])
-                    filter("Size", "size", [("5 GB", "5"), ("15 GB", "15"), ("30 GB", "30")])
-                    filter("Sort", "sort", [("Smallest", "smallest"), ("Seeds", "seeds"), ("Recent", "recent"), ("Year", "year")])
-                    Menu("More") {
-                        Button(filters["free"] == nil ? "Freeleech only" : "Any ratio") {
-                            filters["free"] = filters["free"] == nil ? "1" : nil }
-                        Button(filters["new"] == nil ? "Missing titles only" : "Include library") {
-                            filters["new"] = filters["new"] == nil ? "1" : nil }
-                        Button("Clear filters") { filters = [:] }
-                    }
-                }
-                if !room.restricted && room.desk.connected { Button("Seerr") { requests = true }.buttonStyle(FoyerButton()) }
-            }.focusSection()
-            if term.isEmpty, !history.isEmpty, !room.restricted {
-                HStack(spacing: 17) {
-                    Text("Recent").font(.caption).foregroundStyle(Color.amber)
-                    ForEach(history.prefix(4),id:\.self) { value in
-                        Button { term = value } label: { Text(value).lineLimit(1) }.frame(maxWidth: 300)
-                    }
-                    Button("Clear") { history = []; UserDefaults.standard.removeObject(forKey:historyKey) }
-                }.buttonStyle(FoyerButton()).focusSection()
-            }
-            HStack(alignment: .top, spacing: 54) {
-                VStack(alignment: .leading) {
-                    Text(term.isEmpty ? "Recently added" : "In your library").font(.title2)
-                    if let failure { Text(failure) }
-                    ScrollView {
-                        LazyVStack(spacing: 15) {
-                            ForEach(local) { f in FilmRow(item: f) { remember(); room.open(f) }.onPlayPauseCommand { remember(); room.play(f) }}
-                            if !loading && local.isEmpty { Text("No matches in your library.") }
-                        }.padding(17)
-                    }
-                }.frame(maxWidth: linked ? 730 : .infinity).focusSection()
-                if linked {
-                    VStack(alignment: .leading) {
-                        HStack { Text("FileList").font(.title2)
-                            if loading { ProgressView() }}
-                        if let remoteError { Text(remoteError)
-                            Button("Try again") { again += 1 }.buttonStyle(FoyerButton()) }
-                        ScrollView {
-                            LazyVStack(spacing: 14) {
-                                ForEach(page?.movies ?? []) { item in
-                                    Button { remember(); chosen = item } label: {
-                                        VStack(alignment: .leading, spacing: 6) {
-                                            Text(item.title).font(.system(size: 34, weight: .semibold)).lineLimit(1)
-                                            Text([
-                                                item.year.map(String.init),
-                                                item.media_type == "series" ? "Series" : "Film",
-                                                item.available == nil ? nil : "Library match",
-                                                String(item.releases.count) + " versions",
-                                                item.releases.map(\.size_gb).min().map { "From " + gigabytes($0) }
-                                            ].compactMap { $0 }.joined(separator: " · ")).font(.caption).lineLimit(1)
-                                        }.frame(maxWidth: .infinity, alignment: .leading)
-                                    }.buttonStyle(FoyerButton())
-                                }
-                                if
-                                    let cursor = page?
-                                        .next_cursor {
-                                    Button(more ? "Loading…" : "More releases") { Task { await loadMore(cursor) }}.disabled(more)
-                                        .buttonStyle(FoyerButton()) } else if !loading && page?.movies.isEmpty == true { Text("No matching releases.") }
-                            }.padding(18)
-                        }
-                    }.frame(maxWidth: .infinity).focusSection()
-                }
-            }
+// Owned by the room, so leaving Find and coming back keeps the search and pages on this profile.
+@MainActor @Observable
+final class FindSession {
+    var term = ""
+    var filters = [String: String]()
+    var history = [String]()
+    var currentID: String?
+    var local = [Film]()
+    var page: CatalogPage?
+    var previews = [String: CatalogTitle]()
+    var localFailure: String?
+    var catalogFailure: String?
+    var pageFailure: String?
+    var localKey: String?
+    var pageKey: FindCriteria?
+    var more = false
+    var needsRefresh = false
+    var query: String { term.trimmingCharacters(in: .whitespacesAndNewlines) }
+    var criteria: FindCriteria { FindCriteria(query: query, filters: filters) }
+
+    var results: [CatalogTitle] {
+        let values = page?.movies ?? []
+        guard filters["sort"] == "year" else { return values }
+        return values.sorted { ($0.year ?? 0) > ($1.year ?? 0) }
+    }
+
+    func libraryMatch(_ title: CatalogTitle) -> Film? {
+        guard localKey == query else { return nil }
+        if let id = title.available?.id, let match = local.first(where: { $0.id == id }) { return match }
+        guard let imdb = title.imdb, !imdb.isEmpty else { return nil }
+        let matches = local.filter {
+            $0.imdb == imdb && $0.type == (title.media_type == "series" ? .series : .movie)
         }
-        .onAppear { if !room.restricted { history = UserDefaults.standard.stringArray(forKey:historyKey) ?? [] } }
-        .task(id: identity) { await search() }
-        .navigationDestination(isPresented: $requests) { Requests(term: term) }
-        .navigationDestination(item: $chosen) { v in Versions(initial: v) }
+        return matches.count == 1 ? matches.first : nil
     }
 
-    func filter(_ label: String, _ key: String, _ choices: [(String, String)]) -> some View {
-        Menu(choices.first { $0.1 == filters[key] }?.0 ?? label) {
-            Button("Default") { filters[key] = nil }
-            ForEach(choices.indices, id: \.self) { i in Button(choices[i].0) { filters[key] = choices[i].1 }}
-        }
-    }
-
-    func remember() {
-        let q = term.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !room.restricted,!q.isEmpty,q.count <= 120 else { return }
-        history = Array(([q] + history.filter { $0.caseInsensitiveCompare(q) != .orderedSame }).prefix(4))
-        UserDefaults.standard.set(history,forKey:historyKey)
-    }
-
-    func search() async {
-        loading = true
-        failure = nil
-        remoteError = nil
-        page = nil
+    func loadLibrary(_ jelly: Jelly, linked: Bool) async {
+        let key = query
+        guard key != localKey else { return }
+        localKey = nil
+        localFailure = nil
         local = []
-        let query = term.trimmingCharacters(in: .whitespacesAndNewlines)
-        try? await Task.sleep(for: .milliseconds(480))
-        guard !Task.isCancelled else { return }
-        do { let result = try await room.jelly.library(.movies, query: query, limit: 65)
-            try Task.checkCancellation()
-            local = result } catch { if !Task.isCancelled { failure = explain(error) }}
-        if linked && !Task.isCancelled {
-            do { let result = try await room.downloads.api.catalog(query, filters: filters)
-                try Task.checkCancellation()
-                page = result } catch { if !Task.isCancelled { remoteError = explain(error) }}
-        }
-        if !Task.isCancelled { loading = false }
-    }
-
-    func loadMore(_ cursor: String) async {
-        more = true
-        defer { more = false }
+        guard !key.isEmpty || !linked else { localKey = key; return }
         do {
-            let value = try await room.downloads.api.catalog("", cursor: cursor)
-            if page?.next_cursor == cursor { page = page?.appending(value) }
-        } catch { remoteError = explain(error) }
+            if !key.isEmpty { try await Task.sleep(for: .milliseconds(210)) }
+            let items = try await jelly.library(.movies, query: key, limit: 65)
+            guard !Task.isCancelled, key == query else { return }
+            local = items
+            localKey = key
+        } catch {
+            if !Task.isCancelled, key == query { localFailure = explain(error) }
+        }
+    }
+
+    func loadCatalog(_ api: FileList) async {
+        let key = criteria
+        guard key != pageKey || needsRefresh else { return }
+        needsRefresh = false
+        pageKey = nil
+        page = nil
+        previews.removeAll()
+        currentID = nil
+        catalogFailure = nil
+        pageFailure = nil
+        more = false
+        do {
+            if !key.query.isEmpty { try await Task.sleep(for: .milliseconds(390)) }
+            let result = try await api.catalog(key.query, filters: key.filters)
+            guard !Task.isCancelled, key == criteria else { return }
+            page = result
+            pageKey = key
+        } catch {
+            if !Task.isCancelled, key == criteria { catalogFailure = explain(error) }
+        }
+    }
+
+    func loadMore(_ api: FileList, cursor: String) async -> String? {
+        let key = criteria
+        guard !more, key == pageKey, let old = page, old.next_cursor == cursor else { return nil }
+        more = true
+        pageFailure = nil
+        defer { if key == pageKey { more = false } }
+        do {
+            let next = try await api.catalog("", cursor: cursor)
+            guard key == criteria, key == pageKey, cursor == page?.next_cursor else { return nil }
+            let updated = old.appending(next)
+            page = updated
+            previews.removeAll()
+            return updated.movies.dropFirst(old.movies.count).first?.id
+        } catch {
+            if key == criteria, cursor == page?.next_cursor { pageFailure = explain(error) }
+            return nil
+        }
+    }
+
+    func preview(_ item: CatalogTitle, api: FileList) async {
+        guard previews[item.id] == nil else { return }
+        do {
+            try await Task.sleep(for: .milliseconds(350))
+            let value = try await api.details(item.id)
+            guard !Task.isCancelled, item.id == value.id, pageKey == criteria else { return }
+            previews[item.id] = value
+        } catch {
+            // A missing synopsis or poster must leave the catalog row actionable.
+        }
     }
 }
 
-extension CatalogTitle: Hashable {
-    static func == (a: Self, b: Self) -> Bool { a.id == b.id }
-    func hash(into h: inout Hasher) { h.combine(id) }
-}
+struct Discover: View {
+    private enum Target: Hashable {
+        case search, library(String), title(String), more
+    }
 
-struct Versions: View {
-    @Environment(Room.self) var room
-    let initial: CatalogTitle
-    @State var details: CatalogTitle?
-    @State var selection: Release?
-    @State var failed: String?
-    @State var season = ""
-    var title: CatalogTitle { details ?? initial }
+    @Environment(Room.self) private var room
+    @Environment(\.sectionStep) private var sectionStep
+    @Environment(\.sectionEntry) private var sectionEntry
+    @FocusState private var focus: Target?
+    @State private var restore: Target?
+    @State private var requests = false
+    @State private var chosen: CatalogTitle?
+    private var find: FindSession { room.find }
+    private var linked: Bool { room.privateTools }
+    private var historyKey: String { "recent.search." + room.jelly.profile.id }
+
     var body: some View {
-        ZStack {
-            EmptyStage()
-            HStack(spacing: 64) {
-                VStack(alignment: .leading, spacing: 20) {
-                    Text("FileList").foregroundStyle(Color.amber)
-                    Text(title.title).font(.system(size: 68, design: .serif)).lineLimit(3)
-                    Text(title.overview ?? "").font(.body).lineLimit(7)
-                    if
-                        let info = room.downloads
-                            .state { Text(gigabytes(info.downloadable_gb) + " available").foregroundStyle(Color.sea) }
-                    if let id = title.available?.id ?? initial.available?.id {
-                        Button("Open library match") { Task { await room.byID(id) }}.buttonStyle(FoyerButton())
-                    }
-                    if let failed { Text(failed) }
-                }.frame(width: 700, alignment: .leading)
-                VStack(alignment: .leading) {
-                    let groups = Array(Set(title.releases.compactMap(\.season_group)))
-                        .sorted { ($0 as NSString).localizedStandardCompare($1) == .orderedAscending }
-                    if !groups.isEmpty {
-                        Menu(season.isEmpty ? "Choose a season" : seasonLabel(season)) {
-                            ForEach(groups, id: \.self) { s in Button(seasonLabel(s)) { season = s }}
-                        }
-                    } else { Text("Choose a version").font(.title2) }
+        VStack(alignment: .leading, spacing: 18) {
+            controls
+            if find.query.isEmpty, !find.history.isEmpty, !room.restricted { recent }
+            if !linked || !find.query.isEmpty { library }
+            if linked { catalog }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .padding(.horizontal, 22)
+        .onAppear {
+            if !room.restricted {
+                find.history = UserDefaults.standard.stringArray(forKey: historyKey) ?? []
+            }
+            if let restore {
+                focus = find.needsRefresh ? .search : restore
+                self.restore = nil
+            }
+        }
+        .task(id: find.query) { await find.loadLibrary(room.jelly, linked: linked) }
+        .task(id: find.criteria) { if linked { await find.loadCatalog(room.downloads.api) } }
+        .onChange(of: sectionEntry) { _, _ in focus = .search }
+        .onChange(of: focus) { _, target in
+            if case let .title(id) = target { find.currentID = id }
+        }
+        .navigationDestination(isPresented: $requests) { Requests(term: find.query) }
+        .navigationDestination(item: $chosen) { Versions(initial: $0) }
+    }
+
+    private var controls: some View {
+        @Bindable var model = find
+        return HStack(spacing: 24) {
+            TextField(linked ? "Search your library and FileList" : "Search movies and series", text: $model.term)
+                .accessibilityIdentifier("find").autocorrectionDisabled().submitLabel(.search)
+                .frame(maxWidth: linked ? .infinity : 1040)
+                .focused($focus, equals: .search).onSubmit { remember() }
+            if !find.term.isEmpty {
+                Button("Clear") { find.term = ""; focus = .search }
+                    .buttonStyle(TheatreGlassButtonStyle())
+            }
+            if linked { FindFilters(filters: $model.filters) }
+            if !room.restricted && room.desk.connected {
+                Button("Request via Seerr") { remember(); requests = true }
+                    .buttonStyle(TheatreGlassButtonStyle())
+            }
+        }.frame(maxWidth: .infinity, alignment: .leading).focusSection()
+    }
+
+    private var recent: some View {
+        HStack(spacing: 18) {
+            Text("Recent searches").font(.caption).foregroundStyle(TheatreTheme.secondaryText)
+            ForEach(find.history.prefix(4), id: \.self) { value in
+                Button { find.term = value; focus = .search } label: {
+                    Text(value).lineLimit(1).frame(maxWidth: 232)
+                }
+            }
+            Button("Clear history") {
+                find.history = []
+                UserDefaults.standard.removeObject(forKey: historyKey)
+                focus = .search
+            }
+        }.buttonStyle(TheatreGlassButtonStyle(compact: true)).focusSection()
+    }
+
+    @ViewBuilder private var library: some View {
+        if let message = find.localFailure {
+            HStack {
+                Text(message).font(.caption)
+                Button("Retry library") { Task { await find.loadLibrary(room.jelly, linked: linked) } }
+                    .buttonStyle(TheatreGlassButtonStyle(compact: true))
+            }
+        } else if find.localKey != find.query {
+            ProgressView("Searching library…").font(.caption)
+        } else if find.local.isEmpty {
+            Text(find.query.isEmpty ? "Search by movie or series title." : "No matches in your library.")
+                .font(.caption).foregroundStyle(TheatreTheme.secondaryText)
+        } else {
+            VStack(alignment: .leading, spacing: 4) {
+                TheatreSectionHeader(title: find.query.isEmpty ? "Movies in your library" : "In your library")
+                if linked {
+                    ScrollView(.horizontal) {
+                        LazyHStack(spacing: 28) {
+                            ForEach(find.local) { item in libraryTile(item) }
+                        }.padding(.horizontal, 16).padding(.vertical, 12)
+                    }.frame(height: 168).scrollIndicators(.hidden).focusSection()
+                } else {
                     ScrollView {
-                        LazyVStack(spacing: 14) {
-                            ForEach(title.releases.filter { groups.isEmpty || $0.season_group == season }) { r in
-                                Button { selection = r } label: {
-                                    VStack(alignment: .leading, spacing: 8) {
-                                        Text(r.release).lineLimit(2).font(.system(size: 27, weight: .semibold))
-                                        Text(gigabytes(r.size_gb) + " · " + r.subtitle).font(.system(size: 24))
-                                    }.frame(maxWidth: .infinity, alignment: .leading)
-                                }.buttonStyle(FoyerButton())
-                            }
-                        }.padding(19)
+                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 30), count: 6), spacing: 38) {
+                            ForEach(find.local) { item in libraryTile(item) }
+                        }.padding(18)
+                    }.focusSection()
+                }
+            }
+        }
+    }
+
+    private func libraryTile(_ item: Film) -> some View {
+        Button {
+            remember()
+            restore = .library(item.id)
+            room.open(item)
+        } label: {
+            if linked {
+                HStack(spacing: 20) {
+                    PosterTile(film: item, jelly: room.jelly, width: 96)
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(item.title).font(.system(size: 28, weight: .semibold)).lineLimit(2)
+                        Text(item.summary).font(.system(size: 23)).foregroundStyle(TheatreTheme.secondaryText).lineLimit(2)
+                    }.frame(width: 335, alignment: .leading)
+                }.padding(.trailing, 20).background(TheatreTheme.surface, in: RoundedRectangle(cornerRadius: 16))
+            } else {
+                PosterCell(film: item, jelly: room.jelly, width: 231)
+            }
+        }
+        .buttonStyle(ArtFocus(caption: !linked)).focused($focus, equals: .library(item.id))
+        .onPlayPauseCommand { remember(); room.play(item) }
+        .accessibilityIdentifier("find.library." + item.id)
+    }
+
+    private var catalog: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack {
+                TheatreSectionHeader(title: find.query.isEmpty && find.filters["sort"] == nil
+                                     ? "New on FileList" : "Download from FileList")
+                if !find.filters.isEmpty {
+                    Text(FindFilters.summary(find.filters)).font(.caption).lineLimit(1)
+                        .foregroundStyle(Color.amber).layoutPriority(1)
+                }
+            }
+            if let message = find.catalogFailure {
+                HStack(spacing: 30) {
+                    Text(message).font(.body)
+                    Button("Retry FileList") { Task { await find.loadCatalog(room.downloads.api) } }
+                        .buttonStyle(TheatreGlassButtonStyle())
+                }
+            } else if find.pageKey != find.criteria {
+                ProgressView("Loading FileList…").padding(.top, 28)
+            } else if find.page?.movies.isEmpty == true && find.page?.next_cursor == nil {
+                HStack(spacing: 30) {
+                    Text("No matching downloads.").font(.body).foregroundStyle(TheatreTheme.secondaryText)
+                    if !find.filters.isEmpty {
+                        Button("Clear filters") { find.filters = [:] }.buttonStyle(TheatreGlassButtonStyle())
                     }
                 }
-            }.padding(.horizontal, 30)
-        }.task {
-            await room.downloads.refresh()
-            do { details = try await room.downloads.api.details(initial.id) } catch { failed = explain(error) }
+            } else {
+                catalogResults
+            }
         }
-        .navigationDestination(item: $selection) { r in ReleasePage(movie: title, release: r) }
     }
 
-    func seasonLabel(_ s: String) -> String { s == "boxset" ? "Complete pack" : "Season " + s }
-}
-
-extension Release: Hashable {
-    static func == (a: Self, b: Self) -> Bool { a.selection == b.selection }
-    func hash(into h: inout Hasher) { h.combine(selection) }
-}
-
-struct ReleasePage: View {
-    @Environment(Room.self) var room
-    @Environment(\.dismiss) var dismiss
-    let movie: CatalogTitle
-    let release: Release
-    @State private var summary: ReleaseContents?
-    @State private var review = false
-    @State private var watch = false
-    @State private var storage = false
-    @State private var jobID: String?
-    @State private var failed: String?
-    @State private var uncertain = false
-    @State private var expired = false
-    @State private var checking = true
-    var q: Acquisition { room.downloads }
-    var job: Job? {
-        guard let jobs = q.state?.jobs else { return nil }
-        if let jobID { return jobs.first { $0.hash == jobID }}
-        let candidates = jobs.filter { $0.release == release.release }
-        return candidates.count == 1 ? candidates.first : nil
-    }
-
-    @Environment(\.scenePhase) private var phase
-    private var content: some View {
-        ZStack {
-            EmptyStage()
-            HStack(spacing: 78) {
-                VStack(alignment: .leading, spacing: 19) {
-                    Text(movie.title).font(.system(size: 72, design: .serif)).lineLimit(3)
-                    Text(release.release).font(.body)
-                    Text(gigabytes(release.size_gb) + " · " + release.subtitle).foregroundStyle(Color.amber)
-                    if let episode = summary?.episode_count { Text("\(episode) episodes") }
-                    if let summary { Text(summary.synopsis ?? "").lineLimit(3) }
-                    if let failed { Text(failed).foregroundStyle(Color.amber) }
-                }.frame(width: 820, alignment: .leading)
-                VStack(alignment: .leading, spacing: 28) {
-                    if expired {
-                        Text("This exact version is no longer available. Return to Find for current versions.")
-                        Button("Back to versions") { dismiss() }
-                    } else if let job {
-                        Text(job.summary)
-                        ProgressView(value: min(1, max(0, (job.progress_percent ?? 0) / 100)))
-                        if let id = job.watch { Button("Open in library") { Task { await room.byID(id) }}}
-                        Button("Back to versions") { watch = false
-                            dismiss() }
-                    } else if jobID != nil || uncertain {
-                        Text(uncertain ? "The result is uncertain. Check Downloads before taking further action." :
-                            "Waiting for the server…")
-                        Button("Refresh status") { Task { await q.refresh() }}
-                    } else if checking || q.busy { ProgressView("Checking the server…") }
-                    else if let snapshot = q.state, q.failure == nil {
-                        let space = snapshot.downloadable_gb
-                        if release.size_gb > space {
-                            Text("Need " + gigabytes(release.size_gb - space) + " more").font(.title2)
-                            if snapshot.can_manage_storage { Button("Review storage") { storage = true }}
-                            Button("Choose another version") { dismiss() }
-                        } else {
-                            Text(gigabytes(space) + " available")
-                            if snapshot.watch_downloads_enabled { Button("Download & watch") { watch = true
-                                review = true }}
-                            Button("Save for later") { watch = false
-                                review = true }
-                            Text("Downloads continue seeding after import.").font(.caption)
+    private var catalogResults: some View {
+        let rows = find.results
+        let highlighted = rows.first(where: { $0.id == find.currentID }) ?? rows.first
+        return HStack(alignment: .top, spacing: 52) {
+            ScrollViewReader { reader in
+                ScrollView {
+                    LazyVStack(spacing: 14) {
+                        ForEach(rows) { item in
+                            result(item).id(item.id)
                         }
-                    } else {
-                        Text(q.failure ?? "Unable to check storage.")
-                        Button("Check again") { Task { await q.refresh() }}
-                    }
-                }.frame(width: 660, alignment: .leading).buttonStyle(FoyerButton())
+                        if let failure = find.pageFailure {
+                            Text(failure).font(.caption).foregroundStyle(Color.amber)
+                            Button("Refresh results") {
+                                find.pageKey = nil
+                                Task { await find.loadCatalog(room.downloads.api) }
+                            }.buttonStyle(TheatreRowButtonStyle())
+                        }
+                        if let cursor = find.page?.next_cursor {
+                            Button(find.more ? "Loading…" : "More titles") {
+                                Task {
+                                    if let id = await find.loadMore(room.downloads.api, cursor: cursor), focus == .more {
+                                        reader.scrollTo(id, anchor: .center)
+                                        focus = .title(id)
+                                    }
+                                }
+                            }.buttonStyle(TheatreRowButtonStyle()).focused($focus, equals: .more)
+                        }
+                    }.padding(.vertical, 14).padding(.horizontal, 18)
+                }.focusSection()
+                .onAppear {
+                    if let id = find.currentID { reader.scrollTo(id, anchor: .center) }
+                }
+            }
+            .onMoveCommand { direction in
+                if direction == .left { sectionStep(-1) }
+                if direction == .right { sectionStep(1) }
+            }
+
+            if let item = highlighted {
+                let title = find.previews[item.id] ?? item
+                FindTitleInfo(movie: title, film: find.libraryMatch(title), compact: true)
+                    .padding(.top, 16)
+                    .frame(width: 696, alignment: .leading)
+                    .task(id: item.id) { await find.preview(item, api: room.downloads.api) }
             }
         }
     }
 
-    private func checkRelease() async {
-            await q.refresh()
-            checking = false
-            summary = try? await q.api.contents(movie.id, selection: release.selection)
-    }
-
-    private func awaitArrival() async {
-            guard jobID != nil else { return }
-            while !Task.isCancelled {
-                await q.refresh()
-                if q.failure == nil, let id = job?.watch, watch, phase == .active,!Task.isCancelled, room.playing == nil,!room.preparing {
-                    watch = false
-                    await room.byID(id, autoplay: true)
-                    return
+    private func result(_ item: CatalogTitle) -> some View {
+        let title = find.previews[item.id] ?? item
+        let match = title.available != nil || find.libraryMatch(title) != nil
+        let quality = title.releases.count == 1 ? title.releases.first?.profile?.label : nil
+        return Button {
+            remember()
+            restore = .title(item.id)
+            chosen = title
+        } label: {
+            HStack(spacing: 22) {
+                VStack(alignment: .leading, spacing: 7) {
+                    Text(title.title).font(.system(size: 30, weight: .semibold)).lineLimit(1)
+                    Text([title.year.map(String.init), title.kind, title.releaseLabel,
+                          match ? "In library" : quality]
+                        .compactMap { $0 }.joined(separator: " · "))
+                        .font(.system(size: 23)).lineLimit(1).opacity(0.82)
                 }
-                try? await Task.sleep(for: .seconds(5))
+                Spacer(minLength: 4)
+                Text(title.sizeLabel).font(.system(size: 24, weight: .medium)).fixedSize()
+                Image(systemName: "chevron.right").font(.system(size: 21, weight: .semibold))
             }
+        }
+        .buttonStyle(TheatreRowButtonStyle(selected: find.currentID == item.id))
+        .focused($focus, equals: .title(item.id))
+        .accessibilityIdentifier("find.title." + item.id)
     }
 
-    private var confirmation: String {
-        [watch ? "Download & watch" : "Save for later", release.release, gigabytes(release.size_gb), release.subtitle].joined(separator: " · ")
+    private func remember() {
+        let query = find.query
+        guard !room.restricted, !query.isEmpty, query.count <= 120 else { return }
+        find.history = Array(([query] + find.history.filter { $0.caseInsensitiveCompare(query) != .orderedSame }).prefix(4))
+        UserDefaults.standard.set(find.history, forKey: historyKey)
+    }
+}
+
+private struct FindFilters: View {
+    @Binding var filters: [String: String]
+    private static let options: [(String, String, [(String, String)])] = [
+        ("media", "Type", [("movie", "Movies"), ("series", "Series")]),
+        ("quality", "Quality", [("2160p", "4K"), ("1080p", "1080p"), ("small", "720p or less")]),
+        ("size", "Size", [("5", "Up to 5 GB"), ("15", "Up to 15 GB"), ("30", "Up to 30 GB")]),
+        ("sort", "Sort", [("smallest", "Smallest"), ("seeds", "Most seeds"), ("recent", "Recent uploads"), ("year", "Release year")])
+    ]
+
+    static func summary(_ filters: [String: String]) -> String {
+        var labels = options.compactMap { key, _, choices in choices.first { $0.0 == filters[key] }?.1 }
+        if filters["free"] != nil { labels.append("Freeleech") }
+        if filters["new"] != nil { labels.append("Missing titles") }
+        return labels.joined(separator: " · ")
     }
 
     var body: some View {
-        content
-        .task { await checkRelease() }
-        .task(id: jobID) { await awaitArrival() }
-        .onChange(of: phase) { _, value in if value == .background { watch = false }}
-        .onChange(of: room.playing?.id) { _, id in if id != nil { watch = false } }
-        .onDisappear { watch = false }
-        .navigationDestination(isPresented: $storage) { StoragePage(required: release.size_gb) }
-        .confirmationDialog(confirmation,
-            isPresented: $review,
-            titleVisibility: .visible
-        ) {
-            Button("Cancel", role: .cancel) {}
-            Button("Confirm this release") { submit() }
-        }
+        Menu {
+            ForEach(Self.options.indices, id: \.self) { i in
+                let (key, name, choices) = Self.options[i]
+                Menu(name) {
+                    Button(key == "sort" ? "Default" : "Any") { filters[key] = nil }
+                    ForEach(choices.indices, id: \.self) { j in
+                        let (value, label) = choices[j]
+                        Button { filters[key] = value } label: {
+                            if filters[key] == value { Label(label, systemImage: "checkmark") }
+                            else { Text(label) }
+                        }
+                    }
+                }
+            }
+            flag("free", "Freeleech only")
+            flag("new", "Missing titles only")
+            if !filters.isEmpty { Button("Clear filters") { filters = [:] } }
+        } label: {
+            Label(filters.isEmpty ? "FileList filters" : "FileList filters (\(filters.count))",
+                  systemImage: "slider.horizontal.3")
+        }.buttonStyle(TheatreGlassButtonStyle(selected: !filters.isEmpty))
     }
 
-    func submit() {
-        guard !q.busy, jobID == nil,!uncertain else { return }
-        q.busy = true
-        let auto = watch
-        Task {
-            defer { q.busy = false }
-            do {
-                let result = try await q.api.submit(movie.id, release, watch: auto)
-                jobID = result.hash
-            } catch SelectionIssue.changed {
-                expired = true
-            } catch SelectionIssue.insufficient {
-                failed = "Free space changed. Review the current budget."
-                await q.refresh()
-            } catch SelectionIssue.unavailable {
-                failed = "Couldn’t recheck the release. Nothing was submitted."
-                await q.refresh()
-            } catch { failed = explain(error)
-                uncertain = true
-                await q.refresh() }
+    private func flag(_ key: String, _ label: String) -> some View {
+        Button { filters[key] = filters[key] == nil ? "1" : nil } label: {
+            if filters[key] != nil { Label(label, systemImage: "checkmark") }
+            else { Text(label) }
         }
     }
 }
 
 struct Downloads: View {
     var switchTo: (Place) -> Void = { _ in }
+    private enum Target: Hashable { case refresh, storage, job(String) }
+    @Environment(\.sectionEntry) private var enter
+    @FocusState private var target: Target?
+    @State private var refreshing = false
+    @State private var updated: Date?
     @State private var choices: Job?
     @Environment(Room.self) var room
     @State private var cancel: Job?
@@ -355,17 +424,41 @@ struct Downloads: View {
     var q: Acquisition { room.downloads }
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
-            HStack(spacing: 45) {
-                Text("Downloads").font(.title)
-                if let state = q.state {
-                    Text(gigabytes(state.downloadable_gb) + " available").foregroundStyle(Color.sea)
-                    if state.can_manage_storage { Button("Storage") { storage = true }.buttonStyle(FoyerButton()) }
+            HStack(spacing: 24) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Downloads").font(.system(size: 50, weight: .bold))
+                    if let state = q.state {
+                        Text(gigabytes(state.downloadable_gb) + " available for downloads")
+                            .font(.system(size: 26, weight: .medium)).foregroundStyle(TheatreTheme.secondaryText)
+                    }
                 }
-                Button("Refresh") { Task { await q.refresh() }}.buttonStyle(FoyerButton())
-            }.frame(maxWidth: .infinity, alignment: .leading).focusSection()
-            if let error = q.failure { Text(error) }
+                Spacer()
+                if refreshing { ProgressView() }
+                else if let updated {
+                    Text("Updated \(updated.formatted(date: .omitted, time: .shortened))")
+                        .foregroundStyle(TheatreTheme.secondaryText).font(.caption)
+                }
+                if q.state?.can_manage_storage == true {
+                    Button { storage = true } label: { Label("Storage", systemImage: "externaldrive") }
+                        .focused($target, equals: .storage)
+                }
+                Button { refresh() } label: { Label("Refresh", systemImage: "arrow.clockwise") }
+                    .focused($target, equals: .refresh)
+            }
+            .buttonStyle(TheatreGlassButtonStyle())
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 35).focusSection()
+            if let error = q.failure { Text(error).font(.body).padding(.horizontal, 35) }
             if let state = q.state {
-                if state.jobs.isEmpty { Text("No downloads yet. Find a film to get started.") }
+                if state.jobs.isEmpty {
+                    ContentUnavailableView {
+                        Label("No downloads yet", systemImage: "arrow.down.circle")
+                    } description: {
+                        Text("Choose a title in Find to see its available versions.")
+                    } actions: {
+                        Button("Go to Find") { switchTo(.find) }.buttonStyle(TheatrePrimaryButtonStyle())
+                    }
+                } else {
                 ScrollView {
                     LazyVStack(spacing: 16) {
                         ForEach(state.jobs) { job in
@@ -376,17 +469,11 @@ struct Downloads: View {
                                 else if let id = job.watch { Task { await room.byID(id, autoplay: true) } }
                                 else { Task { await q.refresh() } }
                             } label: {
-                                HStack(spacing: 35) {
-                                    VStack(alignment: .leading, spacing: 5) {
-                                        Text(job.name).font(.headline).lineLimit(1)
-                                        Text(job.summary).font(.caption).lineLimit(1)
-                                        Text(job.release ?? "").font(.caption2).lineLimit(1)
-                                    }
-                                    Spacer(minLength: 20)
-                                    Text(canCancel ? "Options" : (job.watch == nil ? "Refresh" : play))
-                                        .fixedSize()
-                                }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
-                            }.buttonStyle(FoyerButton())
+                                DownloadRow(job: job, action: canCancel ? "Options" : (job.watch == nil ? "Refresh" : play))
+                            }
+                            .buttonStyle(TheatreRowButtonStyle())
+                            .focused($target, equals: .job(job.id))
+                            .accessibilityIdentifier("download." + job.id)
                             .onPlayPauseCommand {
                                 if let id = job.watch { Task { await room.byID(id, autoplay: true) } }
                             }
@@ -397,7 +484,16 @@ struct Downloads: View {
                         }
                     }.padding(.horizontal, 34).padding(.vertical, 17)
                 }.focusSection()
-            } else if q.failure == nil { ProgressView() }
+                }
+            } else if q.failure == nil {
+                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .onChange(of: enter) { _, _ in
+            target = q.state?.can_manage_storage == true ? .storage : .refresh
+        }
+        .onChange(of: q.state?.jobs.map(\.id)) { _, rows in
+            if case let .job(id) = target, rows?.contains(id) == false { target = .refresh }
         }
         .task(id: phase) { if phase == .active { await q.monitor() }}
         .navigationDestination(isPresented: $storage) { StoragePage(required: nil) }
@@ -413,6 +509,60 @@ struct Downloads: View {
         .fullScreenCover(item: $cancel) { j in RemovalView(id: j.hash, cancel: true) { _ in cancel = nil
             Task { await q.refresh() }}.environment(room) }
     }
+
+    private func refresh() {
+        guard !refreshing else { return }
+        refreshing = true
+        Task {
+            await q.refresh()
+            if q.failure == nil { updated = .now }
+            refreshing = false
+        }
+    }
+}
+
+private struct DownloadRow: View {
+    @Environment(Room.self) private var room
+    let job: Job
+    let action: String
+
+    private var complete: Bool { (job.progress_percent ?? 0) >= 100 }
+    private var detail: String {
+        if complete && job.deleting != true && job.cancellation == nil {
+            if job.available == nil { return "Adding to your library" }
+            var parts = ["In your library"]
+            if let ratio = job.ratio, ratio > 0 { parts.append(String(format: "Ratio %.2f", ratio)) }
+            if let seconds = job.seeding_seconds, seconds > 0 { parts.append("Shared for " + minutes(seconds)) }
+            return parts.joined(separator: "   ·   ")
+        }
+        return job.summary
+    }
+
+    var body: some View {
+        HStack(spacing: 32) {
+            ZStack {
+                TheatreTheme.surface
+                Image(systemName: complete ? "checkmark.circle" : "arrow.down.circle").font(.system(size: 40))
+                    .foregroundStyle(Color.linen)
+                if let id = job.available?.id {
+                    FoyerImage(id: id, type: "Backdrop", width: 360, jelly: room.jelly)
+                }
+            }.frame(width: 191, height: 108).clipShape(RoundedRectangle(cornerRadius: 12))
+            VStack(alignment: .leading, spacing: 8) {
+                Text(job.name).font(.system(size: 34, weight: .semibold)).lineLimit(1)
+                Text(detail).font(.system(size: 26)).opacity(0.82).lineLimit(1)
+                if !complete {
+                    ProgressView(value: max(0, min(1, (job.progress_percent ?? 0) / 100))).tint(.primary).frame(maxWidth: 620)
+                }
+                if let release = job.release, !release.isEmpty {
+                    Text(release).font(.system(size: 23)).opacity(0.75).lineLimit(1).truncationMode(.middle)
+                }
+            }
+            Spacer(minLength: 8)
+            Label(action, systemImage: action == "Play" ? "play.fill" : action == "Refresh" ? "arrow.clockwise" : "chevron.right")
+                .fixedSize()
+        }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+    }
 }
 
 struct StoragePage: View {
@@ -425,16 +575,25 @@ struct StoragePage: View {
     @State private var working = false
     var body: some View {
         ZStack {
-            Color.theatre.ignoresSafeArea()
+            TheatreTheme.obsidian.ignoresSafeArea()
             VStack(alignment: .leading, spacing: 24) {
-                HStack(spacing: 36) {
-                    Text("Storage").font(.title)
-                    if let items {
-                        Text(gigabytes(items.free_bytes / 1e9) + " free of " + gigabytes(items.total_bytes / 1e9))
-                    }
-                    if
-                        let s = room.downloads
-                            .state { Text(gigabytes(s.downloadable_gb) + " available").foregroundStyle(Color.sea) }
+                HStack(spacing: 28) {
+                    Button { dismiss() } label: { Image(systemName: "chevron.left") }.accessibilityLabel("Back")
+                    Text("Storage").font(.system(size: 50, weight: .bold))
+                    Spacer()
+                    Button("Refresh inventory") { Task { await refresh() } }
+                }.buttonStyle(TheatreGlassButtonStyle()).focusSection()
+                if let items, items.total_bytes > 0 {
+                    VStack(alignment: .leading, spacing: 16) {
+                        ProgressView(value: min(1, max(0, items.used_bytes / items.total_bytes))).tint(Color.amber)
+                        HStack {
+                            Text(gigabytes(items.free_bytes / 1e9) + " free of " + gigabytes(items.total_bytes / 1e9))
+                            Spacer()
+                            if let room = room.downloads.state {
+                                Text(gigabytes(room.downloadable_gb) + " available after reservations")
+                            }
+                        }.font(.system(size: 26)).foregroundStyle(TheatreTheme.secondaryText)
+                    }.padding(.vertical, 16)
                 }
                 if let required, let space = room.downloads.state?.downloadable_gb {
                     Text(required > space ? "Need another " + gigabytes(required - space) : "This version fits now.")
@@ -460,12 +619,12 @@ struct StoragePage: View {
                                             Text(gigabytes(entry.stored_bytes / 1e9) + " stored").font(.caption)
                                         }
                                     }
-                                }.buttonStyle(FoyerButton()).disabled(!entry.deletable || working)
+                                }.buttonStyle(TheatreRowButtonStyle()).disabled(!entry.deletable || working)
                             }
-                        }.padding(20)
-                    }
+                        }.padding(.horizontal, 27).padding(.vertical, 16)
+                    }.focusSection()
+                    if items.items.isEmpty && !working { Text("No items to manage.").foregroundStyle(TheatreTheme.secondaryText) }
                 }
-                Button("Refresh inventory") { Task { await refresh() }}.buttonStyle(FoyerButton())
             }.padding(.horizontal, 45)
         }
         .task { await refresh() }

@@ -55,6 +55,9 @@
                <Test
                   Identifier = "DownloadsJourney">
                </Test>
+               <Test
+                  Identifier = "Journey">
+               </Test>
             </SelectedTests>
          </TestableReference>
       </Testables>
