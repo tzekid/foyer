@@ -34,6 +34,7 @@ struct TopTab: ButtonStyle {
 @Observable @MainActor final class HomeSelection {
     var lineup = TonightLineup()
     var selectedID: String?
+    var returnToID: String?
     var shelf: Shelf = .movies
     var snapshots: [Shelf:[Film]] = [:]
     var revision = -1
@@ -144,6 +145,20 @@ struct Tonight: View {
             ], startPoint: .top, endPoint: .bottom))
             .focusSection()
             .onAppear { if let id = home.selectedID { reader.scrollTo(id, anchor: .center) } }
+            .task(id: home.revision) {
+                // Starting a movie for the first time moves it from New Movies into
+                // Continue Watching. Its old cell may no longer be on screen.
+                guard room.playing == nil, home.revision == room.revision,
+                      let previous = home.returnToID else { return }
+                defer { home.returnToID = nil }
+                guard let id = home.lineup.films.first(where: { $0.id == previous })?.id
+                        ?? home.lineup.films.first?.id else { return }
+                home.selectedID = id
+                reader.scrollTo(id, anchor: .center)
+                await Task.yield()
+                guard !Task.isCancelled, room.playing == nil, room.path.isEmpty else { return }
+                cursor = id
+            }
         }
     }
 

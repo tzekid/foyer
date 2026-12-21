@@ -223,6 +223,7 @@ struct Library: View {
             Task { await room.byID(match.item, autoplay: url.host == "play") }
         }
         .fullScreenCover(item: $ctx.playing, onDismiss: {
+            if place == .tonight, room.path.isEmpty { room.home.returnToID = room.home.selectedID }
             room.revision += 1
             if let next = room.afterDismissal {
                 room.afterDismissal = nil
