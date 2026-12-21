@@ -6,6 +6,8 @@ struct Screening: View {
     @State private var m: ScreenModel
     @State private var selectedRate: Double = 1.0
     @State private var focusEpoch: Int = 0
+    @State private var appliedSubPos: Int = 100
+    @State private var showDelayedSpinner = false
     @Environment(\.scenePhase) private var phase
     let party: Party
     let together: Together
@@ -33,6 +35,56 @@ struct Screening: View {
         return .cinema
     }
 
+    private var desiredSubPos: Int {
+        let activeTrack = m.player.selectedSubtitle()
+        let selectedOption = m.subtitles.first(where: \.selected)
+        let codec = selectedOption?.stream?.codec ?? activeTrack?.codec
+        let isTextStream = selectedOption?.stream?.isTextSubtitleStream
+        let isExternal = (selectedOption?.stream?.isExternal ?? activeTrack?.isExternal) ?? false
+        let isPlainText = PlayerSubtitleLift.isPlainTextSubtitle(
+            codec: codec,
+            isTextSubtitleStream: isTextStream,
+            isExternal: isExternal
+        )
+        let hasTrickplay = m.video.preview != nil
+        let isScrubbing = m.ghost != nil || m.checkingTarget != nil
+        let isHUDVisible = m.bar || m.player.isPaused
+        return PlayerSubtitleLift.desiredSubPos(
+            hasSelectedSubtitle: activeTrack != nil,
+            isPlainTextSubtitle: isPlainText,
+            isDrawerOpen: m.tray != nil,
+            isScrubbing: isScrubbing,
+            hasFilmstripPreview: hasTrickplay,
+            isHUDVisible: isHUDVisible
+        )
+    }
+
+    private enum CenterSpinnerReason: Equatable {
+        case none
+        case opening
+        case seeking
+        case buffering
+
+        var label: String {
+            switch self {
+            case .none: return ""
+            case .opening: return "Opening…"
+            case .seeking: return "Seeking…"
+            case .buffering: return "Buffering…"
+            }
+        }
+    }
+
+    private var centerSpinnerReason: CenterSpinnerReason {
+        guard !m.startFailure && !m.ended else { return .none }
+        if !m.ready { return .opening }
+        // While the anchored scrub pod is visible, keep seek feedback right inside the pod (never compete in center).
+        if m.ghost != nil || m.checkingTarget != nil { return .none }
+        if m.committing { return .seeking }
+        if m.player.state == .buffering { return .buffering }
+        return .none
+    }
+
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
@@ -44,7 +96,7 @@ struct Screening: View {
                 .accessibilityIdentifier(currentSurface.accessibilityIdentifier)
 
             if m.tray == nil && !m.startFailure {
-                if m.bar || m.ghost != nil || m.checkingTarget != nil {
+                if m.bar || m.ghost != nil || m.checkingTarget != nil || m.committing {
                     LinearGradient(
                         stops: [
                             .init(color: .clear, location: 0.0),
@@ -116,10 +168,10 @@ struct Screening: View {
                         .strokeBorder(TheatreTheme.hairline, lineWidth: 1.5)
                 )
                 .onExitCommand { m.leave() }
-            } else if (!m.ready || m.player.state == .buffering || m.committing) && !m.ended {
+            } else if showDelayedSpinner && centerSpinnerReason != .none {
                 HStack(spacing: 18) {
                     ProgressView().tint(Color.linen)
-                    Text(m.committing ? "Seeking…" : (m.ready ? "Buffering…" : "Opening…"))
+                    Text(centerSpinnerReason.label)
                         .font(.system(size: 26, weight: .medium))
                         .foregroundStyle(Color.linen)
                 }
@@ -128,6 +180,7 @@ struct Screening: View {
                 .background(.ultraThinMaterial, in: Capsule())
                 .overlay(Capsule().strokeBorder(TheatreTheme.hairline, lineWidth: 1))
                 .allowsHitTesting(false)
+                .transition(.opacity)
             }
 
             if m.changingQuality {
@@ -168,6 +221,22 @@ struct Screening: View {
         .onChange(of: m.tray == nil) { _, isClosed in
             if isClosed { focusEpoch &+= 1 }
         }
+        .onChange(of: desiredSubPos, initial: true) { _, target in
+            applyTransientSubPos(target)
+        }
+        .task(id: centerSpinnerReason) {
+            switch centerSpinnerReason {
+            case .none:
+                showDelayedSpinner = false
+            case .opening:
+                showDelayedSpinner = true
+            case .seeking, .buffering:
+                showDelayedSpinner = false
+                try? await Task.sleep(for: .milliseconds(420))
+                guard !Task.isCancelled else { return }
+                showDelayedSpinner = true
+            }
+        }
         .task {
             party.screen = m
             m.ambience = ambience
@@ -185,6 +254,7 @@ struct Screening: View {
             }
         }
         .onDisappear {
+            applyTransientSubPos(100)
             if party.screen === m { party.screen = nil }
             if together.screen === m {
                 together.screen = nil
@@ -192,6 +262,12 @@ struct Screening: View {
             }
             if !m.closing { m.leave() }
         }
+    }
+
+    private func applyTransientSubPos(_ position: Int) {
+        guard position != appliedSubPos else { return }
+        appliedSubPos = position
+        m.player.setProperty("sub-pos", to: String(position))
     }
 
     private func closeDrawerAndReclaimFocus() {
@@ -444,7 +520,8 @@ struct PlayerPanel: View {
     // MARK: - Rich Film Context Header
 
     private var filmContextHeader: some View {
-        let badges = TheatreMediaSpecs.badges(for: m.video.source)
+        let selected = m.audio.first(where: \.selected)?.stream
+        let badges = TheatreMediaSpecs.badges(for: m.video.source, selectedAudio: selected)
         let progress = m.length > 0 ? min(1, max(0, m.confirmed / m.length)) : 0
 
         return HStack(alignment: .center, spacing: 28) {
@@ -468,7 +545,7 @@ struct PlayerPanel: View {
                             .font(.system(size: 22, weight: .medium))
                             .foregroundStyle(Color.amber)
                             .lineLimit(1)
-                    } else if let year = m.video.film.year {
+                    } else if let year = m.video.film.displayYear {
                         Text(String(year))
                             .font(.system(size: 22, weight: .medium))
                             .foregroundStyle(TheatreTheme.secondaryText)
@@ -526,12 +603,13 @@ struct PlayerPanel: View {
                 emptyPaneNote("No alternate audio tracks detected.")
             } else {
                 ForEach(m.audio) { choice in
+                    let lines = formattedTrack(choice, isAudio: true)
                     Button {
                         m.choose(choice, audio: true)
                     } label: {
                         DeckOptionCard(
-                            title: choice.name,
-                            subtitle: choice.selected ? "Active track" : "Select to switch",
+                            title: lines.title,
+                            subtitle: lines.detail,
                             selected: choice.selected
                         )
                     }
@@ -548,7 +626,7 @@ struct PlayerPanel: View {
             } label: {
                 DeckOptionCard(
                     title: "Off",
-                    subtitle: isOff ? "Subtitles hidden" : "Turn off subtitles",
+                    subtitle: isOff ? "Hidden" : "Turn off",
                     selected: isOff
                 )
             }
@@ -556,12 +634,13 @@ struct PlayerPanel: View {
             .focused($deckFocus, equals: .option("sub.off"))
 
             ForEach(m.subtitles) { choice in
+                let lines = formattedTrack(choice, isAudio: false)
                 Button {
                     m.choose(choice, audio: false)
                 } label: {
                     DeckOptionCard(
-                        title: choice.name,
-                        subtitle: choice.selected ? "Showing" : "Select to enable",
+                        title: lines.title,
+                        subtitle: lines.detail,
                         selected: choice.selected
                     )
                 }
@@ -825,13 +904,33 @@ struct PlayerPanel: View {
             .padding(.vertical, 28)
     }
 
+    private func formattedTrack(_ choice: PlayerOption, isAudio: Bool) -> (title: String, detail: String) {
+        let langCode = choice.stream?.language ?? choice.track?.language
+        let localized = langCode.map { languageName($0) }
+        return PlayerTextFormat.trackCardLines(
+            rawName: choice.name,
+            localizedLanguage: localized,
+            streamTitle: choice.stream?.title ?? choice.track?.title,
+            codec: choice.stream?.codec ?? choice.track?.codec,
+            channels: choice.stream?.channels,
+            isDefault: choice.stream?.isDefault == true,
+            isForced: choice.stream?.isForced == true || choice.track?.isForced == true,
+            isExternal: choice.stream?.isExternal == true || choice.track?.isExternal == true,
+            isAudio: isAudio
+        )
+    }
+
     private func tabBadge(for tray: Tray) -> String? {
         switch tray {
         case .audio:
-            return m.audio.first(where: \.selected)?.name.split(separator: "·").first.map { String($0).trimmingCharacters(in: .whitespaces) }
+            guard let active = m.audio.first(where: \.selected) else { return nil }
+            let lang = (active.stream?.language ?? active.track?.language).map { languageName($0) }
+            return PlayerTextFormat.compactTabBadge(rawName: active.name, localizedLanguage: lang)
         case .subtitles:
             if m.player.selectedSubtitle() == nil { return "Off" }
-            return m.subtitles.first(where: \.selected)?.name.split(separator: "·").first.map { String($0).trimmingCharacters(in: .whitespaces) }
+            guard let active = m.subtitles.first(where: \.selected) else { return nil }
+            let lang = (active.stream?.language ?? active.track?.language).map { languageName($0) }
+            return PlayerTextFormat.compactTabBadge(rawName: active.name, localizedLanguage: lang)
         case .chapters:
             return m.video.chapters.isEmpty ? nil : "\(m.video.chapters.count)"
         case .sync:
@@ -891,6 +990,7 @@ private struct DeckTabLabel: View {
         VStack(spacing: 6) {
             HStack(spacing: 8) {
                 Text(title)
+                    .lineLimit(1)
                 if let summary, !summary.isEmpty {
                     Text(summary)
                         .font(.system(size: 18, weight: .semibold))
@@ -898,6 +998,7 @@ private struct DeckTabLabel: View {
                         .lineLimit(1)
                 }
             }
+            .fixedSize(horizontal: true, vertical: false)
             // Persistent underline adapts contrast cleanly on focused ivory vs dark glass.
             Capsule()
                 .fill(selected ? (focused ? Color.theatre.opacity(0.6) : Color.amber) : Color.clear)

@@ -73,9 +73,10 @@ extension ScreenModel {
 struct Timeline: View {
     let m: ScreenModel
     @State private var filmstrip = TrickplayFilmstrip()
+    @State private var committingTarget: Double?
 
     private var activeTarget: Double? {
-        m.ghost ?? m.checkingTarget
+        m.ghost ?? m.checkingTarget ?? (m.committing ? committingTarget : nil)
     }
 
     private var isPreviewing: Bool {
@@ -311,10 +312,23 @@ struct Timeline: View {
         .padding(.horizontal, 84)
         .padding(.bottom, 54)
         .padding(.top, 20)
+        .onChange(of: m.ghost) { _, value in
+            if let value {
+                committingTarget = value
+            } else if !m.committing {
+                committingTarget = nil
+            }
+        }
+        .onChange(of: m.committing) { _, busy in
+            if !busy && m.ghost == nil {
+                committingTarget = nil
+            }
+        }
         .onChange(of: activeTarget, initial: true) { _, target in
             updateFilmstrip(for: target)
         }
         .onDisappear {
+            committingTarget = nil
             filmstrip.reset()
         }
     }
@@ -325,7 +339,7 @@ struct Timeline: View {
         let centerImage = filmstrip.centerFrame ?? m.preview
         let delta = target - m.confirmed
         let chapterName = m.chapter(at: target)?.name
-        let isChecking = (m.checkingTarget != nil)
+        let isBusyTarget = (m.checkingTarget != nil) || (m.committing && m.ghost == nil)
 
         return VStack(spacing: 12) {
             if let centerImage {
@@ -353,7 +367,7 @@ struct Timeline: View {
 
             // Target time, relative offset, and chapter unified inside the pod right under the frame
             HStack(spacing: 12) {
-                if isChecking {
+                if isBusyTarget {
                     ProgressView()
                         .scaleEffect(0.7)
                         .tint(Color.amber)
@@ -425,6 +439,10 @@ struct Timeline: View {
             Text((m.growing ? "Saving  ·  " : "") + "Select to jump  ·  Back to cancel")
                 .font(.system(size: 22, weight: .medium))
                 .foregroundStyle(Color.amber)
+        } else if m.committing && committingTarget != nil {
+            Text("Jumping to target…")
+                .font(.system(size: 21, weight: .medium))
+                .foregroundStyle(Color.amber.opacity(0.86))
         } else if m.player.isPaused {
             Text("▶  Resume     ·     ←  10s  →     ·     ↓  Info, Audio & Subtitles")
                 .font(.system(size: 22, weight: .medium))

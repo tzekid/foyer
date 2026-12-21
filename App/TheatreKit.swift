@@ -394,10 +394,10 @@ struct TheatreMediaBadge: Identifiable, Hashable, Sendable {
 }
 
 enum TheatreMediaSpecs {
-    static func badges(for source: MediaSourceInfo?) -> [TheatreMediaBadge] {
+    static func badges(for source: MediaSourceInfo?, selectedAudio: MediaStream? = nil) -> [TheatreMediaBadge] {
         guard let streams = source?.mediaStreams else { return [] }
         let video = streams.first { $0.type == .video }
-        let audio = streams.first { $0.type == .audio && $0.isDefault == true }
+        let audio = selectedAudio ?? streams.first { $0.type == .audio && $0.isDefault == true }
             ?? streams.first { $0.type == .audio }
         var output: [TheatreMediaBadge] = []
 

@@ -240,6 +240,203 @@ struct PlayerControlState: Equatable, Sendable {
     }
 }
 
+// MARK: - Transient Text Subtitle Position Lift (Zero Permanent Mutation)
+
+enum PlayerSubtitleLift {
+    private static let nonPlainTextCodecs: Set<String> = [
+        "ass", "ssa", "pgs", "hdmv_pgs_subtitle", "pgssub",
+        "dvd_subtitle", "dvdsub", "vobsub", "dvb_subtitle", "dvbsub",
+        "xsub", "bitmap", "image",
+    ]
+
+    private static let plainTextCodecs: Set<String> = [
+        "subrip", "srt", "webvtt", "vtt", "mov_text", "tx3g", "ttml",
+        "text", "utf8", "sami", "smi", "microdvd", "subviewer",
+        "jacosub", "mpl2", "eia_608", "cea_608", "cea_708",
+    ]
+
+    /// Only plain-text subtitles are transiently lifted; styled ASS/SSA and bitmap PGS/DVD stay at native position.
+    static func isPlainTextSubtitle(codec: String?, isTextSubtitleStream: Bool?, isExternal: Bool) -> Bool {
+        let normalized = (codec ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if !normalized.isEmpty {
+            if nonPlainTextCodecs.contains(normalized) { return false }
+            if plainTextCodecs.contains(normalized) { return true }
+        }
+        if let isTextSubtitleStream { return isTextSubtitleStream }
+        return isExternal && normalized.isEmpty
+    }
+
+    /// Computes transient MPV `sub-pos` (100 = default bottom edge). Always returns 100 when clean or non-text.
+    static func desiredSubPos(
+        hasSelectedSubtitle: Bool,
+        isPlainTextSubtitle: Bool,
+        isDrawerOpen: Bool,
+        isScrubbing: Bool,
+        hasFilmstripPreview: Bool,
+        isHUDVisible: Bool
+    ) -> Int {
+        guard hasSelectedSubtitle && isPlainTextSubtitle else { return 100 }
+        if isDrawerOpen { return 50 }
+        if isScrubbing { return hasFilmstripPreview ? 56 : 68 }
+        if isHUDVisible { return 76 }
+        return 100
+    }
+}
+
+// MARK: - Concise Player Metadata & Track Text Formatter
+
+enum PlayerTextFormat {
+    static func compactTabBadge(rawName: String, localizedLanguage: String?) -> String? {
+        if let lang = localizedLanguage?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !lang.isEmpty,
+           lang.caseInsensitiveCompare("Unknown") != .orderedSame
+        {
+            return lang
+        }
+        let firstToken = splitTokens(rawName).first ?? rawName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !firstToken.isEmpty else { return nil }
+        if firstToken.count <= 14 { return firstToken }
+        return String(firstToken.prefix(13)) + "…"
+    }
+
+    static func trackCardLines(
+        rawName: String,
+        localizedLanguage: String?,
+        streamTitle: String?,
+        codec: String?,
+        channels: Int?,
+        isDefault: Bool,
+        isForced: Bool,
+        isExternal: Bool,
+        isAudio: Bool
+    ) -> (title: String, detail: String) {
+        let cleanedLang = normalizedLanguage(localizedLanguage)
+        let rawTokens = splitTokens(rawName)
+
+        // Choose clean primary title (prefer localized language; preserve custom commentary/director title if meaningful).
+        let primaryTitle: String
+        if let cleanedLang {
+            if let custom = cleanedCustomTitle(streamTitle, language: cleanedLang, codec: codec) {
+                primaryTitle = "\(cleanedLang) · \(custom)"
+            } else {
+                primaryTitle = cleanedLang
+            }
+        } else {
+            primaryTitle = rawTokens.first ?? rawName
+        }
+
+        var details: [String] = []
+        var seen = Set<String>([primaryTitle.lowercased()])
+
+        func appendUnique(_ value: String?) {
+            guard let raw = value?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { return }
+            let key = raw.lowercased()
+            guard seen.insert(key).inserted else { return }
+            details.append(raw)
+        }
+
+        if let prettyCodec = normalizedCodec(codec) {
+            if isAudio, let chLabel = channelLayout(channels) {
+                appendUnique("\(prettyCodec) \(chLabel)")
+                seen.insert(prettyCodec.lowercased())
+                seen.insert(chLabel.lowercased())
+            } else {
+                appendUnique(prettyCodec)
+            }
+        } else if isAudio, let chLabel = channelLayout(channels) {
+            appendUnique(chLabel)
+        }
+
+        // Fall back to clean non-duplicate tokens from rawName when stream metadata is absent.
+        if details.isEmpty {
+            for token in rawTokens.dropFirst() {
+                let normalized = normalizedCodec(token) ?? token
+                if isRedundantTag(normalized, isExternal: isExternal, isDefault: isDefault, isForced: isForced) {
+                    continue
+                }
+                appendUnique(normalized)
+            }
+        }
+
+        if isForced { appendUnique("Forced") }
+        if isExternal { appendUnique("External") }
+        if isDefault && isAudio { appendUnique("Default") }
+
+        let detailLine = details.isEmpty ? (isAudio ? "Audio" : "Subtitles") : details.joined(separator: " · ")
+        return (primaryTitle, detailLine)
+    }
+
+    private static func splitTokens(_ raw: String) -> [String] {
+        raw
+            .replacingOccurrences(of: " · ", with: "|")
+            .replacingOccurrences(of: " - ", with: "|")
+            .split(separator: "|")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+    }
+
+    private static func normalizedLanguage(_ lang: String?) -> String? {
+        guard let trimmed = lang?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !trimmed.isEmpty,
+              trimmed.caseInsensitiveCompare("Unknown") != .orderedSame
+        else { return nil }
+        return trimmed
+    }
+
+    private static func cleanedCustomTitle(_ title: String?, language: String, codec: String?) -> String? {
+        guard let trimmed = title?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else { return nil }
+        let lower = trimmed.lowercased()
+        if lower == language.lowercased() { return nil }
+        if let codec, lower == codec.lowercased() { return nil }
+        if ["default", "external", "forced", "stereo", "5.1", "7.1", "sdr", "subrip", "srt", "ass"].contains(lower) {
+            return nil
+        }
+        // Ignore Jellyfin auto-generated display titles that just echo language + codec.
+        if lower.hasPrefix(language.lowercased() + " - ") { return nil }
+        return trimmed.count <= 26 ? trimmed : String(trimmed.prefix(25)) + "…"
+    }
+
+    private static func normalizedCodec(_ raw: String?) -> String? {
+        guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else { return nil }
+        switch trimmed.lowercased() {
+        case "subrip", "srt": return "SRT"
+        case "webvtt", "vtt": return "WebVTT"
+        case "ass", "ssa": return "ASS"
+        case "hdmv_pgs_subtitle", "pgssub", "pgs": return "PGS"
+        case "dvd_subtitle", "dvdsub": return "DVD"
+        case "mov_text", "tx3g": return "Text"
+        case "ac3", "dolby digital": return "Dolby Digital"
+        case "eac3", "ec-3", "dolby digital+": return "Dolby Digital+"
+        case "truehd": return "TrueHD"
+        case "dts": return "DTS"
+        case "aac": return "AAC"
+        case "flac": return "FLAC"
+        case "opus": return "Opus"
+        case "mp3": return "MP3"
+        case "pcm", "lpcm": return "PCM"
+        default: return trimmed.uppercased()
+        }
+    }
+
+    private static func channelLayout(_ channels: Int?) -> String? {
+        switch channels {
+        case 8: return "7.1"
+        case 6: return "5.1"
+        case 2: return "Stereo"
+        case 1: return "Mono"
+        default: return nil
+        }
+    }
+
+    private static func isRedundantTag(_ token: String, isExternal: Bool, isDefault: Bool, isForced: Bool) -> Bool {
+        let lower = token.lowercased()
+        if isExternal && lower == "external" { return true }
+        if isDefault && lower == "default" { return true }
+        if isForced && lower == "forced" { return true }
+        return false
+    }
+}
+
 // MARK: - Multi-Frame Trickplay Filmstrip Geometry & Clamping (Pure Math)
 
 struct FilmstripAnchorGeometry: Equatable, Sendable {
