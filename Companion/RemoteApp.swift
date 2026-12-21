@@ -39,6 +39,7 @@ struct RemoteRootView: View {
                             RemoteNowPlayingTab(
                                 model: model,
                                 onOpenQuickConnect: { selectedTab = .account },
+                                onBrowse: { selectedTab = .browse },
                                 onPickHandoffItem: { handoffItem = $0 }
                             )
                         }
@@ -51,7 +52,8 @@ struct RemoteRootView: View {
                                 onPickPlayable: { handoffItem = $0 }
                             )
                         }
-                        .tabItem { Label("Send to TV", systemImage: "play.tv") }
+                        .id(model.active?.id)
+                        .tabItem { Label("Library", systemImage: "play.tv") }
                         .tag(RemoteTab.browse)
 
                         NavigationStack {
@@ -72,6 +74,7 @@ struct RemoteRootView: View {
                         initialServer: signInSheetServer,
                         dismissable: false
                     )
+                    .id(signInSheetServer)
                 }
             }
 
@@ -95,6 +98,9 @@ struct RemoteRootView: View {
         .onChange(of: scenePhase, initial: true) { _, phase in
             model.setSceneActive(phase == .active)
         }
+        .onChange(of: model.active?.id) {
+            handoffItem = nil
+        }
         .task(id: model.active?.id) {
             guard let active = model.active else { return }
             if let deferred = deferredConsent, deferred.origin == active.server {
@@ -109,7 +115,6 @@ struct RemoteRootView: View {
             RemoteHandoffSheet(item: item, model: model) {
                 selectedTab = .remote
             }
-            .presentationDetents([.medium, .large])
             .presentationDragIndicator(.visible)
         }
         .sheet(item: $model.pendingConsent) { consent in
@@ -121,7 +126,6 @@ struct RemoteRootView: View {
                     showingAddAccount = true
                 }
             }
-            .presentationDetents([.medium, .large])
             .presentationDragIndicator(.visible)
         }
         .sheet(isPresented: $showingAddAccount, onDismiss: {

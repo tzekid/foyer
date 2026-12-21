@@ -7,9 +7,9 @@ import UIKit
 // MARK: - Foyer Companion Palette & Brand Mark
 
 extension Color {
-    static let foyerTheatre = Color(red: 0.03, green: 0.089, blue: 0.103)
-    static let foyerCard = Color(red: 0.058, green: 0.138, blue: 0.158)
-    static let foyerElevated = Color(red: 0.092, green: 0.192, blue: 0.218)
+    static let foyerTheatre = Color(red: 0.024, green: 0.056, blue: 0.068)
+    static let foyerCard = Color(red: 0.072, green: 0.122, blue: 0.142)
+    static let foyerElevated = Color(red: 0.115, green: 0.180, blue: 0.205)
     static let foyerLinen = Color(red: 1, green: 0.965, blue: 0.87)
     static let foyerAmber = Color(red: 1, green: 0.83, blue: 0.53)
     static let foyerSea = Color(red: 0.58, green: 0.90, blue: 0.82)
@@ -167,15 +167,19 @@ struct RemoteArtworkView: View {
     let fallbackSymbol: String
 
     @State private var image: UIImage?
+    @State private var loadedKey: String?
+    private var imageKey: String {
+        "\(profile?.id ?? "")|\(itemID ?? "")|\(imageType)|\(maxWidth)"
+    }
 
     var body: some View {
-        ZStack {
-            LinearGradient(
-                colors: [Color.foyerElevated, Color.foyerTheatre],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
-            if let image {
+        LinearGradient(
+            colors: [Color.foyerElevated, Color.foyerTheatre],
+            startPoint: .topLeading,
+            endPoint: .bottomTrailing
+        )
+        .overlay {
+            if let image, loadedKey == imageKey {
                 Image(uiImage: image)
                     .resizable()
                     .scaledToFill()
@@ -187,7 +191,9 @@ struct RemoteArtworkView: View {
             }
         }
         .clipped()
-        .task(id: "\(profile?.id ?? "")|\(itemID ?? "")|\(imageType)|\(maxWidth)") {
+        .accessibilityHidden(true)
+        .task(id: imageKey) {
+            let key = imageKey
             guard let itemID, !itemID.isEmpty, let profile else {
                 image = nil
                 return
@@ -200,6 +206,7 @@ struct RemoteArtworkView: View {
             )
             guard !Task.isCancelled else { return }
             withAnimation(.easeOut(duration: 0.2)) {
+                loadedKey = key
                 image = loaded
             }
         }
@@ -242,7 +249,9 @@ enum RemoteFormat {
             return [episodeCode(item), item.name].compactMap { $0 }.joined(separator: " · ")
         }
         var parts: [String] = []
-        if let year = item.productionYear { parts.append(String(year)) }
+        if let year = item.productionYear, item.name?.hasSuffix("(\(year))") != true {
+            parts.append(String(year))
+        }
         if let age = item.officialRating, !age.isEmpty { parts.append(age) }
         if let ticks = item.runTimeTicks, ticks > 0 {
             let mins = Int(round(Double(ticks) / 600_000_000.0))

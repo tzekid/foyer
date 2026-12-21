@@ -43,6 +43,12 @@ final class RemoteModel {
     var selectedSessionID: String = "" {
         didSet {
             if oldValue != selectedSessionID {
+                scrubOverrideSeconds = nil
+                nowPlayingDetails = nil
+                loadedDetailKey = ""
+                if let session = selectedSession {
+                    updatePlaybackState(session)
+                }
                 Task { await refreshNowPlayingDetailsIfNeeded() }
             }
         }
@@ -69,6 +75,8 @@ final class RemoteModel {
     var searchQuery: String = ""
     private(set) var searchResults: [BaseItemDto] = []
     private(set) var isSearching: Bool = false
+    private(set) var searchError: String?
+    var handoffError: String?
 
     // QR / Quick Connect consent
     var pendingConsent: RemoteConsentRequest?
@@ -346,21 +354,7 @@ final class RemoteModel {
             }
 
             if let current = selectedSession {
-                let deviceLabel = current.deviceName ?? "Apple TV"
-                let ticks = current.playState?.positionTicks ?? 0
-                lastSyncedPositionSeconds = Double(ticks) / 10_000_000.0
-                lastPositionSyncDate = Date()
-
-                if let activity = current.lastActivityDate {
-                    let age = Int(max(0, Date().timeIntervalSince(activity)))
-                    if age > 75 && current.nowPlayingItem == nil {
-                        connectionState = .staleTV(name: deviceLabel, ageSeconds: age)
-                    } else {
-                        connectionState = .activeTV(name: deviceLabel)
-                    }
-                } else {
-                    connectionState = .activeTV(name: deviceLabel)
-                }
+                updatePlaybackState(current)
                 await refreshNowPlayingDetailsIfNeeded()
             } else {
                 nowPlayingDetails = nil
@@ -381,6 +375,23 @@ final class RemoteModel {
         }
     }
 
+    private func updatePlaybackState(_ current: SessionInfoDto) {
+        let deviceLabel = current.deviceName ?? "Apple TV"
+        let ticks = current.playState?.positionTicks ?? 0
+        lastSyncedPositionSeconds = Double(ticks) / 10_000_000.0
+        lastPositionSyncDate = Date()
+        if let activity = current.lastActivityDate {
+            let age = Int(max(0, Date().timeIntervalSince(activity)))
+            if age > 75 && current.nowPlayingItem == nil {
+                connectionState = .staleTV(name: deviceLabel, ageSeconds: age)
+            } else {
+                connectionState = .activeTV(name: deviceLabel)
+            }
+        } else {
+            connectionState = .activeTV(name: deviceLabel)
+        }
+    }
+
     private func refreshNowPlayingDetailsIfNeeded() async {
         guard let profile = active,
               let api = client,
@@ -394,6 +405,7 @@ final class RemoteModel {
         let key = "\(profile.id)|\(itemID)|\(selectedSession?.playState?.mediaSourceID ?? "")"
         guard key != loadedDetailKey else { return }
         loadedDetailKey = key
+        nowPlayingDetails = nil
         do {
             let full = try await api.send(Paths.getItem(itemID: itemID, userID: profile.user)).value
             guard loadedDetailKey == key else { return }
@@ -577,6 +589,7 @@ final class RemoteModel {
     }
 
     func performSearch() async {
+        searchError = nil
         let trimmed = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
             searchResults = []
@@ -585,7 +598,9 @@ final class RemoteModel {
         }
         guard let profile = active, let api = client else { return }
         isSearching = true
-        defer { isSearching = false }
+        defer {
+            if searchQuery.trimmingCharacters(in: .whitespacesAndNewlines) == trimmed { isSearching = false }
+        }
 
         var params = Paths.GetItemsParameters()
         params.userID = profile.user
@@ -604,8 +619,10 @@ final class RemoteModel {
             searchResults = deduplicate(items)
             errorBanner = nil
         } catch {
-            guard !Task.isCancelled else { return }
-            errorBanner = explain(error)
+            guard !Task.isCancelled, active?.id == profile.id,
+                  searchQuery.trimmingCharacters(in: .whitespacesAndNewlines) == trimmed else { return }
+            searchResults = []
+            searchError = explain(error)
         }
     }
 
@@ -642,6 +659,7 @@ final class RemoteModel {
     }
 
     func playOnTV(_ item: BaseItemDto, fromStart: Bool = false) async -> Bool {
+        handoffError = nil
         guard let itemID = item.id, RemoteFormat.isPlayable(item) else {
             errorBanner = "Choose a movie or episode to play on Apple TV."
             return false
@@ -671,7 +689,7 @@ final class RemoteModel {
             schedulePostCommandRefresh(delayMs: 900)
             return true
         } catch {
-            errorBanner = explain(error)
+            handoffError = explain(error)
             await refreshSessions(silent: true)
             return false
         }
@@ -783,6 +801,9 @@ final class RemoteModel {
         recentItems = []
         searchQuery = ""
         searchResults = []
+        searchError = nil
+        handoffError = nil
+        isSearching = false
         postCommandRefreshTask?.cancel()
     }
 

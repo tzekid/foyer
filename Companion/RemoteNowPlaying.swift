@@ -1,9 +1,48 @@
 import JellyfinAPI
 import SwiftUI
 
+/// The same destination control is available before and after sending a title.
+struct RemoteDestinationMenu: View {
+    let model: RemoteModel
+
+    var body: some View {
+        Menu {
+            ForEach(model.sessions, id: \.id) { session in
+                if let id = session.id {
+                    Button {
+                        model.selectedSessionID = id
+                    } label: {
+                        Label(session.deviceName ?? "Apple TV",
+                              systemImage: id == model.selectedSession?.id ? "checkmark" : "appletv")
+                        Text(session.nowPlayingItem.map(RemoteFormat.displayTitle) ?? "Idle")
+                    }
+                }
+            }
+            Divider()
+            Button("Refresh TVs", systemImage: "arrow.clockwise") {
+                Task { await model.refreshSessions(silent: false) }
+            }
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "appletv")
+                Text(model.selectedSession?.deviceName ?? "Find a TV")
+                    .lineLimit(1)
+                Image(systemName: "chevron.down").font(.caption2.bold())
+            }
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(Color.foyerLinen)
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .accessibilityHint("Choose a TV or refresh the list")
+        .disabled(model.isSendingCommand)
+    }
+}
+
 struct RemoteNowPlayingTab: View {
     @Bindable var model: RemoteModel
     let onOpenQuickConnect: () -> Void
+    let onBrowse: () -> Void
     let onPickHandoffItem: (BaseItemDto) -> Void
 
     @State private var showAudioSheet = false
@@ -12,57 +51,72 @@ struct RemoteNowPlayingTab: View {
     @State private var confirmStop = false
 
     var body: some View {
-        ScrollView {
-            VStack(spacing: 20) {
-                deviceHeaderCard
-
-                if let error = model.errorBanner {
-                    bannerView(text: error, tint: .foyerAmber) {
-                        model.clearError()
+        GeometryReader { proxy in
+            ScrollView {
+                if let item = model.nowPlayingItem {
+                    VStack(spacing: 0) {
+                        hero(item, height: min(390, max(212, proxy.size.height * 0.41)) + proxy.safeAreaInsets.top)
+                        VStack(spacing: 20) {
+                            if let error = model.errorBanner {
+                                bannerView(text: error, tint: .foyerAmber) { model.clearError() }
+                            }
+                            playbackInfo(item)
+                            scrubber
+                            transport
+                            trackControls
+                        }
+                        .padding(.horizontal, 24)
+                        .padding(.bottom, 28)
+                        .frame(maxWidth: 580)
                     }
-                }
-
-                if model.isPlayingOnTV, let item = model.nowPlayingItem {
-                    nowPlayingCard(item: item)
-                    timelineAndTransportCard
-                    quickPanelsRow
                 } else {
-                    idleTVCard
-                    if !model.resumeItems.isEmpty || !model.nextUpItems.isEmpty {
-                        quickContinueShelf
+                    VStack(spacing: 28) {
+                        if let error = model.errorBanner {
+                            bannerView(text: error, tint: .foyerAmber) { model.clearError() }
+                        }
+                        idleTV
+                        if !model.resumeItems.isEmpty || !model.nextUpItems.isEmpty {
+                            quickContinueShelf
+                        }
                     }
+                    .padding(.horizontal, 22)
+                    .padding(.top, 36)
+                    .padding(.bottom, 24)
                 }
             }
-            .padding(.horizontal, 18)
-            .padding(.top, 12)
-            .padding(.bottom, 32)
+            .ignoresSafeArea(edges: model.isPlayingOnTV ? .top : [])
+            .scrollBounceBehavior(.basedOnSize)
+            .refreshable {
+                await model.refreshSessions(silent: false)
+                await model.refreshHomeShelves()
+            }
         }
         .background(Color.foyerTheatre.ignoresSafeArea())
-        .refreshable {
-            await model.refreshSessions(silent: false)
-            await model.refreshHomeShelves()
-        }
         .navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(.hidden, for: .navigationBar)
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
-                Button(action:onOpenQuickConnect) {
-                    Image(systemName: "qrcode").foregroundStyle(Color.foyerAmber)
-                }
-                .accessibilityLabel("Approve Apple TV sign-in")
+                Button(action: onOpenQuickConnect) { Image(systemName: "qrcode") }
+                    .accessibilityLabel("Approve Apple TV sign-in")
             }
             ToolbarItem(placement: .principal) {
-                HStack(spacing: 8) {
-                    FoyerMark(height: 22)
-                    Text("Foyer").font(.system(size: 22, weight: .bold)).foregroundStyle(Color.foyerLinen)
-                }.fixedSize()
+                if model.selectedSession != nil {
+                    RemoteDestinationMenu(model: model)
+                } else {
+                    HStack(spacing: 7) {
+                        FoyerMark(height: 20)
+                        Text("Foyer").font(.headline).foregroundStyle(Color.foyerLinen)
+                    }
+                }
             }
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
                     Task { await model.refreshSessions(silent: false) }
                 } label: {
-                    if model.isRefreshing { ProgressView().tint(Color.foyerLinen) }
-                    else { Image(systemName: "arrow.clockwise").foregroundStyle(Color.foyerLinen) }
+                    if model.isRefreshing { ProgressView() }
+                    else { Image(systemName: "arrow.clockwise") }
                 }
+                .disabled(model.isRefreshing)
                 .accessibilityLabel("Refresh Apple TV connection")
             }
         }
@@ -89,399 +143,251 @@ struct RemoteNowPlayingTab: View {
             Button("Stop playback", role: .destructive) {
                 model.sendPlaystate(.stop, feedback: "Stopped playback")
             }
-            Button("Keep playing", role: .cancel) {}
+            Button("Cancel", role: .cancel) {}
         }
+        .onChange(of: model.nowPlayingItem?.id) { resetControls() }
+        .onChange(of: model.selectedSession?.id) { resetControls() }
+        .onDisappear { model.scrubOverrideSeconds = nil }
     }
 
-    // MARK: - Device Header
-
-    private var deviceHeaderCard: some View {
-        HStack(spacing: 12) {
-            Circle()
-                .fill(statusDotColor)
-                .frame(width: 10, height: 10)
-
-            VStack(alignment: .leading, spacing: 2) {
-                if model.sessions.count > 1 {
-                    Menu {
-                        ForEach(model.sessions, id: \.id) { session in
-                            if let id = session.id {
-                                Button {
-                                    model.selectedSessionID = id
-                                } label: {
-                                    Label(
-                                        session.deviceName ?? "Apple TV",
-                                        systemImage: id == model.selectedSession?.id ? "checkmark" : "appletv"
-                                    )
-                                }
-                            }
-                        }
-                    } label: {
-                        HStack(spacing: 6) {
-                            Text(model.connectionState.badgeText)
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(Color.foyerLinen)
-                            Image(systemName: "chevron.up.chevron.down")
-                                .font(.caption2)
-                                .foregroundStyle(Color.foyerAmber)
-                        }
-                    }
-                } else {
-                    Text(model.connectionState.badgeText)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(Color.foyerLinen)
-                }
-
-                Text(statusSubline)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-
-            Spacer()
-
-            if let method = RemoteFormat.playMethodLabel(model.selectedSession?.playState?.playMethod),
-               model.isPlayingOnTV
-            {
-                Text(method)
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(Color.foyerTheatre)
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 4)
-                    .background(Color.foyerSea, in: Capsule())
-            }
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
-        .background(Color.foyerCard, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+    private func resetControls() {
+        model.scrubOverrideSeconds = nil
+        showAudioSheet = false
+        showSubtitlesSheet = false
+        showChaptersSheet = false
+        confirmStop = false
     }
 
-    private var statusDotColor: Color {
-        switch model.connectionState {
-        case .activeTV: return .foyerSea
-        case .staleTV, .connecting: return .foyerAmber
-        case .waitingForTV, .signedOut: return .secondary
-        case .offline, .sessionExpired: return .orange
-        }
-    }
-
-    private var statusSubline: String {
-        switch model.connectionState {
-        case .activeTV:
-            if model.isPlayingOnTV {
-                return model.isPausedOnTV ? "Paused on Apple TV" : "Playing on Apple TV"
-            }
-            return "Connected · Ready for handoff"
-        case .staleTV(_, let age):
-            return "Last activity \(age)s ago · Tap refresh if waking TV"
-        case .waitingForTV:
-            return "Open Foyer on Apple TV as \(model.active?.name ?? "your profile")"
-        case .offline(let detail):
-            return detail
-        case .connecting:
-            return model.active?.server.host ?? "Connecting"
-        case .sessionExpired:
-            return "Sign in again to reconnect"
-        case .signedOut:
-            return "Not connected"
-        }
-    }
-
-    // MARK: - Now Playing Hero Card
-
-    private func nowPlayingCard(item: BaseItemDto) -> some View {
+    private func hero(_ item: BaseItemDto, height: CGFloat) -> some View {
         let art = RemoteFormat.artworkSpec(for: item, preferBackdrop: true)
-        let videoBadge = RemoteFormat.videoSpecBadge(streams: model.activeMediaStreams)
+        return RemoteArtworkView(
+            itemID: art?.id, imageType: art?.type ?? "Backdrop",
+            maxWidth: 1280, profile: model.active, fallbackSymbol: "film"
+        )
+        .frame(height: height)
+        .overlay {
+            LinearGradient(stops: [
+                .init(color: .black.opacity(0.65), location: 0),
+                .init(color: .black.opacity(0.35), location: 0.26),
+                .init(color: .clear, location: 0.46),
+                .init(color: .clear, location: 0.60),
+                .init(color: Color.foyerTheatre, location: 1)
+            ], startPoint: .top, endPoint: .bottom)
+        }
+    }
 
-        return ZStack(alignment: .bottomLeading) {
-            RemoteArtworkView(
-                itemID: art?.id,
-                imageType: art?.type ?? "Backdrop",
-                maxWidth: 960,
-                profile: model.active,
-                fallbackSymbol: "film"
-            )
-            .frame(height: 215)
-            .frame(maxWidth: .infinity)
-
-            LinearGradient(
-                stops: [
-                    .init(color: .clear, location: 0.0),
-                    .init(color: Color.foyerTheatre.opacity(0.65), location: 0.55),
-                    .init(color: Color.foyerTheatre.opacity(0.96), location: 1.0),
-                ],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-
-            VStack(alignment: .leading, spacing: 6) {
-                if let videoBadge {
-                    Text(videoBadge)
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(Color.foyerAmber)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(Color.black.opacity(0.55), in: Capsule())
+    private func playbackInfo(_ item: BaseItemDto) -> some View {
+        let subtitle = RemoteFormat.displaySubtitle(item)
+        return HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 5) {
+                Group {
+                    if case .offline = model.connectionState {
+                        Label("Connection lost", systemImage: "wifi.slash")
+                    } else {
+                        Label(model.isPausedOnTV ? "Paused" : "Now playing",
+                              systemImage: model.isPausedOnTV ? "pause.fill" : "waveform")
+                    }
                 }
-
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(Color.foyerAmber)
                 Text(RemoteFormat.displayTitle(item))
-                    .font(.system(size: 28, weight: .medium, design: .serif))
+                    .font(.system(.largeTitle, design: .serif, weight: .medium))
                     .foregroundStyle(Color.foyerLinen)
-                    .lineLimit(2)
-
-                let subtitle = RemoteFormat.displaySubtitle(item)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityAddTraits(.isHeader)
                 if !subtitle.isEmpty {
                     Text(subtitle)
                         .font(.subheadline)
-                        .foregroundStyle(Color.foyerLinen.opacity(0.8))
-                        .lineLimit(1)
+                        .foregroundStyle(Color.foyerLinen.opacity(0.75))
                 }
             }
-            .padding(18)
-        }
-        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .strokeBorder(Color.white.opacity(0.08), lineWidth: 1)
-        )
-    }
-
-    // MARK: - Precision Timeline Scrubber & Transport Deck
-
-    private var timelineAndTransportCard: some View {
-        VStack(spacing: 18) {
-            TimelineView(.periodic(from: .now, by: 1.0)) { context in
-                let total = max(1, model.durationSeconds)
-                let current = model.interpolatedPosition(at: context.date)
-                let remaining = max(0, model.durationSeconds - current)
-
-                VStack(spacing: 8) {
-                    if let preview = model.scrubOverrideSeconds {
-                        Text("Jump to \(RemoteFormat.timestamp(preview))")
-                            .font(.caption.weight(.semibold))
-                            .monospacedDigit()
-                            .foregroundStyle(Color.foyerTheatre)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 4)
-                            .background(Color.foyerAmber, in: Capsule())
-                    }
-
-                    Slider(
-                        value: Binding(
-                            get: { min(max(0, current), total) },
-                            set: { newValue in model.scrubOverrideSeconds = newValue }
-                        ),
-                        in: 0 ... total,
-                        onEditingChanged: { editing in
-                            if !editing, let target = model.scrubOverrideSeconds {
-                                model.scrubOverrideSeconds = nil
-                                model.seek(toSeconds: target)
-                            }
-                        }
-                    )
-                    .tint(Color.foyerAmber)
-                    .disabled(!model.canSeekOnTV)
-
-                    HStack {
-                        Text(RemoteFormat.timestamp(current))
-                            .font(.caption.monospacedDigit())
-                            .foregroundStyle(Color.foyerLinen.opacity(0.85))
-                        Spacer()
-                        Text("-\(RemoteFormat.timestamp(remaining))")
-                            .font(.caption.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                    }
-                }
-            }
-
-            // Primary transport row
-            HStack(spacing: 14) {
-                transportStepButton(systemImage: "gobackward.30", label: "Back 30 seconds") {
-                    model.jumpRelative(seconds: -30)
-                }
-                transportStepButton(systemImage: "gobackward.10", label: "Back 10 seconds") {
-                    model.sendPlaystate(.rewind, feedback: "-10s")
-                }
-
-                Button {
-                    model.togglePlayPause()
-                } label: {
-                    Image(systemName: model.isPausedOnTV ? "play.fill" : "pause.fill")
-                        .font(.system(size: 28, weight: .semibold))
-                        .foregroundStyle(Color.foyerTheatre)
-                        .frame(width: 72, height: 72)
-                        .background(Color.foyerLinen, in: Circle())
-                }
-                .disabled(model.isSendingCommand)
-                .accessibilityLabel(model.isPausedOnTV ? "Play" : "Pause")
-
-                transportStepButton(systemImage: "goforward.10", label: "Forward 10 seconds") {
-                    model.sendPlaystate(.fastForward, feedback: "+10s")
-                }
-                transportStepButton(systemImage: "goforward.30", label: "Forward 30 seconds") {
-                    model.jumpRelative(seconds: 30)
-                }
-            }
-
-            // Secondary transport controls
-            HStack(spacing: 10) {
-                secondaryActionButton(title: "Restart", systemImage: "backward.end") {
-                    model.seek(toSeconds: 0, feedback: "Restarted")
-                }
-                .disabled(!model.canSeekOnTV || model.isSendingCommand)
-
-                if model.nowPlayingItem?.type == .episode {
-                    secondaryActionButton(title: "Next Ep", systemImage: "forward.end") {
+            Spacer(minLength: 0)
+            Menu {
+                if item.type == .episode {
+                    Button("Next episode", systemImage: "forward.end") {
                         model.sendPlaystate(.nextTrack, feedback: "Advancing to next episode")
                     }
-                    .disabled(model.isSendingCommand)
                 }
-
-                secondaryActionButton(title: "Stop", systemImage: "stop.fill", destructive: true) {
+                Button("Restart", systemImage: "backward.end") {
+                    model.seek(toSeconds: 0, feedback: "Restarted")
+                }
+                .disabled(!model.canSeekOnTV)
+                Button("Stop playback", systemImage: "stop.fill", role: .destructive) {
                     confirmStop = true
                 }
-                .disabled(model.isSendingCommand)
+            } label: {
+                Image(systemName: "ellipsis")
+                    .font(.headline)
+                    .foregroundStyle(Color.foyerLinen)
+                    .frame(width: 44, height: 44)
+                    .background(Color.white.opacity(0.09), in: Circle())
             }
+            .accessibilityLabel("More playback options")
+            .disabled(model.isSendingCommand)
         }
-        .padding(18)
-        .background(Color.foyerCard, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
     }
 
-    private func transportStepButton(systemImage: String, label: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: systemImage)
-                .font(.title3.weight(.medium))
-                .foregroundStyle(Color.foyerLinen)
-                .frame(width: 48, height: 48)
-                .background(Color.foyerElevated, in: Circle())
+    private var scrubber: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { context in
+            let duration = model.durationSeconds
+            let total = max(1, duration)
+            let current = model.interpolatedPosition(at: context.date)
+            let preview = model.scrubOverrideSeconds != nil
+            VStack(spacing: 0) {
+                Slider(
+                    value: Binding(
+                        get: { min(max(0, current), total) },
+                        set: { model.scrubOverrideSeconds = $0 }
+                    ),
+                    in: 0 ... total,
+                    onEditingChanged: { editing in
+                        if !editing, let target = model.scrubOverrideSeconds {
+                            model.scrubOverrideSeconds = nil
+                            model.seek(toSeconds: target)
+                        }
+                    }
+                )
+                .tint(Color.foyerAmber)
+                .disabled(!model.canSeekOnTV || model.isSendingCommand)
+                .accessibilityLabel("Playback position")
+                .accessibilityValue(RemoteFormat.timestamp(current))
+                HStack {
+                    Text(RemoteFormat.timestamp(current))
+                    Spacer()
+                    if preview { Text("Release to seek") }
+                    Spacer()
+                    Text(duration > 0 ? "−\(RemoteFormat.timestamp(duration - current))" : "–:––")
+                }
+                .font(.subheadline.weight(.medium).monospacedDigit())
+                .foregroundStyle(preview ? Color.foyerAmber : Color.foyerLinen.opacity(0.84))
+            }
+        }
+    }
+
+    private var transport: some View {
+        HStack(spacing: 0) {
+            step("gobackward.30", "Back 30 seconds", outer: true) { model.jumpRelative(seconds: -30) }
+            Spacer(minLength: 0)
+            step("gobackward.10", "Back 10 seconds") { model.sendPlaystate(.rewind, feedback: "−10s") }
+            Spacer(minLength: 0)
+            Button {
+                model.togglePlayPause()
+            } label: {
+                Image(systemName: model.isPausedOnTV ? "play.fill" : "pause.fill")
+                    .font(.system(size: 32, weight: .medium))
+                    .foregroundStyle(Color.foyerTheatre)
+                    .contentTransition(.symbolEffect(.replace))
+                    .frame(width: 78, height: 78)
+                    .background(Color.foyerLinen, in: Circle())
+            }
+            .accessibilityLabel(model.isPausedOnTV ? "Play" : "Pause")
+            Spacer(minLength: 0)
+            step("goforward.10", "Forward 10 seconds") { model.sendPlaystate(.fastForward, feedback: "+10s") }
+            Spacer(minLength: 0)
+            step("goforward.30", "Forward 30 seconds", outer: true) { model.jumpRelative(seconds: 30) }
         }
         .disabled(model.isSendingCommand)
+    }
+
+    private func step(_ symbol: String, _ label: String, outer: Bool = false, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(outer ? .title2 : .title)
+                .foregroundStyle(Color.foyerLinen.opacity(outer ? 0.70 : 1))
+                .frame(minWidth: 44, minHeight: 52)
+                .contentShape(Rectangle())
+        }
+        .disabled(outer && !model.canSeekOnTV)
         .accessibilityLabel(label)
     }
 
-    private func secondaryActionButton(
-        title: String,
-        systemImage: String,
-        destructive: Bool = false,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            Label(title, systemImage: systemImage)
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(destructive ? Color.orange : Color.foyerLinen)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 10)
-                .background(Color.foyerElevated, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        }
-    }
-
-    // MARK: - Audio / Subtitles / Chapters Buttons
-
-    private var quickPanelsRow: some View {
-        let activeAudio = model.audioStreams.first(where: { $0.index == model.selectedAudioIndex })
-        let activeSub = model.subtitleStreams.first(where: { $0.index == model.selectedSubtitleIndex })
-
-        return HStack(spacing: 12) {
-            panelButton(
-                title: "Audio",
-                value: activeAudio.map { RemoteFormat.languageName($0.language) } ?? "\(model.audioStreams.count)",
-                systemImage: "waveform"
-            ) {
-                showAudioSheet = true
-            }
-            .disabled(!model.supportsTrackSwitching || model.audioStreams.isEmpty)
-
-            panelButton(
-                title: "Subtitles",
-                value: activeSub.map { RemoteFormat.languageName($0.language) } ?? "Off",
-                systemImage: "captions.bubble"
-            ) {
-                showSubtitlesSheet = true
-            }
-            .disabled(!model.supportsTrackSwitching)
-
-            if !model.chapters.isEmpty {
-                panelButton(
-                    title: "Chapters",
-                    value: "\(model.chapters.count)",
-                    systemImage: "list.bullet"
-                ) {
-                    showChaptersSheet = true
+    private var trackControls: some View {
+        let activeAudio = model.audioStreams.first { $0.index == model.selectedAudioIndex }
+        let activeSub = model.subtitleStreams.first { $0.index == model.selectedSubtitleIndex }
+        let method = RemoteFormat.playMethodLabel(model.selectedSession?.playState?.playMethod)
+        let video = RemoteFormat.videoSpecBadge(streams: model.activeMediaStreams)
+        let details = [method, video].compactMap { $0 }.joined(separator: " · ")
+        return VStack(spacing: 14) {
+            HStack(alignment: .top, spacing: 6) {
+                trackButton("Audio", activeAudio.map { RemoteFormat.languageName($0.language) } ??
+                            (model.audioStreams.isEmpty ? "Unavailable" : "Default"), symbol: "waveform") {
+                    showAudioSheet = true
+                }
+                .disabled(!model.supportsTrackSwitching || model.audioStreams.isEmpty)
+                trackButton("Subtitles", activeSub.map { RemoteFormat.languageName($0.language) } ?? "Off",
+                            symbol: "captions.bubble") { showSubtitlesSheet = true }
+                    .disabled(!model.supportsTrackSwitching)
+                if !model.chapters.isEmpty {
+                    trackButton("Chapters", String(model.chapters.count), symbol: "list.bullet") {
+                        showChaptersSheet = true
+                    }
                 }
             }
+            .disabled(model.isSendingCommand)
+            if !details.isEmpty {
+                Text(details)
+                    .font(.footnote)
+                    .foregroundStyle(Color.foyerLinen.opacity(0.66))
+            }
         }
     }
 
-    private func panelButton(title: String, value: String, systemImage: String, action: @escaping () -> Void) -> some View {
+    private func trackButton(_ title: String, _ value: String, symbol: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            VStack(alignment: .leading, spacing: 6) {
-                Image(systemName: systemImage)
-                    .font(.headline)
-                    .foregroundStyle(Color.foyerAmber)
-                Text(title)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(Color.foyerLinen)
+            VStack(spacing: 5) {
+                Label(title, systemImage: symbol)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(Color.foyerLinen.opacity(0.8))
                 Text(value)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(Color.foyerLinen)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(14)
-            .background(Color.foyerCard, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .frame(maxWidth: .infinity, minHeight: 56)
+            .contentShape(Rectangle())
         }
+        .accessibilityLabel(title)
+        .accessibilityValue(value)
     }
 
-    // MARK: - Idle / Ready Card & Quick Continue Shelf
-
-    private var idleTVCard: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 12) {
-                Image(systemName: model.selectedSession == nil ? "appletv" : "play.tv")
-                    .font(.title2)
-                    .foregroundStyle(Color.foyerAmber)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(model.selectedSession == nil ? "No active Apple TV" : "Ready on \(model.selectedSession?.deviceName ?? "Apple TV")")
-                        .font(.headline)
-                        .foregroundStyle(Color.foyerLinen)
-                    Text(
-                        model.selectedSession == nil
-                            ? "Launch Foyer on your Apple TV using the same Jellyfin profile, or approve a new TV sign-in."
-                            : "Pick a film or episode below, or search your library to start playback on Apple TV."
-                    )
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+    private var idleTV: some View {
+        let connected = model.selectedSession != nil
+        return VStack(spacing: 16) {
+            Image(systemName: connected ? "play.tv" : "appletv")
+                .font(.system(size: 56, weight: .light))
+                .foregroundStyle(Color.foyerAmber)
+            Text(model.connectionState.badgeText)
+                .font(.system(.title, design: .serif, weight: .medium))
+                .foregroundStyle(Color.foyerLinen)
+            Text(idleMessage)
+                .foregroundStyle(Color.foyerLinen.opacity(0.75))
+                .multilineTextAlignment(.center)
+            if connected {
+                Button("Browse library", systemImage: "play.tv", action: onBrowse)
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
+            } else {
+                Button("Approve TV sign-in", systemImage: "qrcode", action: onOpenQuickConnect)
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
+                Button("Check again", systemImage: "arrow.clockwise") {
+                    Task { await model.refreshSessions(silent: false) }
                 }
-            }
-
-            if model.selectedSession == nil {
-                HStack(spacing: 12) {
-                    Button {
-                        Task { await model.refreshSessions(silent: false) }
-                    } label: {
-                        Label("Check again", systemImage: "arrow.clockwise")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(Color.foyerTheatre)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 11)
-                            .background(Color.foyerLinen, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    }
-
-                    Button {
-                        onOpenQuickConnect()
-                    } label: {
-                        Label("Approve TV", systemImage: "qrcode")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(Color.foyerLinen)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 11)
-                            .background(Color.foyerElevated, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    }
-                }
+                .frame(minHeight: 44)
+                .disabled(model.isRefreshing)
             }
         }
-        .padding(18)
-        .background(Color.foyerCard, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .frame(maxWidth: .infinity)
+    }
+
+    private var idleMessage: String {
+        switch model.connectionState {
+        case .activeTV: "Choose a film or episode to play on this TV."
+        case .staleTV(_, let age): "Last seen \(age)s ago. Open Foyer on the TV and refresh."
+        case .waitingForTV: "Open Foyer on your Apple TV and sign in as \(model.active?.name ?? "the same viewer")."
+        case .offline(let detail): detail
+        case .connecting: "Looking for TVs on \(model.active?.server.host ?? "your server")…"
+        case .sessionExpired, .signedOut: "Sign in again to reconnect."
+        }
     }
 
     private var quickContinueShelf: some View {

@@ -7,98 +7,124 @@ struct RemoteBrowseTab: View {
     @Bindable var model: RemoteModel
     let onPickPlayable: (BaseItemDto) -> Void
 
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var completedQuery = ""
+
+    private var query: String { model.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines) }
+
     var body: some View {
-        List {
-            if !model.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                Section(model.isSearching ? "Searching…" : "Results") {
-                    if model.searchResults.isEmpty && !model.isSearching {
-                        Text("No matching movies, shows, or episodes.")
-                            .foregroundStyle(.secondary)
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 24) {
+                if !query.isEmpty {
+                    if query != completedQuery || model.isSearching {
+                        ProgressView("Searching…")
+                            .frame(maxWidth: .infinity)
+                    } else if let error = model.searchError {
+                        ContentUnavailableView("Search unavailable", systemImage: "wifi.slash", description: Text(error))
+                    } else if model.searchResults.isEmpty {
+                        ContentUnavailableView.search(text: query)
                     } else {
                         ForEach(model.searchResults, id: \.id) { item in
-                            browseRow(item)
+                            browseLink(item) { RemoteMediaRow(item: item, profile: model.active) }
                         }
                     }
-                }
-            } else {
-                if !model.resumeItems.isEmpty {
-                    Section("Continue Watching") {
-                        ForEach(model.resumeItems, id: \.id) { item in
-                            browseRow(item)
-                        }
-                    }
-                }
-                if !model.nextUpItems.isEmpty {
-                    Section("Next Up") {
-                        ForEach(model.nextUpItems, id: \.id) { item in
-                            browseRow(item)
-                        }
-                    }
-                }
-                if !model.recentItems.isEmpty {
-                    Section("Recently Added") {
-                        ForEach(model.recentItems, id: \.id) { item in
-                            browseRow(item)
-                        }
-                    }
-                }
-                if model.resumeItems.isEmpty && model.nextUpItems.isEmpty && model.recentItems.isEmpty {
-                    Section {
-                        if model.isLoadingHome {
-                            HStack(spacing: 12) {
-                                ProgressView()
-                                Text("Loading library…").foregroundStyle(.secondary)
+                } else {
+                    if !model.resumeItems.isEmpty { shelf("Continue watching", items: model.resumeItems) }
+                    if !model.nextUpItems.isEmpty { shelf("Next up", items: model.nextUpItems) }
+                    if !model.recentItems.isEmpty {
+                        VStack(alignment: .leading, spacing: 12) {
+                            Text("Recently added").font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                            LazyVGrid(columns: [GridItem(.adaptive(minimum: typeSize.isAccessibilitySize ? 158 : 100),
+                                                       spacing: 12, alignment: .top)], spacing: 20) {
+                                ForEach(model.recentItems, id: \.id) { item in
+                                    browseLink(item) { poster(item) }
+                                }
                             }
+                        }
+                    }
+                    if model.resumeItems.isEmpty && model.nextUpItems.isEmpty && model.recentItems.isEmpty {
+                        if model.isLoadingHome {
+                            ProgressView("Loading library…").frame(maxWidth: .infinity)
                         } else {
-                            Text("Pull down to refresh your Jellyfin library.")
-                                .foregroundStyle(.secondary)
+                            ContentUnavailableView("No titles to show", systemImage: "film",
+                                                   description: Text("Search your library or pull down to refresh."))
                         }
                     }
                 }
             }
+            .foregroundStyle(Color.foyerLinen)
+            .padding(.horizontal, 20)
+            .padding(.vertical, 16)
         }
-        .scrollContentBackground(.hidden)
         .background(Color.foyerTheatre)
-        .navigationTitle("Send to TV")
+        .navigationTitle("Library")
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) { RemoteDestinationMenu(model: model) }
+        }
         .searchable(
             text: $model.searchQuery,
             placement: .navigationBarDrawer(displayMode: .always),
             prompt: "Movies, shows, or episodes"
         )
+        .scrollDismissesKeyboard(.interactively)
         .task(id: model.searchQuery) {
-            let trimmed = model.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-            if trimmed.isEmpty {
-                await model.performSearch()
-                return
+            let term = query
+            if !term.isEmpty {
+                try? await Task.sleep(for: .milliseconds(350))
+                guard !Task.isCancelled else { return }
             }
-            try? await Task.sleep(for: .milliseconds(350))
-            guard !Task.isCancelled else { return }
             await model.performSearch()
+            if !Task.isCancelled { completedQuery = term }
         }
         .refreshable {
-            await model.refreshHomeShelves()
+            if query.isEmpty { await model.refreshHomeShelves() }
+            else { await model.performSearch() }
             await model.refreshSessions(silent: true)
         }
     }
 
-    @ViewBuilder
-    private func browseRow(_ item: BaseItemDto) -> some View {
-        if RemoteFormat.isPlayable(item) {
-            Button {
-                onPickPlayable(item)
-            } label: {
-                RemoteMediaRow(item: item, profile: model.active)
+    private func shelf(_ title: String, items: [BaseItemDto]) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(title).font(.title2.bold()).accessibilityAddTraits(.isHeader)
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(alignment: .top, spacing: 14) {
+                    ForEach(items, id: \.id) { item in
+                        browseLink(item) { RemoteCompactMediaCard(item: item, profile: model.active) }
+                    }
+                }
+                .scrollTargetLayout()
             }
+            .scrollTargetBehavior(.viewAligned)
+            .contentMargins(.horizontal, 20, for: .scrollContent)
+            .padding(.horizontal, -20)
+        }
+    }
+
+    private func poster(_ item: BaseItemDto) -> some View {
+        let art = RemoteFormat.artworkSpec(for: item, preferBackdrop: false)
+        return VStack(alignment: .leading, spacing: 7) {
+            RemoteArtworkView(itemID: art?.id, imageType: art?.type ?? "Primary", maxWidth: 420,
+                              profile: model.active, fallbackSymbol: item.type == .series ? "tv" : "film")
+                .aspectRatio(2.0 / 3.0, contentMode: .fit)
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            Text(RemoteFormat.displayTitle(item))
+                .font(.subheadline.weight(.medium))
+                .multilineTextAlignment(.leading)
+                .lineLimit(2)
+        }
+    }
+
+    @ViewBuilder
+    private func browseLink<Content: View>(_ item: BaseItemDto, @ViewBuilder label: () -> Content) -> some View {
+        if RemoteFormat.isPlayable(item) {
+            Button { onPickPlayable(item) } label: { label() }
+                .buttonStyle(.plain)
+                .accessibilityHint("Choose a TV and review playback")
         } else {
             NavigationLink {
-                RemoteSeriesDrillDownView(
-                    parent: item,
-                    model: model,
-                    onPickPlayable: onPickPlayable
-                )
-            } label: {
-                RemoteMediaRow(item: item, profile: model.active)
-            }
+                RemoteSeriesDrillDownView(parent: item, model: model, onPickPlayable: onPickPlayable)
+            } label: { label() }
+            .buttonStyle(.plain)
         }
     }
 }
@@ -117,21 +143,21 @@ private struct RemoteMediaRow: View {
                 profile: profile,
                 fallbackSymbol: item.type == .series ? "tv" : "film"
             )
-            .frame(width: 92, height: 54)
+            .frame(width: 100, height: 60)
             .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
 
             VStack(alignment: .leading, spacing: 3) {
                 Text(RemoteFormat.displayTitle(item))
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(Color.foyerLinen)
-                    .lineLimit(1)
+                    .lineLimit(2)
 
                 let subtitle = RemoteFormat.displaySubtitle(item)
                 if !subtitle.isEmpty {
                     Text(subtitle)
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                        .lineLimit(2)
                 }
 
                 if let pos = item.userData?.playbackPositionTicks,
@@ -152,6 +178,8 @@ private struct RemoteMediaRow: View {
                     .foregroundStyle(Color.foyerSea)
             }
         }
+        .multilineTextAlignment(.leading)
+        .contentShape(Rectangle())
         .padding(.vertical, 2)
     }
 }
@@ -169,8 +197,7 @@ private struct RemoteSeriesDrillDownView: View {
         List {
             if let errorMessage {
                 Text(errorMessage).foregroundStyle(Color.foyerAmber)
-            }
-            if loading {
+            } else if loading {
                 HStack(spacing: 12) {
                     ProgressView()
                     Text("Loading…").foregroundStyle(.secondary)
@@ -199,6 +226,7 @@ private struct RemoteSeriesDrillDownView: View {
                 }
             }
         }
+        .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .background(Color.foyerTheatre)
         .navigationTitle(parent.name ?? "Episodes")
@@ -231,105 +259,79 @@ struct RemoteHandoffSheet: View {
 
     var body: some View {
         let art = RemoteFormat.artworkSpec(for: item, preferBackdrop: true)
-
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
-                    RemoteArtworkView(
-                        itemID: art?.id,
-                        imageType: art?.type ?? "Backdrop",
-                        maxWidth: 840,
-                        profile: model.active,
-                        fallbackSymbol: "film"
-                    )
-                    .frame(height: 190)
-                    .frame(maxWidth: .infinity)
-                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(RemoteFormat.displayTitle(item))
-                            .font(.system(size: 26, weight: .medium, design: .serif))
-                            .foregroundStyle(Color.foyerLinen)
-
-                        let subtitle = RemoteFormat.displaySubtitle(item)
-                        if !subtitle.isEmpty {
-                            Text(subtitle)
-                                .font(.subheadline)
-                                .foregroundStyle(Color.foyerAmber)
-                        }
-
-                        if let overview = item.overview, !overview.isEmpty {
-                            Text(overview)
-                                .font(.callout)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(4)
-                                .padding(.top, 4)
-                        }
+                VStack(alignment: .leading, spacing: 10) {
+                    RemoteArtworkView(itemID: art?.id, imageType: art?.type ?? "Backdrop",
+                                      maxWidth: 960, profile: model.active, fallbackSymbol: "film")
+                        .aspectRatio(16.0 / 9.0, contentMode: .fit)
+                        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+                        .padding(.bottom, 8)
+                    Text(RemoteFormat.displayTitle(item))
+                        .font(.system(.title, design: .serif, weight: .medium))
+                        .foregroundStyle(Color.foyerLinen)
+                    let subtitle = RemoteFormat.displaySubtitle(item)
+                    if !subtitle.isEmpty {
+                        Text(subtitle).font(.subheadline).foregroundStyle(Color.foyerAmber)
                     }
-
-                    if let tvName = model.selectedSession?.deviceName {
-                        Label("Target: \(tvName)", systemImage: "appletv")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(Color.foyerSea)
-                    } else {
-                        Label("Open Foyer on Apple TV to play remotely.", systemImage: "exclamationmark.triangle")
-                            .font(.caption)
-                            .foregroundStyle(Color.foyerAmber)
-                    }
-
-                    VStack(spacing: 12) {
-                        if resumeSeconds > 15 {
-                            Button {
-                                start(fromStart: false)
-                            } label: {
-                                Label(
-                                    "Resume at \(RemoteFormat.timestamp(resumeSeconds)) on TV",
-                                    systemImage: "play.fill"
-                                )
-                                .font(.headline)
-                                .foregroundStyle(Color.foyerTheatre)
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 14)
-                                .background(Color.foyerLinen, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                            }
-                            .disabled(sending || model.selectedSession == nil)
-
-                            Button {
-                                start(fromStart: true)
-                            } label: {
-                                Label("Play from Start on TV", systemImage: "backward.end")
-                                    .font(.subheadline.weight(.semibold))
-                                    .foregroundStyle(Color.foyerLinen)
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 13)
-                                    .background(Color.foyerElevated, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                            }
-                            .disabled(sending || model.selectedSession == nil)
-                        } else {
-                            Button {
-                                start(fromStart: true)
-                            } label: {
-                                Label("Play on Apple TV", systemImage: "play.fill")
-                                    .font(.headline)
-                                    .foregroundStyle(Color.foyerTheatre)
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 14)
-                                    .background(Color.foyerLinen, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                            }
-                            .disabled(sending || model.selectedSession == nil)
-                        }
+                    if let overview = item.overview, !overview.isEmpty {
+                        Text(overview).font(.body).foregroundStyle(Color.foyerLinen.opacity(0.78))
                     }
                 }
                 .padding(20)
             }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                VStack(spacing: 8) {
+                    RemoteDestinationMenu(model: model)
+                    if let error = model.handoffError {
+                        Text(error).font(.subheadline).foregroundStyle(Color.foyerAmber)
+                    }
+                    if model.selectedSession == nil {
+                        Text("Open Foyer on Apple TV as \(model.active?.name ?? "the same viewer"), then refresh the TV list.")
+                            .font(.subheadline)
+                            .foregroundStyle(Color.foyerLinen.opacity(0.8))
+                            .multilineTextAlignment(.center)
+                    } else {
+                        Button {
+                            start(fromStart: resumeSeconds <= 15)
+                        } label: {
+                            Group {
+                                if sending {
+                                    ProgressView().tint(Color.foyerTheatre)
+                                } else {
+                                    Label(resumeSeconds > 15 ? "Resume at \(RemoteFormat.timestamp(resumeSeconds))" : "Play on TV",
+                                          systemImage: "play.fill")
+                                }
+                            }
+                            .frame(maxWidth: .infinity, minHeight: 28)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.large)
+                        .tint(Color.foyerLinen)
+                        .foregroundStyle(Color.foyerTheatre)
+                        if resumeSeconds > 15 {
+                            Button("Play from start", systemImage: "backward.end") { start(fromStart: true) }
+                                .frame(minHeight: 44)
+                        }
+                    }
+                }
+                .disabled(sending || model.isSendingCommand)
+                .padding(.horizontal, 22)
+                .padding(.bottom, 12)
+                .background(.regularMaterial)
+            }
             .background(Color.foyerTheatre.ignoresSafeArea())
-            .navigationTitle("Send to Apple TV")
+            .navigationTitle("Send to TV")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Close") { dismiss() }
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Close", systemImage: "xmark") { dismiss() }
+                        .disabled(sending)
                 }
             }
+            .interactiveDismissDisabled(sending)
+            .onAppear { model.handoffError = nil }
+            .onChange(of: model.selectedSession?.id) { model.handoffError = nil }
         }
     }
 
@@ -442,22 +444,29 @@ struct RemoteAccountTab: View {
                             .foregroundStyle(.secondary)
                     } else {
                         ForEach(model.sessions, id: \.id) { session in
-                            VStack(alignment: .leading, spacing: 3) {
-                                HStack {
-                                    Text(session.deviceName ?? "Apple TV")
-                                        .font(.subheadline.weight(.semibold))
-                                        .foregroundStyle(Color.foyerLinen)
-                                    Spacer()
-                                    if session.id == model.selectedSession?.id {
-                                        Text("Selected")
-                                            .font(.caption2.weight(.semibold))
-                                            .foregroundStyle(Color.foyerSea)
+                            Button {
+                                if let id = session.id { model.selectedSessionID = id }
+                            } label: {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    HStack {
+                                        Text(session.deviceName ?? "Apple TV")
+                                            .font(.subheadline.weight(.semibold))
+                                            .foregroundStyle(Color.foyerLinen)
+                                        Spacer()
+                                        if session.id == model.selectedSession?.id {
+                                            Text("Selected")
+                                                .font(.caption2.weight(.semibold))
+                                                .foregroundStyle(Color.foyerSea)
+                                        }
                                     }
+                                    Text(session.nowPlayingItem.map { RemoteFormat.displayTitle($0) } ?? "Idle")
+                                        .font(.caption)
+                                        .foregroundStyle(Color.foyerLinen.opacity(0.7))
                                 }
-                                Text(session.nowPlayingItem.map { "Playing: \(RemoteFormat.displayTitle($0))" } ?? "Idle")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
+                                .frame(minHeight: 44)
+                                .contentShape(Rectangle())
                             }
+                            .disabled(model.isSendingCommand)
                         }
                     }
                     Button("Refresh TV list") {
@@ -489,130 +498,145 @@ struct RemoteConsentSheet: View {
     let model: RemoteModel
     let onSignInForOrigin: (URL) -> Void
 
+    @State private var approvalError: String?
+
     private var activeMatchesOrigin: Bool {
         model.active?.server == consent.origin
     }
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 22) {
-                VStack(spacing: 8) {
-                    Image(systemName: activeMatchesOrigin ? "appletv.fill" : "exclamationmark.shield.fill")
-                        .font(.system(size: 40))
-                        .foregroundStyle(activeMatchesOrigin ? Color.foyerAmber : Color.orange)
+            ScrollView {
+                VStack(spacing: 22) {
+                    VStack(spacing: 8) {
+                        Image(systemName: activeMatchesOrigin ? "appletv.fill" : "exclamationmark.shield.fill")
+                            .font(.system(size: 40))
+                            .foregroundStyle(activeMatchesOrigin ? Color.foyerAmber : Color.orange)
 
-                    Text("Apple TV Sign-In Request")
-                        .font(.title2.weight(.semibold))
-                        .foregroundStyle(Color.foyerLinen)
+                        Text("Apple TV Sign-In Request")
+                            .font(.title2.weight(.semibold))
+                            .foregroundStyle(Color.foyerLinen)
 
-                    Text("Confirm this exact code is currently displayed on your Apple TV before approving.")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
-                }
-
-                // Prominent 6-digit code card
-                Text(consent.formattedCode)
-                    .font(.system(size: 44, weight: .bold, design: .monospaced))
-                    .tracking(4)
-                    .foregroundStyle(Color.foyerAmber)
-                    .padding(.vertical, 16)
-                    .frame(maxWidth: .infinity)
-                    .background(Color.foyerCard, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-
-                // Explicit server & account details
-                VStack(alignment: .leading, spacing: 10) {
-                    detailRow(label: "Server", value: consent.origin.absoluteString)
-                    if let active = model.active, activeMatchesOrigin {
-                        detailRow(label: "Profile", value: active.name)
+                        Text("Confirm this exact code is currently displayed on your Apple TV before approving.")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
                     }
-                    detailRow(label: "Source", value: consent.fromDeepLink ? "Scanned QR link" : "Entered manually")
-                }
-                .padding(16)
-                .background(Color.foyerCard, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
 
-                if consent.isLikelyExpired() {
-                    Label(
-                        "This code is over 4 minutes old and may have expired on Apple TV.",
-                        systemImage: "clock.badge.exclamationmark"
-                    )
-                    .font(.caption)
-                    .foregroundStyle(Color.foyerAmber)
-                }
+                    // Prominent 6-digit code card
+                    Text(consent.formattedCode)
+                        .font(.system(size: 44, weight: .bold, design: .monospaced))
+                        .tracking(4)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                        .foregroundStyle(Color.foyerAmber)
+                        .padding(.vertical, 16)
+                        .frame(maxWidth: .infinity)
+                        .background(Color.foyerCard, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
 
-                if activeMatchesOrigin, let active = model.active {
-                    VStack(spacing: 12) {
-                        Button {
-                            Task { _ = await model.approvePendingConsent() }
-                        } label: {
-                            Group {
-                                if model.isAuthorizingConsent {
-                                    ProgressView().tint(Color.foyerTheatre)
-                                } else {
-                                    Text("Allow Apple TV as \(active.name)")
-                                        .font(.headline)
-                                }
-                            }
-                            .foregroundStyle(Color.foyerTheatre)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 14)
-                            .background(Color.foyerLinen, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    // Explicit server & account details
+                    VStack(alignment: .leading, spacing: 10) {
+                        detailRow(label: "Server", value: consent.origin.absoluteString)
+                        if let active = model.active, activeMatchesOrigin {
+                            detailRow(label: "Profile", value: active.name)
                         }
-                        .disabled(model.isAuthorizingConsent)
-
-                        Button("Decline", role: .cancel) {
-                            model.declinePendingConsent()
-                        }
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                        .padding(.vertical, 6)
+                        detailRow(label: "Source", value: consent.fromDeepLink ? "Scanned QR link" : "Entered manually")
                     }
-                } else {
-                    VStack(spacing: 12) {
-                        Text(
-                            model.active == nil
-                                ? "Sign in to \(consent.origin.host ?? consent.origin.absoluteString) first if you recognize this server."
-                                : "This request is for \(consent.origin.host ?? consent.origin.absoluteString), which does not match your active server (\(model.active?.server.host ?? "")). Only approve servers you trust."
+                    .padding(16)
+                    .background(Color.foyerCard, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+
+                    if consent.isLikelyExpired() {
+                        Label(
+                            "This code is over 4 minutes old and may have expired on Apple TV.",
+                            systemImage: "clock.badge.exclamationmark"
                         )
                         .font(.caption)
                         .foregroundStyle(Color.foyerAmber)
-                        .multilineTextAlignment(.center)
+                    }
 
-                        if let matching = model.matchingProfile(for: consent.origin) {
-                            Button {
-                                model.selectProfile(matching)
-                            } label: {
-                                Text("Switch to \(matching.name) on \(matching.server.host ?? "matching server")")
-                                    .font(.headline)
-                                    .foregroundStyle(Color.foyerTheatre)
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 14)
-                                    .background(Color.foyerLinen, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    if activeMatchesOrigin, let active = model.active {
+                        VStack(spacing: 12) {
+                            if let approvalError {
+                                Text(approvalError)
+                                    .font(.subheadline)
+                                    .foregroundStyle(Color.foyerAmber)
+                                    .multilineTextAlignment(.center)
                             }
-                        } else {
                             Button {
-                                onSignInForOrigin(consent.origin)
+                                Task {
+                                    approvalError = nil
+                                    if !(await model.approvePendingConsent()) {
+                                        approvalError = model.errorBanner
+                                    }
+                                }
                             } label: {
-                                Text("Sign in to \(consent.origin.host ?? "this server")")
-                                    .font(.headline)
-                                    .foregroundStyle(Color.foyerTheatre)
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 14)
-                                    .background(Color.foyerLinen, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                                Group {
+                                    if model.isAuthorizingConsent {
+                                        ProgressView().tint(Color.foyerTheatre)
+                                    } else {
+                                        Text("Allow Apple TV as \(active.name)")
+                                            .font(.headline)
+                                    }
+                                }
+                                .foregroundStyle(Color.foyerTheatre)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 14)
+                                .background(Color.foyerLinen, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                             }
-                        }
+                            .disabled(model.isAuthorizingConsent)
 
-                        Button("Decline", role: .cancel) {
-                            model.declinePendingConsent()
+                            Button("Decline", role: .cancel) {
+                                model.declinePendingConsent()
+                            }
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .padding(.vertical, 6)
                         }
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.secondary)
+                    } else {
+                        VStack(spacing: 12) {
+                            Text(
+                                model.active == nil
+                                    ? "Sign in to \(consent.origin.host ?? consent.origin.absoluteString) first if you recognize this server."
+                                    : "This request is for \(consent.origin.host ?? consent.origin.absoluteString), which does not match your active server (\(model.active?.server.host ?? "")). Only approve servers you trust."
+                            )
+                            .font(.caption)
+                            .foregroundStyle(Color.foyerAmber)
+                            .multilineTextAlignment(.center)
+
+                            if let matching = model.matchingProfile(for: consent.origin) {
+                                Button {
+                                    model.selectProfile(matching)
+                                } label: {
+                                    Text("Switch to \(matching.name) on \(matching.server.host ?? "matching server")")
+                                        .font(.headline)
+                                        .foregroundStyle(Color.foyerTheatre)
+                                        .frame(maxWidth: .infinity)
+                                        .padding(.vertical, 14)
+                                        .background(Color.foyerLinen, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                                }
+                            } else {
+                                Button {
+                                    onSignInForOrigin(consent.origin)
+                                } label: {
+                                    Text("Sign in to \(consent.origin.host ?? "this server")")
+                                        .font(.headline)
+                                        .foregroundStyle(Color.foyerTheatre)
+                                        .frame(maxWidth: .infinity)
+                                        .padding(.vertical, 14)
+                                        .background(Color.foyerLinen, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                                }
+                            }
+
+                            Button("Decline", role: .cancel) {
+                                model.declinePendingConsent()
+                            }
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                        }
                     }
                 }
-
-                Spacer(minLength: 0)
+                .padding(22)
             }
-            .padding(22)
             .background(Color.foyerTheatre.ignoresSafeArea())
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -663,18 +687,18 @@ struct RemoteSignInView: View {
         NavigationStack {
             Form {
                 Section {
-                    HStack(spacing: 12) {
-                        FoyerMark(height: 30)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Foyer Remote")
-                                .font(.system(size: 24, weight: .bold))
-                                .foregroundStyle(Color.foyerLinen)
-                            Text("Companion controller & Quick Connect for Apple TV")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
+                    VStack(alignment: .leading, spacing: 12) {
+                        FoyerMark(height: 40)
+                        Text("Foyer Remote")
+                            .font(.system(.largeTitle, design: .serif, weight: .medium))
+                            .foregroundStyle(Color.foyerLinen)
+                            .accessibilityAddTraits(.isHeader)
+                        Text("Sign in with the Jellyfin profile you use on Apple TV.")
+                            .font(.body)
+                            .foregroundStyle(Color.foyerLinen.opacity(0.78))
                     }
-                    .padding(.vertical, 6)
+                    .padding(.vertical, 8)
+                    .listRowInsets(EdgeInsets())
                 }
                 .listRowBackground(Color.clear)
 
@@ -697,6 +721,7 @@ struct RemoteSignInView: View {
                 Section("Jellyfin Server") {
                     TextField("https://", text: $server)
                         .keyboardType(.URL)
+                        .textContentType(.URL)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                 }
@@ -710,10 +735,11 @@ struct RemoteSignInView: View {
                                         Button(name) {
                                             username = name
                                         }
-                                        .font(.caption.weight(.semibold))
+                                        .buttonStyle(.plain)
+                                        .font(.subheadline.weight(.semibold))
                                         .foregroundStyle(username == name ? Color.foyerTheatre : Color.foyerLinen)
-                                        .padding(.horizontal, 12)
-                                        .padding(.vertical, 7)
+                                        .padding(.horizontal, 14)
+                                        .frame(minHeight: 44)
                                         .background(
                                             username == name ? Color.foyerAmber : Color.foyerElevated,
                                             in: Capsule()
@@ -733,6 +759,8 @@ struct RemoteSignInView: View {
                         .autocorrectionDisabled()
                     SecureField("Password", text: $password)
                         .textContentType(.password)
+                        .submitLabel(.go)
+                        .onSubmit { if canSubmit { submit() } }
                 }
 
                 Section {
@@ -749,7 +777,13 @@ struct RemoteSignInView: View {
                             Spacer()
                         }
                     }
-                    .disabled(loading || username.trimmingCharacters(in: .whitespaces).isEmpty)
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
+                    .tint(Color.foyerLinen)
+                    .foregroundStyle(Color.foyerTheatre)
+                    .disabled(!canSubmit)
+                    .listRowBackground(Color.clear)
+                    .listRowInsets(EdgeInsets())
                 }
             }
             .scrollContentBackground(.hidden)
@@ -763,11 +797,19 @@ struct RemoteSignInView: View {
                 }
             }
             .task(id: server) {
+                publicUsers = []
                 try? await Task.sleep(for: .milliseconds(450))
                 guard !Task.isCancelled else { return }
-                publicUsers = await model.fetchPublicUsers(for: server)
+                let users = await model.fetchPublicUsers(for: server)
+                guard !Task.isCancelled else { return }
+                publicUsers = users
             }
         }
+    }
+
+    private var canSubmit: Bool {
+        !loading && !username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+            !server.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     private func submit() {
