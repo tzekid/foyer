@@ -1,5 +1,5 @@
 #!/bin/bash
-# Real Jellyfin, disposable FileList state, no physical remote events and no audible media.
+# Disposable Jellyfin and FileList lab. Every media track contains digital silence.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 mkdir -p .build
@@ -36,6 +36,10 @@ ffmpeg -v error -f lavfi -i 'testsrc2=size=960x540:rate=24000/1001:duration=95' 
     -metadata:s:a:0 language=eng -metadata:s:a:1 language=deu -metadata:s:s:0 language=eng \
     -disposition:a:0 default -disposition:a:1 0 "$lab/source/offset.mkv"
 Tools/media-matrix.sh "$lab"
+# The unprivileged media origin can read only the generated samples mounted
+# below. Keep the parent and all sign-in state private to this process.
+chmod 755 "$lab/source"
+chmod 644 "$lab/source/"*
 swift Tools/fixture-art.swift "$lab/media"
 jelly=$(podman_lab run -d --name "$tag-server" --user "$(id -u):1000" -p 127.0.0.1:18886:8096 \
     -v "$lab:/lab:rw" -e JELLYFIN_DATA_DIR=/lab/data -e JELLYFIN_LOG_DIR=/lab/logs \
@@ -53,6 +57,23 @@ sim=$(xcrun simctl create "$tag" com.apple.CoreSimulator.SimDeviceType.Apple-TV-
     "${TVOS_RUNTIME:-com.apple.CoreSimulator.SimRuntime.tvOS-26-4}")
 xcrun simctl boot "$sim"
 xcrun simctl bootstatus "$sim"
+if test "${1:-}" = --remote; then
+    # Simulator clicks use their own sound service. Scope both controls to the
+    # fresh guest and refuse to send a remote press until silence is verified.
+    xcrun devicectl device settings audio -d "$sim" --volume 0
+    xcrun devicectl device info audio -d "$sim" --json-output "$lab/audio.json" >/dev/null
+    test "$(plutil -extract result.volume raw -o - "$lab/audio.json")" = 0
+    service=com.apple.audio.systemsoundserver-simd
+    xcrun simctl spawn "$sim" launchctl disable "system/$service"
+    xcrun simctl spawn "$sim" launchctl bootout "system/$service"
+    xcrun simctl spawn "$sim" launchctl print-disabled system | grep -F "$service" | grep disabled
+    xcrun simctl spawn "$sim" launchctl list > "$lab/guest-services"
+    if grep -Fq systemsoundserver "$lab/guest-services"; then exit 1; fi
+    xcodebuild -project Foyer.xcodeproj -scheme FoyerDownloads -destination "id=$sim" \
+        -derivedDataPath "${DERIVED_DATA:-$PWD/.build/Tests}" -onlyUsePackageVersionsFromResolvedFile \
+        -jobs 3 -configuration Debug -parallel-testing-enabled NO test
+    exit 0
+fi
 xcodebuild -project Foyer.xcodeproj -scheme Foyer -destination "id=$sim" \
     -derivedDataPath "${DERIVED_DATA:-$PWD/.build/Tests}" -onlyUsePackageVersionsFromResolvedFile \
     -jobs 3 -configuration Debug -only-testing:FoyerTests/Connection -only-testing:FoyerTests/AmbienceTests -parallel-testing-enabled NO test

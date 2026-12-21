@@ -143,8 +143,19 @@ class Fixture(BaseHTTPRequestHandler):
                 self.title
                 | {"id": "expired", "releases": [self.title["releases"][0] | {"selection": "replacement"}]}
             )
-        if downloads and endpoint == "catalog":
-            return self.reply({"movies": [self.title]})
+        if downloads:
+            seasons = dict(
+                id="seasons", title="Multiple seasons", media_type="series", year=2025,
+                overview="Two seasons with different release sizes.", genre="Documentary",
+                releases=[dict(selection=f"part-{n}", release=f"Season {n} · 1080p", size_gb=3.0*n,
+                               season_group=str(n), scope=f"Season {n}", seeders=7,
+                               profile=dict(label="1080p", codec="H.264")) for n in (1, 2)])
+            if endpoint == "catalog":
+                return self.reply({"movies": [self.title, seasons]})
+            if endpoint == "movie" and params.get("id") == ["seasons"]:
+                return self.reply(seasons)
+            if endpoint == "contents" and params.get("selection") in (["part-1"], ["part-2"]):
+                return self.reply({"episode_count": 8, "video_count": 8})
         if endpoint == "catalog" and params.get("q") == ["sample"]:
             Fixture.freed = Fixture.accepted = False
             return self.reply({"movies": [self.title]})

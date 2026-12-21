@@ -67,6 +67,13 @@ final class DownloadsJourney: XCTestCase {
         XCTAssertFalse(app.buttons["Choose a season"].exists)
         XCTAssertTrue(app.staticTexts["389 episodes"].waitForExistence(timeout: 4))
         capture("One season")
+        expectFocus(review)
+        remote.press(.select)
+        let old = app.buttons["storage.old"]
+        expectFocus(old)
+        capture("Space needed")
+        remote.press(.menu)
+        expectFocus(review)
         remote.press(.menu)
         expectFocus(result)
         remote.press(.right)
@@ -79,6 +86,48 @@ final class DownloadsJourney: XCTestCase {
         expectFocus(app.buttons["Movies"])
         remote.press(.left)
         expectFocus(app.buttons["Find"])
+        #else
+        throw XCTSkip("Local TV fixture only")
+        #endif
+    }
+
+    func testSeasonChoiceReviewAndCancel() throws {
+        #if targetEnvironment(simulator)
+        continueAfterFailure = false
+        app.launchEnvironment = ["FOYER_FIXTURE": "1"]
+        app.launch()
+        expectFocus(app.buttons["Tonight"])
+        remote.press(.right)
+        expectFocus(app.buttons["Find"])
+        remote.press(.down)
+        let single = app.buttons["find.title.sample"]
+        XCTAssertTrue(single.waitForExistence(timeout: 8))
+        if !single.hasFocus { remote.press(.down) }
+        expectFocus(single)
+        remote.press(.down)
+        let result = app.buttons["find.title.seasons"]
+        expectFocus(result)
+        remote.press(.select)
+        expectFocus(app.buttons["find.season.1"])
+        XCTAssertTrue(app.buttons["find.version.part-1"].exists)
+        remote.press(.right)
+        remote.press(.select)
+        let second = app.buttons["find.version.part-2"]
+        XCTAssertTrue(second.waitForExistence(timeout: 5))
+        remote.press(.down)
+        expectFocus(second)
+        capture("Choose season")
+        remote.press(.select)
+        expectFocus(app.buttons["find.watch"])
+        remote.press(.select)
+        XCTAssertTrue(app.buttons["Confirm download"].waitForExistence(timeout: 5))
+        capture("Confirmation")
+        remote.press(.menu)
+        expectFocus(app.buttons["find.watch"])
+        remote.press(.menu)
+        expectFocus(second)
+        remote.press(.menu)
+        expectFocus(result)
         #else
         throw XCTSkip("Local TV fixture only")
         #endif

@@ -18,7 +18,6 @@ struct FoyerApp: App {
                     Login()
                 }
             }.environment(house).preferredColorScheme(.dark)
-                .tint(Color.linen)
                 .onOpenURL { house.handle($0) }
                 .alert("Foyer", isPresented: Binding(get: { house.message != nil }, set: { if !$0 { house.message = nil }})) {
                     Button("Close", role: .cancel) {}

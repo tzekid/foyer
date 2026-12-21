@@ -51,7 +51,7 @@ struct Versions: View {
                 // A sole release is already an exact choice. The confirmation still runs all server checks.
                 ReleasePage(movie: title, release: only, match: local, direct: true)
             } else {
-                HStack(alignment: .top, spacing: 68) {
+                HStack(alignment: .center, spacing: 68) {
                     FindTitleInfo(movie: title, film: local)
                         .frame(maxWidth: 774, alignment: .leading)
                     VStack(alignment: .leading, spacing: 16) {
@@ -65,11 +65,13 @@ struct Versions: View {
                         if let failed { Text(failed).font(.caption).foregroundStyle(Color.amber) }
                         releaseList
                     }
+                    .frame(maxHeight: shown.count <= 2 ? CGFloat(442 + shown.count * 192) : .infinity)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .focusSection()
                 }
                 .padding(.horizontal, 34).padding(.vertical, 40)
-                .background(TheatreTheme.obsidian.ignoresSafeArea())
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(EmptyStage())
                 .task { await room.downloads.refresh() }
             }
         }
@@ -154,7 +156,7 @@ struct Versions: View {
                     Spacer()
                     Text(gigabytes(release.size_gb)).monospacedDigit().fixedSize()
                 }
-                if !release.format.isEmpty, let scope = release.coverage {
+                if !release.format.isEmpty, let scope = release.coverage, !release.release.hasPrefix(scope) {
                     Text(scope).font(.system(size: 24, weight: .semibold)).lineLimit(2)
                 }
                 Text(release.release).font(.system(size: 23)).lineLimit(2).opacity(0.85)
@@ -238,17 +240,31 @@ private struct ReleasePage: View {
     }
     private var back: String { direct ? "Back to Find" : "Back to versions" }
     private var confirmation: String {
-        [watch ? "Download & watch" : "Download for later", release.release, gigabytes(release.size_gb), release.subtitle]
-            .joined(separator: " · ")
+        let name = [movie.title, release.coverage].compactMap { $0 }.joined(separator: " · ")
+        return name + "\n" + gigabytes(release.size_gb) + (watch ? " · Download and watch" : " · Download for later")
+    }
+
+    private var hasDetails: Bool {
+        match != nil || movie.poster != nil || movie.overview?.isEmpty == false || movie.cast?.isEmpty == false
+            || !movie.scores.isEmpty || summary?.synopsis?.isEmpty == false
     }
 
     var body: some View {
-        HStack(alignment: .top, spacing: 76) {
-            FindTitleInfo(movie: movie, film: match, summary: summary)
-                .frame(maxWidth: 776, alignment: .leading)
-                .padding(.top, 14)
+        HStack(alignment: .center, spacing: 76) {
+            if hasDetails {
+                FindTitleInfo(movie: movie, film: match, summary: summary)
+                    .frame(maxWidth: 776, alignment: .leading)
+            }
             ScrollView {
-                VStack(alignment: .leading, spacing: 22) {
+                VStack(alignment: .leading, spacing: 23) {
+                    if !hasDetails {
+                        Text(movie.title).font(.system(size: 66, weight: .semibold, design: .serif))
+                            .lineLimit(2).minimumScaleFactor(0.7)
+                        Text([movie.year.map(String.init), movie.kind, movie.genre].compactMap { $0 }
+                                .filter { !$0.isEmpty }.joined(separator: "   ·   "))
+                            .foregroundStyle(TheatreTheme.secondaryText).font(.system(size: 27))
+                        Divider().padding(.vertical, 4)
+                    }
                     releaseInfo
                     if let failed { Text(failed).font(.caption).foregroundStyle(Color.amber) }
                     actions
@@ -259,11 +275,14 @@ private struct ReleasePage: View {
                     if direct { MoreVersions(title: movie) }
                 }
                 .buttonStyle(TheatreGlassButtonStyle())
-                .frame(maxWidth: .infinity, alignment: .leading).padding(18)
-            }.focusSection()
+                .frame(maxWidth: .infinity, alignment: .leading).padding(28)
+            }
+            .defaultScrollAnchor(.center, for: .alignment)
+            .frame(maxWidth: hasDetails ? .infinity : 940).focusSection()
         }
-        .padding(.horizontal, 34).padding(.vertical, 40)
-        .background(TheatreTheme.obsidian.ignoresSafeArea())
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, 34).padding(.vertical, 24)
+        .background(EmptyStage())
         .task {
             await q.refresh()
             if !Task.isCancelled { checking = false }
@@ -280,25 +299,25 @@ private struct ReleasePage: View {
         .onChange(of: phase) { _, value in if value == .background { watch = false } }
         .onChange(of: room.playing?.id) { _, id in if id != nil { watch = false } }
         .onDisappear { watch = false }
-        .navigationDestination(isPresented: $storage) { StoragePage(required: release.size_gb) }
+        .navigationDestination(isPresented: $storage) { StoragePage(required: release.size_gb, releaseTitle: movie.title) }
         .navigationDestination(isPresented: $episodes) {
             IncludedEpisodes(title: movie.title, items: summary?.episodes ?? [])
         }
         .confirmationDialog(confirmation, isPresented: $review, titleVisibility: .visible) {
             Button("Cancel", role: .cancel) {}
-            Button("Confirm this release") { submit() }
+            Button("Confirm download") { submit() }
         }
     }
 
     private var releaseInfo: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("FileList").font(.caption).foregroundStyle(Color.amber)
-            Text(release.coverage ?? "Movie download").font(.system(size: 46, weight: .semibold))
+            Text(release.coverage ?? "Movie download").font(.system(size: 39, weight: .semibold))
                 .lineLimit(2).minimumScaleFactor(0.7)
             if !release.format.isEmpty {
                 Text(release.format).font(.system(size: 29, weight: .medium)).lineLimit(2)
             }
             Text(release.release).font(.system(size: 23)).foregroundStyle(TheatreTheme.secondaryText)
+                .lineLimit(2).truncationMode(.middle)
             HStack {
                 Text(gigabytes(release.size_gb)).font(.system(size: 32, weight: .semibold))
                 Text(release.peers).font(.caption).foregroundStyle(Color.sea)
@@ -339,10 +358,17 @@ private struct ReleasePage: View {
         } else if let snapshot = q.state, q.failure == nil {
             let space = snapshot.downloadable_gb
             if release.size_gb > space {
-                Text("Need " + gigabytes(release.size_gb - space) + " more").font(.headline)
-                Text(gigabytes(space) + " available").font(.body).foregroundStyle(TheatreTheme.secondaryText)
-                if snapshot.can_manage_storage { Button("Review storage") { storage = true } }
-                Button(direct ? "Back to Find" : "Choose another version") { dismiss() }
+                VStack(alignment: .leading, spacing: 12) {
+                    ProgressView(value: max(0, space / release.size_gb)).tint(Color.amber)
+                    Text(gigabytes(space) + " available   ·   " + gigabytes(release.size_gb - space) + " more needed")
+                        .font(.system(size: 27, weight: .medium)).foregroundStyle(Color.amber)
+                }
+                HStack(spacing: 22) {
+                    if snapshot.can_manage_storage {
+                        Button("Review storage") { storage = true }.buttonStyle(TheatrePrimaryButtonStyle())
+                    }
+                    Button(direct ? "Back to Find" : "Choose another version") { dismiss() }
+                }.focusSection()
             } else {
                 Text(gigabytes(space) + " available").font(.body).foregroundStyle(Color.sea)
                 if snapshot.watch_downloads_enabled {

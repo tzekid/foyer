@@ -160,10 +160,16 @@ struct Discover: View {
     private var controls: some View {
         @Bindable var model = find
         return HStack(spacing: 24) {
-            TextField(linked ? "Search your library and FileList" : "Search movies and series", text: $model.term)
-                .accessibilityIdentifier("find").autocorrectionDisabled().submitLabel(.search)
-                .frame(maxWidth: linked ? .infinity : 1040)
-                .focused($focus, equals: .search).onSubmit { remember() }
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass").foregroundStyle(TheatreTheme.secondaryText)
+                    .padding(.leading, 24).accessibilityHidden(true)
+                TextField(linked ? "Search your library and FileList" : "Search movies and series", text: $model.term)
+                    .accessibilityIdentifier("find").autocorrectionDisabled().submitLabel(.search)
+                    .focused($focus, equals: .search).onSubmit { remember() }
+            }
+            .frame(maxWidth: linked ? .infinity : 1040)
+            .background(TheatreTheme.surface, in: Capsule())
+            .overlay(Capsule().strokeBorder(TheatreTheme.hairline, lineWidth: 1).allowsHitTesting(false))
             if !find.term.isEmpty {
                 Button("Clear") { find.term = ""; focus = .search }
                     .buttonStyle(TheatreGlassButtonStyle())
@@ -544,8 +550,12 @@ private struct DownloadRow: View {
                 TheatreTheme.surface
                 Image(systemName: complete ? "checkmark.circle" : "arrow.down.circle").font(.system(size: 40))
                     .foregroundStyle(Color.linen)
-                if let id = job.available?.id {
+                if let id = job.watch {
                     FoyerImage(id: id, type: "Backdrop", width: 360, jelly: room.jelly)
+                } else if !complete {
+                    Circle().trim(from: 0, to: max(0, min(1, (job.progress_percent ?? 0) / 100)))
+                        .stroke(Color.amber, style: StrokeStyle(lineWidth: 4, lineCap: .round))
+                        .rotationEffect(.degrees(-90)).frame(width: 64, height: 64)
                 }
             }.frame(width: 191, height: 108).clipShape(RoundedRectangle(cornerRadius: 12))
             VStack(alignment: .leading, spacing: 8) {
@@ -569,6 +579,8 @@ struct StoragePage: View {
     @Environment(Room.self) var room
     @Environment(\.dismiss) private var dismiss
     let required: Double?
+    var releaseTitle: String? = nil
+    @FocusState private var selectedItem: String?
     @State private var items: Inventory?
     @State private var chosen: Stored?
     @State private var message: String?
@@ -596,8 +608,9 @@ struct StoragePage: View {
                     }.padding(.vertical, 16)
                 }
                 if let required, let space = room.downloads.state?.downloadable_gb {
-                    Text(required > space ? "Need another " + gigabytes(required - space) : "This version fits now.")
-                        .foregroundStyle(Color.amber)
+                    let detail = releaseTitle.map { " for " + $0 } ?? ""
+                    Text(required > space ? "Need another " + gigabytes(required - space) + detail : "This version fits now.")
+                        .foregroundStyle(Color.amber).lineLimit(1).truncationMode(.tail)
                 }
                 if let message { Text(message) }
                 if working { ProgressView() }
@@ -620,6 +633,8 @@ struct StoragePage: View {
                                         }
                                     }
                                 }.buttonStyle(TheatreRowButtonStyle()).disabled(!entry.deletable || working)
+                                    .focused($selectedItem, equals: entry.id)
+                                    .accessibilityIdentifier("storage." + entry.id)
                             }
                         }.padding(.horizontal, 27).padding(.vertical, 16)
                     }.focusSection()
@@ -627,7 +642,13 @@ struct StoragePage: View {
                 }
             }.padding(.horizontal, 45)
         }
-        .task { await refresh() }
+        .task {
+            let firstVisit = items == nil
+            await refresh()
+            if firstVisit, required != nil, !Task.isCancelled {
+                selectedItem = items?.items.first(where: \.deletable)?.id
+            }
+        }
         .fullScreenCover(item: $chosen) { v in
             RemovalView(id: v.id, cancel: false) { removed in
                 chosen = nil
