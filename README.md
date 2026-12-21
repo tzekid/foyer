@@ -37,6 +37,15 @@ These are tvOS simulator captures of the running client. The demo library uses [
 
 Build **FoyerRemote** on an iPhone running iOS 26 or later. Sign into the same server, open Foyer on the TV, then select that TV on the phone. You can search, start playback, scrub, pause and change tracks while the film stays on screen. [Set up the phone and pair a TV](Docs/Install.md#use-the-iphone-remote).
 
+<details>
+<summary>See the iPhone remote during playback</summary>
+
+<img src="Docs/Screens/Remote.jpg" alt="Foyer Remote paused 21 seconds into the test video, with audio and subtitle choices under the playback controls" width="290">
+
+Captured during the [two-device test](Docs/Engineering.md#run-the-workflows). The test generates its own video and cover art.
+
+</details>
+
 ## Inside the project
 
 The TV and phone are native Swift apps. Jellyfin handles sessions, permissions and watch history. [Engineering notes](Docs/Engineering.md) trace a remote press through the player, explain the C23 experiments, and show how to reproduce a two-device test with a disposable Jellyfin server.

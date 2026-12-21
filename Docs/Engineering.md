@@ -26,7 +26,7 @@ SwiftUI handles most layout and focus. A long episode list needs stable item ide
 3. For an in-progress file from the optional download service, the client can check availability at the destination before it attempts the jump. It can’t infer that a timestamp is readable from the percentage downloaded.
 4. [Playback reporting](../Core/Service.swift) serialises updates for a session, so an older progress report can’t overtake a stop.
 
-The production player uses an existing decoder stack to cover heterogeneous libraries. The [C23 pilot](../Pilot/RESULTS.md) investigates a narrower question. Can a decoder seek across partial data and resume both video and audio in sync? A regression delivered a picture after a backward seek while dropping audio. The repaired test checks timestamps and continued delivery on both tracks. Its timings describe a simulator fixture, not HDMI output or device performance.
+The production player uses an existing decoder stack to cover heterogeneous libraries. The [C23 pilot](../Pilot/RESULTS.md) investigates a narrower question. Can a decoder seek across partial data and resume both video and audio in sync? A regression delivered a picture after a backward seek while dropping audio. The repaired test checks timestamps and continued delivery on both tracks. Its timings describe the simulator fixture. HDMI output and performance on a real TV require separate measurements.
 
 ## Run the workflows
 
@@ -36,11 +36,16 @@ The test lab needs Xcode, the tvOS 26.4 simulator runtime, Python 3, FFmpeg and 
 
 ```sh
 ./Tools/test-local.sh
+./Tools/test-local.sh --remote
 ./Tools/test-local.sh --handoff
 (cd Markers && swift test)
 ```
 
-The first command starts an isolated Jellyfin server, a media origin, a local download fixture and a disposable TV simulator. The second also needs the iOS 26.4 runtime. It exercises Quick Connect approval, playback, pause, seek and stop across two simulator processes. The lab uses loopback ports 18886 and 18887. The default suite uses generated silent media and routes simulated player audio to a null output. The separate remote UI scheme sends system input, which can produce Apple interface sounds on an unmuted simulator.
+The lab starts an isolated Jellyfin server, a media origin, a local download fixture and a disposable TV simulator. It uses loopback ports 18886 and 18887. The video samples have silent audio streams. The player routes simulator playback to a null output.
+
+* The default run covers server sessions, restricted accounts, codec changes, long seasons, playback recovery and storage.
+* `--remote` presses the remote buttons in a fresh tvOS simulator. It verifies both the guest volume and the guest’s interface sound service before sending any button events. It stops if it can’t verify silence.
+* `--handoff` also needs the iOS 26.4 runtime. It exercises Quick Connect approval, playback, pause, seek and stop across two simulator processes.
 
 The [lab setup](../Tools/test-local.sh) pins container images, checks fixture availability and cleans up its own containers and devices. The [installer](../Tools/install-tv.sh) selects a paired physical TV, checks the signature and confirms the installed bundle. Signing certificates and provisioning profiles stay on the Mac.
 
