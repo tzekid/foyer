@@ -1,0 +1,51 @@
+# Engineering notes
+
+## Why the remote drives the design
+
+On a TV, a control can be on screen and still be unreachable. An early Downloads screen put a single Play button at the far right of a completed download. The Storage and Refresh buttons above it occupied a narrower strip. Pressing Up could leave the viewer stranded.
+
+The row now acts as one wide target. The toolbar spans the screen. Back goes to the active tab and returns from Storage to its own button. [The remote tests](../UITests/DownloadsJourney.swift) press the buttons and check which element has focus at each step. A test of the download API alone missed this failure.
+
+## Where the code runs
+
+| Component | Choice | What it owns |
+| --- | --- | --- |
+| [Apple TV](../App/Library.swift) | Swift 6, SwiftUI, Observation | Active profile, top-level sections, navigation and playback presentation |
+| [Long seasons](../App/Episodes.swift) | UIKit, diffable data source | Incremental episode updates and focus restoration by episode ID |
+| [Playback](../Core/Session.swift) | MPVUI, libmpv, Jellyfin Swift SDK | Source selection, seeking, track changes, quality and progress reports |
+| [iPhone](../Companion/RemoteModel.swift) | SwiftUI, Swift concurrency | Browse and control a selected Jellyfin session, then reconcile its reported state |
+| [Intro detection](../Markers) | Swift and C23 | Compare audio fingerprints for recurring segments |
+| [Experimental player](../Pilot) | C23, Clang bounds safety, FFmpeg and Apple sample buffers | Test byte-range access, decoder cancellation and timestamp behaviour separately from the shipping player |
+
+SwiftUI handles most layout and focus. A long episode list needs stable item identity while metadata arrives. The player also needs a single owner of remote input while control panels appear and disappear. Those two boundaries use UIKit. A [pure state transition](../App/TheatrePlayerState.swift) decides what a remote event means, and the [responder](../App/Remote.swift) applies the resulting action.
+
+## Following a seek
+
+1. The [timeline](../App/Timeline.swift) draws the proposed time above the destination on the track. When Jellyfin provides trickplay tiles, the preview and timestamp travel together. The original playback position stays visible.
+2. [ScreenModel](../Core/Session.swift) keeps the proposed time separate from the position the player has confirmed. Cancelling a preview leaves playback where it was.
+3. For an in-progress file from the optional download service, the client can check availability at the destination before it attempts the jump. It can’t infer that a timestamp is readable from the percentage downloaded.
+4. [Playback reporting](../Core/Service.swift) serialises updates for a session, so an older progress report can’t overtake a stop.
+
+The production player uses an existing decoder stack to cover heterogeneous libraries. The [C23 pilot](../Pilot/RESULTS.md) investigates a narrower question. Can a decoder seek across partial data and resume both video and audio in sync? A regression delivered a picture after a backward seek while dropping audio. The repaired test checks timestamps and continued delivery on both tracks. Its timings describe a simulator fixture, not HDMI output or device performance.
+
+## Run the workflows
+
+Start with [the setup guide](Install.md). The Xcode project and Swift package lock are committed. After changing targets or source membership, regenerate with `xcodegen generate`.
+
+The test lab needs Xcode, the tvOS 26.4 simulator runtime, Python 3, FFmpeg and a running Podman machine. Set `PODMAN_CONNECTION` if you use a different connection. `TVOS_RUNTIME` and `IOS_RUNTIME` override the simulator runtime identifiers.
+
+```sh
+./Tools/test-local.sh
+./Tools/test-local.sh --handoff
+(cd Markers && swift test)
+```
+
+The first command starts an isolated Jellyfin server, a media origin, a local download fixture and a disposable TV simulator. The second also needs the iOS 26.4 runtime. It exercises Quick Connect approval, playback, pause, seek and stop across two simulator processes. The lab uses loopback ports 18886 and 18887. The default suite uses generated silent media and routes simulated player audio to a null output. The separate remote UI scheme sends system input, which can produce Apple interface sounds on an unmuted simulator.
+
+The [lab setup](../Tools/test-local.sh) pins container images, checks fixture availability and cleans up its own containers and devices. The [installer](../Tools/install-tv.sh) selects a paired physical TV, checks the signature and confirms the installed bundle. Signing certificates and provisioning profiles stay on the Mac.
+
+## Service boundary
+
+Foyer uses Jellyfin’s user permissions. The phone never needs an administrator API key to control the TV. The standard client supports HTTPS Jellyfin servers. The optional [FileList contract](../Core/FileList.swift) expects a separately managed service under the same origin. A regular Jellyfin server doesn’t implement those routes. The [fixture](../Tools/fixture.py) shows the request and response shapes for development.
+
+Use the simulator to check control flow, focus, recovery and stream selection. Check HDR, receiver output, real Siri Remote swipes and Wi-Fi behaviour on physical equipment.
