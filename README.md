@@ -16,7 +16,8 @@ You build Foyer in Xcode. You’ll need a Mac, tvOS 26 or later and your own Jel
 
 - **Find a title.** Press Right anywhere in Tonight to search. Choose **Episodes** when you remember an episode name. Movie and series matches get their own list.
 - **Keep your place.** Open a movie and press Back to return to the same poster. Long seasons open at the episode you can resume.
-- **Adjust playback.** Press Down to switch tracks, change subtitles or choose a streaming quality. On servers with Trickplay images, the preview follows the time you’re seeking to.
+- **Adjust playback.** Press Down to switch tracks, change subtitles or choose streaming quality. On servers with Trickplay images, the preview follows the time you’re seeking to.
+- **Shuffle a show.** Choose Shuffle on a series or season. During an episode, open **Down → Up Next** to change the order without restarting it.
 
 ![The playback menu open during Big Buck Bunny](Docs/Screens/Player.jpg)
 
@@ -60,6 +61,6 @@ Captured during the [two-device test](Docs/Engineering.md#run-the-workflows), wh
 
 The Swift 6 apps use SwiftUI for most screens. UIKit keeps a stable selection as long lists grow. The TV uses mpv to play formats including MKV, MP4 and AVI. Jellyfin manages profiles, permissions and watch history.
 
-A standard Jellyfin server is enough to watch your library. To [request a movie or season](Docs/Install.md#request-a-movie-or-season), connect a Seerr account. FileList, Downloads and Storage depend on a private server integration that isn’t included here.
+A standard Jellyfin server is enough to watch your library. To [request a movie or season](Docs/Install.md#request-a-movie-or-season), connect a Seerr account. FileList, Downloads, Storage and Archived use a [private server integration](Docs/Engineering.md#service-boundary) that isn’t included here.
 
 [Engineering notes](Docs/Engineering.md) trace a seek from the remote to the server, explain the C23 experiments and show how to run the silent test suite with a disposable Jellyfin server.

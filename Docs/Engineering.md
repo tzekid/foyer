@@ -41,6 +41,12 @@ A saved position can point partway into a film even when the first frame never a
 
 [The remote test](../UITests/Journey.swift) points the first play attempt at a missing file. It selects Retry, seeks, changes the sleep timer and returns to the original film. This checks who receives the next remote press after each screen disappears.
 
+## Episode order
+
+[WatchQueue](../Core/WatchQueue.swift) keeps a local play order while Jellyfin remains responsible for playback sessions. Unwatched titles come first. The client puts recent and in-progress titles later in the queue, remembers the last 20 choices per profile and keeps the current episode playing when you change modes.
+
+A library can opt into era browsing with tags such as `Era · Early years`. A tag such as `Alternate of S01E04` excludes a duplicate from Shuffle only when the original episode is in the same selection. Both copies remain visible for manual playback. Group viewing uses the shared session’s play order.
+
 ## Measuring scrolling
 
 A display callback can arrive on time while focus lands on the wrong item. To check both, record the requested and selected item IDs in order, the time of each focus change and the intervals between display callbacks. Run the same route forward and back several times, then leave the section and return. A stable average can hide a pause on the first press.
@@ -71,5 +77,11 @@ The [lab setup](../Tools/test-local.sh) pins container images, checks fixture av
 ## Service boundary
 
 Foyer uses Jellyfin’s user permissions. The phone never needs an administrator API key to control the TV. The standard client supports HTTPS Jellyfin servers. The optional [FileList contract](../Core/FileList.swift) expects a separately managed service under the same origin. A regular Jellyfin server doesn’t implement those routes. The [fixture](../Tools/fixture.py) shows the request and response shapes for development.
+
+On a compatible server, administrators can open **Library → Archived** to see what needs restoring. A cloud-only episode stays in its season with a restore action. **Backups** lists copies of videos that are still playable. [The archive model](../Core/Archive.swift) keeps background uploads from triggering library reloads.
+
+If a download or restore needs more space, **Make room** shows which watched titles the server proposes to move. The client [checks the plan again](../Core/SpaceRequest.swift) before sending the request. The server rechecks pins and viewing activity as it works, so the final list may change. These controls appear only on servers that support them.
+
+The public checkout runs against standard Jellyfin by default. It includes a [disposable archive service](../Tools/fixture.py) for testing the TV flows. It has no production storage bridge or cloud credentials.
 
 Use the simulator to check control flow, focus, recovery and stream selection. Check HDR, receiver output, real Siri Remote swipes and Wi-Fi behaviour on physical equipment.
