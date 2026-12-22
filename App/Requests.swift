@@ -546,7 +546,7 @@ private struct SeerrInspector: View {
         if info.mediaInfo?.jellyfinID != nil {
             return info.isSeries ? "Select to open in Jellyfin or check seasons" : "Select to open in Jellyfin"
         }
-        if info.isSeries { return "Select to check seasons and request" }
+        if info.isSeries { return "Select to check season availability" }
         if info.mediaInfo?.canRequest("movie", season: nil) == false { return "Select to check request status" }
         return "Select to review and request"
     }
