@@ -205,7 +205,7 @@ final class FindSession {
 }
 
 private enum FindTarget: Hashable {
-    case search, library(String), title(String), more, moreLocal, showAll, retryLibrary, retryFiles, recovery
+    case search, library(String), title(String), more, moreLocal, showAll, retryLibrary, retryFiles, recovery, requests
 }
 
 private enum SearchScope: String, CaseIterable {
@@ -268,6 +268,9 @@ struct Discover: View {
             }
         }
         .navigationDestination(isPresented: $requests) { Requests(term: find.query) }
+        .onChange(of: requests) { _, showing in
+            if !showing && room.desk.connected { focus = .requests }
+        }
         .navigationDestination(item: $chosen) { Versions(initial: $0) }
     }
 
@@ -311,6 +314,7 @@ struct Discover: View {
             if !room.restricted && room.desk.connected {
                 Button("Request via Seerr") { remember(); requests = true }
                     .buttonStyle(TheatreGlassButtonStyle())
+                    .focused($focus, equals: .requests)
             }
         }
         .frame(maxWidth: .infinity, minHeight: 81, alignment: .leading).padding(.horizontal, 15).focusSection()

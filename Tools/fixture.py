@@ -70,9 +70,14 @@ class Fixture(BaseHTTPRequestHandler):
                     {"downloadId": "a", "size": 300, "sizeLeft": 120},
                     {"downloadId": "b", "size": 100, "sizeLeft": 20},
                 ]
-            return self.reply(
-                item | {"seasons": [{"seasonNumber": 1}, {"seasonNumber": 2}], "mediaInfo": info}
-            )
+            # Seerr's TV detail response takes its media type from the route.
+            return self.reply({
+                "id": item["id"], "name": item["name"], "firstAirDate": item["firstAirDate"],
+                "overview": "Episodes from the archive.", "genres": [{"id": 99, "name": "Documentary"}],
+                "numberOfSeasons": 2, "numberOfEpisodes": 24, "voteAverage": 8.3,
+                "seasons": [{"seasonNumber": 1, "episodeCount": 12}, {"seasonNumber": 2, "episodeCount": 12}],
+                "mediaInfo": info,
+            })
         if (
             route == "request"
             and data == {"mediaId": 9, "mediaType": "tv", "seasons": [2]}

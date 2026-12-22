@@ -2,7 +2,7 @@ import ImageIO
 import SwiftUI
 
 // Public artwork never travels through the authenticated Jellyfin or FileList sessions.
-private actor CatalogPosters {
+actor CatalogPosters {
     static let shared = CatalogPosters()
     private let cache = NSCache<NSURL, UIImage>()
     private let session: URLSession
@@ -147,6 +147,68 @@ struct FindTitleInfo: View {
             guard !Task.isCancelled else { return }
             bitmap = image
             artworkPath = path
+        }
+    }
+}
+
+/// Reusable unauthenticated poster tile for public catalog sources (TMDB / IMDb allowlist only).
+struct PublicPoster: View {
+    let path: String?
+    let title: String
+    var symbol: String = "film"
+    var width: CGFloat = 215
+    var radius: CGFloat = 16
+
+    @State private var bitmap: UIImage?
+    @State private var loadedPath: String?
+
+    var body: some View {
+        let height = width * 1.5
+        ZStack {
+            LinearGradient(
+                colors: [TheatreTheme.elevated, TheatreTheme.surface],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+            if let bitmap, loadedPath == path {
+                Image(uiImage: bitmap)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: width, height: height)
+                    .clipped()
+            } else {
+                VStack(spacing: 12) {
+                    Spacer(minLength: 0)
+                    Image(systemName: symbol)
+                        .font(.system(size: max(26, width * 0.2), weight: .medium))
+                        .foregroundStyle(Color.amber.opacity(0.72))
+                    Text(title)
+                        .font(.system(size: max(18, min(24, width * 0.11)), weight: .semibold, design: .serif))
+                        .foregroundStyle(Color.linen.opacity(0.9))
+                        .multilineTextAlignment(.center)
+                        .lineLimit(3)
+                        .padding(.horizontal, 14)
+                    Spacer(minLength: 0)
+                }
+            }
+        }
+        .frame(width: width, height: height)
+        .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: radius, style: .continuous)
+                .strokeBorder(TheatreTheme.hairline, lineWidth: 1)
+        )
+        .accessibilityHidden(true)
+        .task(id: path) {
+            guard let path else {
+                bitmap = nil
+                loadedPath = nil
+                return
+            }
+            let image = await CatalogPosters.shared.image(path)
+            guard !Task.isCancelled else { return }
+            bitmap = image
+            loadedPath = path
         }
     }
 }

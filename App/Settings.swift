@@ -30,6 +30,7 @@ struct Preferences: View {
     @State private var seerr = false
     @State private var kids = false
     @FocusState private var sidebarFocus: SettingsCategory?
+    @FocusState private var detailEntry: SettingsCategory?
 
     var body: some View {
         let profile = room.jelly.profile
@@ -54,6 +55,16 @@ struct Preferences: View {
         .onChange(of: enter) { _, _ in
             if !room.restricted {
                 sidebarFocus = selected
+            }
+        }
+        .onChange(of: sidebarFocus) { _, value in
+            if !seerr && !kids, let value { selected = value }
+        }
+        .onChange(of: seerr || kids) { _, showing in
+            if !showing {
+                // Both screens return to Services. Never land on Disconnect after signing in.
+                selected = .services
+                sidebarFocus = .services
             }
         }
         .task { await room.party.list() }
@@ -116,6 +127,7 @@ struct Preferences: View {
                 ForEach(SettingsCategory.allCases) { category in
                     Button {
                         selected = category
+                        detailEntry = category
                     } label: {
                         SidebarCategoryLabel(
                             category: category,
@@ -125,6 +137,7 @@ struct Preferences: View {
                     }
                     .buttonStyle(TheatreRowButtonStyle(selected: selected == category))
                     .focused($sidebarFocus, equals: category)
+                    .accessibilityIdentifier("settings." + category.id)
                 }
             }
 
@@ -184,6 +197,7 @@ struct Preferences: View {
                     playbackPane(profile: profile)
                 case .ambience:
                     AmbiencePreferencesContent(coordinator: room.ambience)
+                        .focused($detailEntry, equals: .ambience)
                 case .together:
                     togetherPane
                 case .services:
@@ -196,6 +210,7 @@ struct Preferences: View {
             .padding(.vertical, 12)
             .frame(maxWidth: 1140, alignment: .leading)
         }
+        .id(selected)
         .scrollClipDisabled()
         .scrollIndicators(.hidden)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -213,6 +228,7 @@ struct Preferences: View {
                 subtitle: "Saved separately for \(profile.name)."
             )
             QualityPreference(account: profile)
+                .focused($detailEntry, equals: .playback)
             AutoplayControls(profile: profile)
             IntroPreference(key: "intro." + profile.id)
         }
@@ -251,11 +267,13 @@ struct Preferences: View {
             if room.together.joined {
                 Button("Leave SharePlay") { room.together.leave() }
                     .buttonStyle(TheatreRowButtonStyle(destructive: true))
+                    .focused($detailEntry, equals: .together)
             } else if let active = room.party.active {
                 Button("Leave \(active.groupName ?? "group")") {
                     Task { await room.party.leave() }
                 }
                 .buttonStyle(TheatreRowButtonStyle(destructive: true))
+                .focused($detailEntry, equals: .together)
             } else {
                 Button {
                     guard room.party.online else {
@@ -267,6 +285,7 @@ struct Preferences: View {
                     Label("Create SyncPlay group", systemImage: "plus.circle")
                 }
                 .buttonStyle(TheatreRowButtonStyle())
+                .focused($detailEntry, equals: .together)
                 .accessibilityHint(room.party.online ? "" : "Jellyfin is offline")
 
                 ForEach(room.party.groups, id: \.groupID) { group in
@@ -301,8 +320,8 @@ struct Preferences: View {
     private var servicesPane: some View {
         VStack(alignment: .leading, spacing: 28) {
             paneHeading(
-                title: "Services & Kids Mode",
-                subtitle: "Optional request server integration and PIN-locked parental mode."
+                title: "Services & Safety",
+                subtitle: "Connect Seerr to request titles, or lock this TV to a child’s profile."
             )
 
             VStack(alignment: .leading, spacing: 16) {
@@ -313,7 +332,10 @@ struct Preferences: View {
 
                 if room.desk.connected {
                     Button {
-                        Task { await room.desk.disconnect() }
+                        Task {
+                            await room.desk.disconnect()
+                            if selected == .services && sidebarFocus == nil { detailEntry = .services }
+                        }
                     } label: {
                         TheatreValueRowLabel(
                             title: "Disconnect Seerr",
@@ -322,6 +344,8 @@ struct Preferences: View {
                         )
                     }
                     .buttonStyle(TheatreRowButtonStyle(destructive: true))
+                    .focused($detailEntry, equals: .services)
+                    .accessibilityIdentifier("seerr.disconnect")
                 } else {
                     Button {
                         seerr = true
@@ -329,6 +353,8 @@ struct Preferences: View {
                         TheatreValueRowLabel(title: "Connect Seerr", value: "Not connected")
                     }
                     .buttonStyle(TheatreRowButtonStyle())
+                    .focused($detailEntry, equals: .services)
+                    .accessibilityIdentifier("seerr.connect")
                 }
             }
 
@@ -385,6 +411,7 @@ struct Preferences: View {
                 Label("Sign out of \(profile.name)", systemImage: "rectangle.portrait.and.arrow.right")
             }
             .buttonStyle(TheatreRowButtonStyle(destructive: true))
+            .focused($detailEntry, equals: .account)
         }
     }
 

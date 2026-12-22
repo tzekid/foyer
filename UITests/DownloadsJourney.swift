@@ -556,6 +556,98 @@ final class DownloadsJourney: XCTestCase {
         #endif
     }
 
+    func testRequestOneSeasonAndReturnToUpdatedResults() throws {
+        #if targetEnvironment(simulator)
+        continueAfterFailure = false
+        app.launchEnvironment = ["FOYER_FIXTURE": "1", "FOYER_LOCAL": "http://127.0.0.1:18887"]
+        app.launch()
+        expectFocus(app.buttons["Tonight"])
+        for _ in 0..<4 { remote.press(.right) }
+        let settings = app.buttons["Settings"]
+        expectFocus(settings)
+        remote.press(.select)
+        expectFocus(app.buttons["settings.Playback"])
+        for _ in 0..<3 { remote.press(.down) }
+        let services = app.buttons["settings.Services & Safety"]
+        expectFocus(services)
+        remote.press(.select)
+        let connect = app.buttons["seerr.connect"]
+        let disconnect = app.buttons["seerr.disconnect"]
+        if disconnect.exists {
+            expectFocus(disconnect)
+            XCTAssertTrue(disconnect.label.contains("127.0.0.1"))
+            remote.press(.select)
+        }
+        expectFocus(connect)
+        remote.press(.select)
+        let server = app.textFields["seerr.login.server"]
+        expectFocus(server)
+        capture("Connect Seerr")
+        func fill(_ field: XCUIElement, _ value: String) {
+            expectFocus(field)
+            remote.press(.select)
+            XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+            app.typeText(value)
+            remote.press(.menu)
+            expectFocus(field)
+            remote.press(.down)
+        }
+        fill(server, "http://127.0.0.1:18887")
+        fill(app.textFields["seerr.login.email"], "test@example.invalid")
+        fill(app.secureTextFields["seerr.login.password"], "local")
+        expectFocus(app.buttons["seerr.login.submit"])
+        remote.press(.select)
+        expectFocus(services)
+        XCTAssertTrue(disconnect.waitForExistence(timeout: 6), app.debugDescription)
+        capture("Connected service")
+        remote.press(.menu)
+        expectFocus(settings)
+        for _ in 0..<3 { remote.press(.left) }
+        expectFocus(app.buttons["Find"])
+        remote.press(.select)
+        expectFocus(app.textFields["find"])
+        let request = app.buttons["Request via Seerr"]
+        for _ in 0..<5 {
+            if request.hasFocus { break }
+            remote.press(.right)
+        }
+        expectFocus(request)
+        remote.press(.select)
+        expectFocus(app.textFields["seerr.search"])
+        let match = app.buttons["seerr.item.tv:9"]
+        XCTAssertTrue(match.waitForExistence(timeout: 5))
+        remote.press(.down)
+        expectFocus(match)
+        remote.press(.select)
+        let second = app.buttons["seerr.season.2"]
+        expectFocus(second)
+        remote.press(.down)
+        let send = app.buttons["seerr.request"]
+        expectFocus(send)
+        XCTAssertTrue(send.label.contains("Season 2"))
+        remote.press(.select)
+        let review = app.sheets.firstMatch
+        XCTAssertTrue(review.waitForExistence(timeout: 5))
+        XCTAssertTrue(review.label.contains("Season 2"))
+        capture("Review request")
+        let confirm = review.buttons.matching(NSPredicate(format: "label == 'Confirm request' AND hasFocus == YES")).firstMatch
+        if !confirm.exists { remote.press(.up) }
+        XCTAssertTrue(confirm.waitForExistence(timeout: 4), app.debugDescription)
+        remote.press(.select)
+        let progress = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Downloading' AND label CONTAINS '65'")).firstMatch
+        XCTAssertTrue(progress.waitForExistence(timeout: 6), app.debugDescription)
+        XCTAssertFalse(send.exists)
+        remote.press(.menu)
+        expectFocus(match)
+        XCTAssertTrue(progress.waitForExistence(timeout: 6), app.debugDescription)
+        capture("Request after Back")
+        remote.press(.menu)
+        expectFocus(request)
+        #else
+        throw XCTSkip("Disposable request service only")
+        #endif
+    }
+
     func testUpToControlsAndBackFromStorage() throws {
         try enterDownloads()
         capture("Downloads")

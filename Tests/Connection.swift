@@ -200,23 +200,59 @@ final class Connection: XCTestCase {
         #if targetEnvironment(simulator)
         let host = URL(string: "http://127.0.0.1:18887")!
         let account = Account(server: host, serverID: "test", user: "viewer", name: "Test", token: "fixture", device: "silent")
-        let desk = RequestDesk(account)
+        let room = Room(account)
+        let desk = room.desk
         try await desk.connect(origin: host.absoluteString, email: "test@example.invalid", password: "local")
         let list = try await desk.search("", shelf: .tv)
         let title = try XCTUnwrap(list.first)
         let detail = try await desk.detail(title)
         XCTAssertEqual(detail.mediaInfo?.canRequest("tv", season: 1), false)
         XCTAssertEqual(detail.mediaInfo?.canRequest("tv", season: 2), true)
+        // Seerr separates the overall state, each season and outstanding requests.
+        let partial = try JSONDecoder().decode(RequestTitle.Info.self, from: Data("""
+            {"status":2,"seasons":[{"seasonNumber":1,"status":2},{"seasonNumber":4,"status":4}],
+             "requests":[{"status":2,"seasons":[{"seasonNumber":3}]},
+                         {"status":3,"seasons":[{"seasonNumber":2}]},
+                         {"status":4,"seasons":[{"seasonNumber":5}]}]}
+            """.utf8))
+        XCTAssertFalse(partial.canRequest("tv", season: 1))
+        XCTAssertTrue(partial.canRequest("tv", season: 2))
+        XCTAssertEqual(partial.seasonState(3), "Processing")
+        XCTAssertFalse(partial.canRequest("tv", season: 3))
+        XCTAssertFalse(partial.canRequest("tv", season: 4))
+        XCTAssertEqual(partial.seasonStatus(5), .failed)
+        XCTAssertFalse(partial.canRequest("tv", season: 5))
+        let missing = try JSONDecoder().decode(RequestTitle.Info.self, from: Data(#"{"status":2}"#.utf8))
+        XCTAssertFalse(missing.canRequest("tv", season: 2))
         let related = try await desk.recommendations(title)
         XCTAssertEqual(related.first?.label, "Night Window")
-        try await desk.request(title, season: 2)
+        XCTAssertTrue(detail.isSeries)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.windowLevel = .alert
+        defer { window.isHidden = true }
+        func show<V: View>(_ screen: V, as name: String) async throws {
+            window.rootViewController = UIHostingController(rootView: NavigationStack {
+                screen.environment(room)
+            }.preferredColorScheme(.dark))
+            window.makeKeyAndVisible()
+            try await Task.sleep(for: .milliseconds(650))
+            Link.record(window, as: name, in: self)
+        }
+        try await show(Requests(), as: "Requests")
+        try await show(RequestDetails(item: title, desk: desk), as: "Check seasons")
+        guard case .sent = await desk.submit(title, season: 2) else {
+            return XCTFail("Could not request an available season")
+        }
         let current = try await desk.detail(title)
         XCTAssertEqual(try XCTUnwrap(current.mediaInfo?.progress), 0.65, accuracy: 0.001)
         XCTAssertEqual(current.mediaInfo?.canRequest("tv", season: 2), false)
-        do {
-            try await desk.request(title, season: 2)
-            XCTFail("Accepted repeated season")
-        } catch { XCTAssertTrue(explain(error).contains("availability")) }
+        try await show(RequestDetails(item: title, desk: desk), as: "Season requested")
+        guard case .rejected(let reason, let refresh) = await desk.submit(title, season: 2) else {
+            return XCTFail("Accepted repeated season")
+        }
+        XCTAssertTrue(reason.contains("availability"))
+        XCTAssertTrue(refresh)
         await desk.disconnect()
         XCTAssertFalse(desk.connected)
         #else
