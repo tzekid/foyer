@@ -162,11 +162,11 @@ final class ScreenModel {
     var nextIn = 10
     var extraDuration: Double = 0
     var growing = false
-    var preview: UIImage?
     var checkingTarget: Double?
     var savedPrefix: Double?
     @ObservationIgnored var availability: Task<Void, Never>?
-    var committing = false
+    private(set) var seekingTo: Double?
+    var committing: Bool { seekingTo != nil }
     var precision = false
     private(set) var holdSpeed = false
     private(set) var preferredRate = 1.0
@@ -194,11 +194,10 @@ final class ScreenModel {
     @ObservationIgnored var noticeTask: Task<Void, Never>?
     @ObservationIgnored var barTask: Task<Void, Never>?
     @ObservationIgnored var jumpTask: Task<Void, Never>?
-    @ObservationIgnored var thumbnailTask: Task<Void, Never>?
+    @ObservationIgnored private var tapTask: Task<Void, Never>?
     @ObservationIgnored var seekID = 0
     @ObservationIgnored var audioSelection: Task<Void, Never>?
     @ObservationIgnored var subtitleSelection: Task<Void, Never>?
-    @ObservationIgnored var imageKey: Int?
     @ObservationIgnored var replayTask: Task<Void, Never>?
     @ObservationIgnored let exit: (Film?) -> Void
     init(_ video: Viewing, jelly: Jelly, exit: @escaping (Film?) -> Void) {
@@ -379,16 +378,20 @@ final class ScreenModel {
     }
 
     func nudge(_ delta: Double, previewOnly: Bool = false) {
+        guard ready, !closing, !ended, player.isSeekable, length > 0, delta.isFinite else {
+            announce("Seeking is not available yet.")
+            return
+        }
+        // The last press may still be loading. Accumulate from its destination
+        // without reporting the new position until the decoder confirms it.
+        let origin = ghost ?? checkingTarget ?? seekingTo ?? confirmed
         cancelCheck()
-        guard ready, player.isSeekable, length > 0 else { announce("Seeking is not available yet.")
-            return }
-        ghost = min(max(0, (ghost ?? confirmed) + delta), max(0, length - 0.8))
+        ghost = min(max(0, origin + delta), max(0, length - 0.8))
         reveal()
-        jumpTask?.cancel()
-        if let ghost { thumbnail(at: ghost) }
+        tapTask?.cancel()
         if previewOnly { precision = true }
         if !precision {
-            jumpTask = Task {
+            tapTask = Task {
                 try? await Task.sleep(for: .milliseconds(160))
                 if !Task.isCancelled { commit() }
             }
@@ -397,10 +400,8 @@ final class ScreenModel {
 
     func cancelPreview() {
         cancelCheck()
-        jumpTask?.cancel()
-        thumbnailTask?.cancel()
-        imageKey = nil
-        preview = nil
+        tapTask?.cancel()
+        tapTask = nil
         ghost = nil
         precision = false
     }
@@ -456,11 +457,11 @@ final class ScreenModel {
         let old = confirmed
         seekID += 1
         let id = seekID
-        committing = true
+        seekingTo = t
         reveal()
         jumpTask?.cancel()
         jumpTask = Task {
-            defer { if id == seekID { committing = false }}
+            defer { if id == seekID { seekingTo = nil } }
             do {
                 let landed = try await player.seekAndWait(to: .seconds(t), timeout: .seconds(delivery.mode == .remux ? 6 : 10))
                 guard id == seekID,!Task.isCancelled else { return }
@@ -470,7 +471,7 @@ final class ScreenModel {
             } catch {
                 guard id == seekID,!Task.isCancelled else { return }
                 if delivery.mode == .remux, !remote, !closing, party?.joined != true, together?.joined != true {
-                    committing = false
+                    seekingTo = nil
                     changeQuality(delivery.preference, ceiling: delivery.cap, seekTarget: t)
                     return
                 }
@@ -662,6 +663,9 @@ final class ScreenModel {
             if ready && buffering != (player.state == .buffering) { buffering = player.state == .buffering
                 party?.ready(self, buffering: buffering) }
             if case .failed = player.state {
+                seekID &+= 1
+                jumpTask?.cancel()
+                seekingTo = nil
                 cancelPreview()
                 restoreSpeed()
                 changeTask?.cancel()
@@ -709,6 +713,7 @@ final class ScreenModel {
                 announce("Sleep timer finished.") }
             if player.state == .ended && !ended {
                 ended = true
+                ambience?.videoEnded()
                 bar = true
                 if length > 0 && confirmed > length - 5 { confirmed = length }
                 await reports.stop(confirmed)
@@ -744,7 +749,7 @@ final class ScreenModel {
             else { ambience?.playbackDidAbort() }
         }
         restoreSpeed()
-        for t in [changeTask, noticeTask, audioSelection, subtitleSelection, thumbnailTask, jumpTask, barTask, replayTask] { t?.cancel() }
+        for t in [changeTask, noticeTask, audioSelection, subtitleSelection, tapTask, jumpTask, barTask, replayTask] { t?.cancel() }
         player.stop()
         Task { await reports.stop(confirmed, failed: startFailure) }
         exit(next)

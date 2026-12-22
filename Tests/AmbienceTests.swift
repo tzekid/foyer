@@ -510,12 +510,31 @@ final class AmbienceTests: XCTestCase {
         coord.presentWallPreview()
         XCTAssertTrue(coord.wallPresented)
         XCTAssertEqual(coord.theme.suppressionReason, "coverWallActive")
+        XCTAssertTrue(coord.keepsDisplayAwake)
 
         // Starting playback dismisses Cover Wall, stops theme, and executes Play scene.
         coord.playbackDidStart()
         try? await Task.sleep(for: .milliseconds(25))
         XCTAssertFalse(coord.wallPresented)
         XCTAssertEqual(spyDriver.executed.map(\.sceneID), ["scene-play"])
+
+        XCTAssertTrue(coord.keepsDisplayAwake)
+        coord.playbackDidPause()
+        XCTAssertFalse(coord.keepsDisplayAwake)
+        coord.playbackDidResume()
+        XCTAssertTrue(coord.keepsDisplayAwake)
+        coord.setSceneActive(false)
+        XCTAssertFalse(coord.keepsDisplayAwake)
+        coord.setSceneActive(true)
+        XCTAssertTrue(coord.keepsDisplayAwake)
+        coord.videoEnded()
+        XCTAssertFalse(coord.keepsDisplayAwake)
+        coord.playbackDidStart()
+        coord.playbackDidAbort()
+        XCTAssertFalse(coord.keepsDisplayAwake)
+        coord.playbackDidStart()
+        coord.playbackDidFinish(autoAdvancing: false)
+        XCTAssertFalse(coord.keepsDisplayAwake)
 
         // Sign-out wipes stored prefs and resets HomeKit driver.
         coord.clearPreferencesForSignOut()

@@ -43,6 +43,8 @@ final class AmbienceCoordinator {
     private let nowProvider: @Sendable () -> Date
 
     @ObservationIgnored private var isSceneActive: Bool = true
+    @ObservationIgnored private var videoPlaying = false
+    var keepsDisplayAwake: Bool { isSceneActive && (wallPresented || videoPlaying) }
     @ObservationIgnored private var isPlaybackOverlayPresented: Bool = false
     @ObservationIgnored private var isPreparingPlayback: Bool = false
     @ObservationIgnored private var isGroupSessionActive: Bool = false
@@ -180,6 +182,7 @@ final class AmbienceCoordinator {
 
     func setSceneActive(_ active: Bool) {
         isSceneActive = active
+        setIdleTimerDisabled(keepsDisplayAwake)
         theme.setSceneActive(active)
         if !active {
             evaluateIdleTick()
@@ -190,6 +193,7 @@ final class AmbienceCoordinator {
 
     func setPlaybackOverlayPresented(_ presented: Bool) {
         isPlaybackOverlayPresented = presented
+        if !presented { videoEnded() }
         theme.setPlayingVideo(presented)
         if presented {
             evaluateIdleTick()
@@ -214,24 +218,38 @@ final class AmbienceCoordinator {
     // MARK: - Playback HomeKit Hooks
 
     func playbackDidStart() {
+        videoPlaying = true
         stopThemeImmediately()
         dismissWall()
         scenes.playbackDidStart(preferences: preferences, restricted: restricted)
     }
 
     func playbackDidPause() {
+        videoPlaying = false
+        setIdleTimerDisabled(keepsDisplayAwake)
         scenes.playbackDidPause(preferences: preferences, restricted: restricted)
     }
 
     func playbackDidResume() {
+        videoPlaying = true
+        setIdleTimerDisabled(keepsDisplayAwake)
         scenes.playbackDidResume(preferences: preferences, restricted: restricted)
     }
 
+    // The movie can end while the player remains on-screen. HomeKit's
+    // finish scene still belongs to the actual dismissal or episode change.
+    func videoEnded() {
+        videoPlaying = false
+        setIdleTimerDisabled(keepsDisplayAwake)
+    }
+
     func playbackDidFinish(autoAdvancing: Bool) {
+        videoEnded()
         scenes.playbackDidFinish(autoAdvancing: autoAdvancing, preferences: preferences, restricted: restricted)
     }
 
     func playbackDidAbort() {
+        videoEnded()
         scenes.playbackDidAbort()
     }
 
@@ -258,6 +276,7 @@ final class AmbienceCoordinator {
     // MARK: - Profile Sign-Out Cleanup
 
     func clearPreferencesForSignOut() {
+        videoPlaying = false
         stopThemeImmediately()
         dismissWall()
         scenes.reset()
@@ -273,7 +292,7 @@ final class AmbienceCoordinator {
             wallPresented = presented
         }
         theme.setWallActive(presented)
-        setIdleTimerDisabled(presented)
+        setIdleTimerDisabled(keepsDisplayAwake)
     }
 
     private func setIdleTimerDisabled(_ disabled: Bool) {

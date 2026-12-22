@@ -493,8 +493,6 @@ final class TrickplayFilmstrip {
 
     func update(
         targetSeconds: Double,
-        filmID: String,
-        sourceID: String,
         width: Int,
         height: Int,
         tileWidth: Int,
@@ -503,7 +501,8 @@ final class TrickplayFilmstrip {
         thumbnailCount: Int,
         fetchTile: @escaping @Sendable (Int) async -> CGImage?
     ) {
-        guard width > 0, width < 8192,
+        guard targetSeconds.isFinite, targetSeconds >= 0, targetSeconds < 864000,
+              width > 0, width < 8192,
               height > 0, height < 8192,
               tileWidth > 0, tileWidth < 500,
               tileHeight > 0, tileHeight < 500,
@@ -527,15 +526,8 @@ final class TrickplayFilmstrip {
             try? await Task.sleep(for: .milliseconds(55))
             guard let self, !Task.isCancelled, self.activeFrameIndex == centerIndex else { return }
 
-            let neededTiles = Set(indices.compactMap { $0 }.map { $0 / perTile })
+            let primary = centerIndex / perTile
             var decodedTiles: [Int: CGImage] = [:]
-            for tileIndex in neededTiles {
-                if let cg = await fetchTile(tileIndex) {
-                    decodedTiles[tileIndex] = cg
-                }
-                guard !Task.isCancelled, self.activeFrameIndex == centerIndex else { return }
-            }
-
             func crop(_ frameIndex: Int?) -> UIImage? {
                 guard let frameIndex else { return nil }
                 let tileIndex = frameIndex / perTile
@@ -552,9 +544,24 @@ final class TrickplayFilmstrip {
                 return UIImage(cgImage: cropped)
             }
 
+            // Show the target before fetching neighbors from another sheet.
+            let first = await fetchTile(primary)
+            guard !Task.isCancelled, self.activeFrameIndex == centerIndex else { return }
+            decodedTiles[primary] = first
+            self.centerFrame = crop(centerIndex)
             self.previousFrame = crop(indices[0])
-            self.centerFrame = crop(indices[1])
             self.nextFrame = crop(indices[2])
+            guard self.centerFrame != nil else { return }
+
+            for neighbor in [indices[0], indices[2]].compactMap({ $0 }) {
+                let tile = neighbor / perTile
+                guard tile != primary else { continue }
+                let image = await fetchTile(tile)
+                guard !Task.isCancelled, self.activeFrameIndex == centerIndex else { return }
+                decodedTiles[tile] = image
+                if neighbor < centerIndex { self.previousFrame = crop(neighbor) }
+                else { self.nextFrame = crop(neighbor) }
+            }
         }
     }
 }

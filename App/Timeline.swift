@@ -30,52 +30,6 @@ extension ScreenModel {
         let ticks = Int(max(0, seconds) * 1e7)
         return video.chapters.last { ($0.startPositionTicks ?? Int.max) <= ticks }
     }
-
-    func thumbnail(at t: Double) {
-        guard
-            let meta = video.preview, let width = meta.width, let height = meta.height, let tw = meta.tileWidth,
-            let th = meta.tileHeight,
-            let interval = meta.interval,
-            let count = meta.thumbnailCount,
-            width > 0, width < 8192, height > 0, height < 8192, tw > 0, tw < 500, th > 0, th < 500, interval > 0,
-            count > 0 else { return }
-        let frame = min(count - 1, max(0, Int(t * 1000) / interval))
-        if frame == imageKey { return }
-        imageKey = frame
-        thumbnailTask?.cancel()
-        let tile = frame / (tw * th), slot = frame % (tw * th)
-        let u = jelly.profile.server.appending(path: "Videos/\(video.film.id)/Trickplay/\(width)/\(tile).jpg")
-            .appending(queryItems: [.init(
-                name: "mediaSourceId",
-                value: sourceID
-            )])
-        let maxW = min(width * tw, 4096)
-
-        func crop(_ image: CGImage) -> UIImage? {
-            let k = CGFloat(image.width) / CGFloat(width * tw)
-            let rect = CGRect(
-                x: CGFloat(slot % tw * width) * k,
-                y: CGFloat(slot / tw * height) * k,
-                width: CGFloat(width) * k,
-                height: CGFloat(height) * k
-            )
-            return image.cropping(to: rect).map(UIImage.init(cgImage:))
-        }
-
-        if let cached = Artwork.shared.cached(u, profile: jelly.profile, maxWidth: maxW)?.cgImage {
-            if let cropped = crop(cached) { preview = cropped }
-            return
-        }
-
-        thumbnailTask = Task {
-            try? await Task.sleep(for: .milliseconds(85))
-            guard !Task.isCancelled else { return }
-            guard
-                let image = await Artwork.shared.fetch(u, profile: jelly.profile, maxWidth: maxW)?.cgImage,
-                !Task.isCancelled else { return }
-            if let cropped = crop(image) { preview = cropped }
-        }
-    }
 }
 
 /// Cinema transport bar with a playhead-anchored, edge-clamped 3-frame Trickplay filmstrip pod.
@@ -84,10 +38,9 @@ extension ScreenModel {
 struct Timeline: View {
     let m: ScreenModel
     @State private var filmstrip = TrickplayFilmstrip()
-    @State private var committingTarget: Double?
 
     private var activeTarget: Double? {
-        m.ghost ?? m.checkingTarget ?? (m.committing ? committingTarget : nil)
+        m.ghost ?? m.checkingTarget ?? m.seekingTo
     }
 
     private var isPreviewing: Bool {
@@ -106,7 +59,7 @@ struct Timeline: View {
     }
 
     private var hasAnyPreviewImage: Bool {
-        filmstrip.centerFrame != nil || m.preview != nil
+        filmstrip.centerFrame != nil
     }
 
     var body: some View {
@@ -323,18 +276,6 @@ struct Timeline: View {
         .padding(.horizontal, 84)
         .padding(.bottom, 54)
         .padding(.top, 20)
-        .onChange(of: m.ghost) { _, value in
-            if let value {
-                committingTarget = value
-            } else if !m.committing {
-                committingTarget = nil
-            }
-        }
-        .onChange(of: m.committing) { _, busy in
-            if !busy && m.ghost == nil {
-                committingTarget = nil
-            }
-        }
         .onChange(of: activeTarget, initial: true) { _, target in
             updateFilmstrip(for: target)
         }
@@ -344,7 +285,6 @@ struct Timeline: View {
             }
         }
         .onDisappear {
-            committingTarget = nil
             filmstrip.reset()
             if m.closing {
                 Task { await Artwork.shared.clearTrickplay() }
@@ -355,7 +295,7 @@ struct Timeline: View {
     // MARK: - Composed Anchored Filmstrip Preview Pod
 
     private func anchoredPreviewPod(target: Double, hasNeighbors: Bool, podWidth: CGFloat) -> some View {
-        let centerImage = filmstrip.centerFrame ?? m.preview
+        let centerImage = filmstrip.centerFrame
         let delta = target - m.confirmed
         let chapterName = m.chapter(at: target)?.name
         let isBusyTarget = (m.checkingTarget != nil) || (m.committing && m.ghost == nil)
@@ -457,7 +397,7 @@ struct Timeline: View {
             Text((m.growing ? "Saving  ·  " : "") + "Select to jump  ·  Back to cancel")
                 .font(.system(size: 22, weight: .medium))
                 .foregroundStyle(Color.amber)
-        } else if m.committing && committingTarget != nil {
+        } else if m.committing {
             Text("Jumping to target…")
                 .font(.system(size: 21, weight: .medium))
                 .foregroundStyle(Color.amber.opacity(0.86))
@@ -488,7 +428,7 @@ struct Timeline: View {
         }
         guard let meta = m.video.preview,
               let width = meta.width, let height = meta.height,
-              let tw = meta.tileWidth, let th = meta.tileHeight,
+              let tw = meta.tileWidth, let th = meta.tileHeight, width > 0, width < 8192, tw > 0, tw < 500,
               let interval = meta.interval, let count = meta.thumbnailCount
         else { return }
 
@@ -500,8 +440,6 @@ struct Timeline: View {
 
         filmstrip.update(
             targetSeconds: target,
-            filmID: filmID,
-            sourceID: sourceID,
             width: width,
             height: height,
             tileWidth: tw,

@@ -570,6 +570,25 @@ final class Connection: XCTestCase {
         XCTAssertEqual(m.timerMinutes, 15)
         try await awaitValue { m.player.isPaused && m.sleep == .off }
         XCTAssertNil(m.timerEnds)
+
+        // The next two clicks arrive before the first seek can complete.
+        m.jump(24)
+        m.nudge(10)
+        XCTAssertEqual(m.ghost, 34)
+        m.nudge(10)
+        XCTAssertEqual(m.ghost, 44)
+        try await awaitValue { m.ghost == nil && !m.committing && abs(m.confirmed - 44) < 1 }
+        XCTAssertTrue(m.player.isPaused)
+        m.jump(26)
+        m.nudge(-10, previewOnly: true)
+        XCTAssertEqual(m.ghost, 16)
+        m.cancelPreview()
+        try await awaitValue { !m.committing && abs(m.confirmed - 26) < 1 }
+        m.checkingTarget = 37
+        m.nudge(10, previewOnly: true)
+        XCTAssertEqual(m.ghost, 47)
+        XCTAssertNil(m.checkingTarget)
+        m.cancelPreview()
         XCTAssertTrue(m.player.isMuted || m.player.volume == 0)
         resumed.cancel()
         m.player.stop()
@@ -578,6 +597,25 @@ final class Connection: XCTestCase {
         #else
         throw XCTSkip("Loopback playback only")
         #endif
+    }
+
+    func testPreviewShowsTargetWhileWaitingForPreviousSheet() async throws {
+        let strip = TrickplayFilmstrip()
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: 64, height: 18))
+        let sheet = try XCTUnwrap(renderer.image { context in
+            UIColor.blue.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 64, height: 18))
+        }.cgImage)
+        strip.update(targetSeconds: 2, width: 32, height: 18, tileWidth: 2, tileHeight: 1,
+                     intervalMs: 1000, thumbnailCount: 4) { tile in
+            if tile == 0 { try? await Task.sleep(for: .seconds(2)) }
+            return sheet
+        }
+        try await awaitValue { strip.centerFrame != nil }
+        XCTAssertNotNil(strip.nextFrame)
+        XCTAssertNil(strip.previousFrame)
+        strip.reset()
+        XCTAssertNil(strip.centerFrame)
     }
 
     func testSessionAndResume() async throws {
