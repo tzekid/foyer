@@ -56,9 +56,12 @@
         <figcaption>
           <div class="choices" aria-label="Choose a screen" role="group">
             <a href="art/home.webp" aria-current="true">Tonight</a>
-            <a href="art/title.webp">Details</a>
+            <a href="art/library.webp">Library</a>
             <a href="art/seek.webp">Seeking</a>
             <a href="art/quality.webp">Controls</a>
+            <button type="button" class="expand" hidden aria-label="Enlarge screenshot">
+              <svg width="19" height="19" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6"/></svg>
+            </button>
           </div>
           <p id="caption" aria-live="polite">Six choices stay in view. Press Play to resume the one you want.</p>
         </figcaption>
@@ -77,7 +80,7 @@
           <h3>Try it on a Mac</h3>
           <p>Unzip the project and open <strong>Foyer.xcodeproj</strong>. Xcode downloads the playback libraries. Choose Foyer and an Apple TV simulator running tvOS 26 or later. Click Run and sign in to Jellyfin.</p>
           <h3>Install on your Apple TV</h3>
-          <p>You’ll need tvOS 26 or later. To sign Foyer and its Top Shelf extension, your Apple development team must support App Groups, HomeKit, Group Activities and user management.</p>
+          <p>You’ll need tvOS 26 or later. To sign Foyer and its Top Shelf extension, your Apple Developer team must support App Groups, HomeKit, Group Activities and user management.</p>
           <a href="https://github.com/tzekid/foyer/blob/main/Docs/Install.md">Follow the signing and pairing guide</a>
         </div>
       </section>

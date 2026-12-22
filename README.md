@@ -11,7 +11,7 @@ You build Foyer from source in Xcode. You’ll need a Mac and a Jellyfin account
 | Device | What you need |
 | --- | --- |
 | [Apple TV simulator](#try-it-on-a-mac) | Xcode with the tvOS 26 simulator or later. No physical TV required. |
-| [Apple TV](Docs/Install.md#prepare-a-copy-for-your-devices) | tvOS 26 or later and an Apple development team with App Groups, HomeKit, Group Activities and user management. Sign Foyer and FoyerShelf. |
+| [Apple TV](Docs/Install.md#prepare-a-copy-for-your-devices) | tvOS 26 or later and an Apple Developer team with App Groups, HomeKit, Group Activities and user management. Sign Foyer and FoyerShelf. |
 | [Optional iPhone remote](Docs/Install.md#use-the-iphone-remote) | iOS 26 or later. Build the **FoyerRemote** scheme and sign in to the same server. |
 
 ## Try it on a Mac
@@ -42,6 +42,7 @@ When your server provides Trickplay images, the preview and time move together. 
 ![Foyer on Apple TV previewing Big Buck Bunny at 21 seconds while playback stays at two seconds](Docs/Screens/Seek.jpg)
 
 - **Tonight** shows six choices at once. Press Right to go to Find, even from deep in the list.
+- **[Library](Docs/Screens/Library.jpg)** keeps two full rows of posters in view. Press Back after opening a movie to return to its poster.
 - **During playback**, press Down to change tracks, adjust subtitle timing or set a sleep timer.
 - **Shuffle** a show or season. During an episode, open **Down → Up Next** to change the order without restarting it.
 
@@ -51,7 +52,7 @@ When your server provides Trickplay images, the preview and time move together. 
 
 <img width="218" src="Docs/Screens/Remote.jpg" alt="Foyer Remote paused during the two-device test, with audio and subtitle choices beneath the playback controls">
 
-The TV screenshots use [Blender Open Movies](Docs/Screens/CREDITS.md). The phone shows the sample video from the [two-device test](Docs/Engineering.md#run-the-workflows).
+The phone shows the sample video from the [two-device test](Docs/Engineering.md#run-the-workflows).
 
 ## How it works
 
@@ -66,3 +67,5 @@ The TV and phone apps use Swift 6. The TV uses SwiftUI for most screens and UIKi
 | Exercise playback and phone handoff in isolation | [Disposable Jellyfin lab](Tools/test-local.sh) · [Run the workflows](Docs/Engineering.md#run-the-workflows) |
 
 Standard Jellyfin is enough to watch your library. [Requests](Docs/Install.md#request-a-movie-or-season) use a separate Seerr account. FileList, Downloads, Storage and Archived depend on a [private server integration](Docs/Engineering.md#service-boundary) that isn’t included here.
+
+The TV screenshots use [Blender Open Movies](Docs/Screens/CREDITS.md) and sample watch progress.

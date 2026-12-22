@@ -5,13 +5,13 @@ const description = document.getElementById('caption');
 const dialog = document.querySelector('dialog');
 const captions = [
   description.textContent,
-  'Choose Resume to continue at 1:34, or Start Over to watch from the beginning.',
+  'Browse two full rows of posters. Open a movie and press Back to return to the same spot.',
   'On servers with Trickplay, the preview follows the time on the bar. Press Back to cancel the jump.',
   'Press Down and choose Quality. Keep the original stream or set a lower bitrate for a slower connection.'
 ];
 const descriptions = [
   screenImage.alt,
-  'Charge with Resume at 1:34 and Start Over next to each other.',
+  'Twelve films in two rows of six, with the focus on Charge in the upper left.',
   'Big Buck Bunny with three preview frames, the selected time and the playhead aligned.',
   'The Quality menu in Big Buck Bunny with Original, Automatic and several bitrate options.'
 ];
@@ -68,6 +68,10 @@ if (typeof dialog.showModal === 'function') {
   const scale = dialog.querySelector('.scale');
   const hint = document.getElementById('hint');
   screenLink.setAttribute('aria-haspopup', 'dialog');
+  const expand = document.querySelector('.expand');
+  expand.hidden = false;
+  expand.setAttribute('aria-haspopup', 'dialog');
+  expand.addEventListener('click', () => screenLink.click());
 
   function zoom(enabled) {
     viewer.classList.toggle('magnified', enabled);

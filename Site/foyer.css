@@ -19,7 +19,8 @@ img{display:block;max-width:100%;height:auto}
 .skip:focus{top:8px}
 .opening{position:relative;isolation:isolate}
 .opening:before{content:"";position:absolute;inset:0 0 auto;z-index:-1;
-  height:clamp(768px,100svh,1120px);background:url(art/evening.webp) center center/100% 100% no-repeat}
+  height:clamp(768px,100svh,1120px);background:url(art/evening.webp?v=2) center center/100% 100% no-repeat}
+.opening:after{content:"";position:absolute;inset:0 0 auto;height:110px;background:linear-gradient(#04121650,#04121630 64%,transparent);pointer-events:none;z-index:-1}
 header,footer,nav,.github,.brand,.primary,footer span,.choices,.arrow,.zoom{display:flex;align-items:center}
 header,footer{max-width:1380px;width:89%;margin:auto;justify-content:space-between}
 header{height:80px}
@@ -49,10 +50,14 @@ h1 em{color:var(--accent);font-weight:400;letter-spacing:-.047em}
 .screen{display:block;position:relative;border-radius:7px;overflow:hidden;background:#061317;box-shadow:0 0 0 1px #000}
 .screen img{width:100%;aspect-ratio:16/9}
 .screen:focus-visible{outline-offset:0}
+.intro{position:relative}
+.intro:before{content:"";position:absolute;inset:-30% 0 -19%;z-index:-1;background:radial-gradient(ellipse at 50% 64%,#04161b37,transparent 71%);pointer-events:none}
 .zoom,.arrow{justify-content:center;border-radius:50%;border:1px solid #ffffff50;background:#07131977;backdrop-filter:blur(16px)}
-.zoom svg,.arrow svg{fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.zoom svg,.arrow svg,.expand svg{fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 .zoom{position:absolute;right:13px;bottom:13px;width:38px;height:38px;opacity:0}
 .screen:hover .zoom,.screen:focus-visible .zoom{opacity:1}
+.expand{display:none;width:40px;height:44px;color:var(--quiet);align-items:center;justify-content:center}
+@media(hover:none) and (min-width:651px){.expand{display:flex}}
 .arrow{position:absolute;top:50%;transform:translateY(-50%);width:48px;height:48px}
 .prev{right:calc(100% + clamp(20px,4vw,85px))}
 .next{left:calc(100% + clamp(20px,4vw,85px))}
@@ -102,10 +107,10 @@ html:has(dialog[open]){overflow:hidden}
 @media(max-width:650px){
   header{height:70px}.brand{font-size:24px;gap:7px}.brand img{width:24px}nav{gap:17px}.github span{display:none}.github{justify-content:center;width:34px;height:44px}.github svg{width:23px;height:23px}
   nav .primary{padding:11px 18px;font-size:14px;min-height:41px}
-  .intro{padding:25px 12px 0}h1{font-size:clamp(48px,13.2vw,65px)}h1 em{display:block}
+  .intro{padding:25px 12px 0}.intro:before{inset:-20% 0 -16%;background:linear-gradient(transparent 25%,#06131850 84%,transparent)}h1{font-size:clamp(48px,13.2vw,65px)}h1 em{display:block}
   .intro p{max-width:370px;padding:0 6px;font-size:16px;margin:15px auto 9px}.opening:before{height:clamp(627px,142vw,785px);background-size:140% 100%}
   .stage{margin-top:30px;width:92%}.arrow{display:none}.television{border-radius:8px;padding:4px}.screen{border-radius:5px}
-  .zoom{opacity:1;width:30px;height:30px;bottom:auto;top:-16px;right:0}.screen{overflow:visible}.screen img{border-radius:5px}.zoom svg{width:15px}
+  .zoom{display:none}.expand{display:flex}
   figcaption{margin-top:20px}.choices{gap:0;justify-content:space-evenly;font-size:15px}.choices a{padding:12px 3px 9px}
   #caption{font-size:15px;margin-top:12px}.tour{padding-bottom:53px}
   section,#remote{width:88%;padding:54px 0;grid-template-columns:1fr;gap:32px}
@@ -122,6 +127,7 @@ html:has(dialog[open]){overflow:hidden}
   .slides,.tools{font-size:14px;gap:6px}
   #hint{font-size:12px}
 }
+@media(max-width:355px){.choices{font-size:14px}.expand{width:32px}}
 @media(min-aspect-ratio:2/1){.opening:before{background-size:cover;background-position:50% 62%;mask-image:linear-gradient(black 80%,transparent)}}
 @media(prefers-reduced-motion:no-preference){
   html{scroll-behavior:smooth}
