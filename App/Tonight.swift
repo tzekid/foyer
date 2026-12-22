@@ -44,7 +44,6 @@ struct TopTab: ButtonStyle {
 struct Tonight: View {
     @Environment(Room.self) private var room
     @Environment(\.sectionStep) private var step
-    @FocusState private var cursor: String?
     @State private var failure: String?
     @State private var refresh = 0
     @State private var fetching = false
@@ -53,11 +52,11 @@ struct Tonight: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            if let film = home.current {
-                hero(film)
+            if !home.lineup.films.isEmpty {
+                TonightFocusInfo(failure: failure)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
                     .padding(.bottom, 68)
-                reel
+                TonightQueue(enter: enter)
             } else if let failure {
                 ContentUnavailableView {
                     Label("Couldn’t load Tonight", systemImage: "wifi.exclamationmark")
@@ -75,13 +74,20 @@ struct Tonight: View {
             }
         }
         .task(id: "\(room.revision)-\(refresh)") { await reload() }
-        .onChange(of: enter) { _, _ in cursor = home.current?.id }
-        .onChange(of: cursor) { _, id in if let id { home.selectedID = id } }
     }
+
+    private struct TonightFocusInfo: View {
+        @Environment(Room.self) var room
+        var failure: String?
+        var body: some View {
+            if let film = room.home.current {
+                hero(film)
+            }
+        }
 
     private func hero(_ film: Film) -> some View {
         VStack(alignment: .leading, spacing: 22) {
-            if let label = home.lineup.labels[film.id] {
+            if let label = room.home.lineup.labels[film.id] {
                 Text(label).font(.system(size: 27, weight: .semibold)).foregroundStyle(Color.amber)
             }
             FilmTitle(film: film, jelly: room.jelly, width: 775, height: 172)
@@ -116,50 +122,6 @@ struct Tonight: View {
         }.frame(width: 840, alignment: .leading).shadow(color: .black.opacity(0.42), radius: 5, y: 1)
     }
 
-    private var reel: some View {
-        ScrollViewReader { reader in
-            ScrollView {
-                LazyVStack(spacing: 27) {
-                    ForEach(home.lineup.films) { film in
-                        Button { room.open(film) } label: {
-                            ReelFrame(film: film)
-                        }
-                        .buttonStyle(ArtFocus())
-                        .focused($cursor, equals: film.id)
-                        .accessibilityIdentifier("film." + film.id)
-                        .accessibilityLabel([film.title, film.episode].compactMap { $0 }.joined(separator: ", "))
-                        .accessibilityHint(film.playable ? "Select for details. Play Pause starts playback." : "Select for episodes.")
-                        .onPlayPauseCommand { room.play(film) }
-                        .onMoveCommand { heading in
-                            if heading == .right { step(1) }
-                            if heading == .up && film.id == home.lineup.films.first?.id { step(0) }
-                        }
-                        .id(film.id)
-                    }
-                }.padding(.horizontal, 22).padding(.vertical, 22)
-            }
-            .scrollIndicators(.hidden)
-            .frame(width: 434)
-            .mask(LinearGradient(stops: [
-                .init(color: .black, location: 0.88), .init(color: .clear, location: 1)
-            ], startPoint: .top, endPoint: .bottom))
-            .focusSection()
-            .onAppear { if let id = home.selectedID { reader.scrollTo(id, anchor: .center) } }
-            .task(id: home.revision) {
-                // Starting a movie for the first time moves it from New Movies into
-                // Continue Watching. Its old cell may no longer be on screen.
-                guard room.playing == nil, home.revision == room.revision,
-                      let previous = home.returnToID else { return }
-                defer { home.returnToID = nil }
-                guard let id = home.lineup.films.first(where: { $0.id == previous })?.id
-                        ?? home.lineup.films.first?.id else { return }
-                home.selectedID = id
-                reader.scrollTo(id, anchor: .center)
-                await Task.yield()
-                guard !Task.isCancelled, room.playing == nil, room.path.isEmpty else { return }
-                cursor = id
-            }
-        }
     }
 
     private func reload() async {
@@ -188,28 +150,142 @@ struct Tonight: View {
     }
 }
 
-private struct ReelFrame: View {
+
+/// A focus change updates only the preview and the two rows whose focus changed.
+/// Navigation, presenting the player and listening for remote sessions stay independent.
+struct TonightBackdrop: View {
+    @Environment(Room.self) private var room
+    var body: some View {
+        Backdrop(item: room.home.current, jelly: room.jelly)
+            .overlay {
+                LinearGradient(stops: [
+                    .init(color: .clear, location: 0.53),
+                    .init(color: .black.opacity(0.13), location: 0.63),
+                    .init(color: .black.opacity(0.62), location: 1)
+                ], startPoint: .leading, endPoint: .trailing).ignoresSafeArea()
+            }.allowsHitTesting(false)
+    }
+}
+
+private struct TonightQueue: View {
+    @Environment(Room.self) var room
+    @Environment(\.sectionStep) var step
+    @FocusState private var cursor: String?
+    let enter: Int
+
+    var body: some View {
+        let home = room.home
+        GeometryReader { bounds in
+            let row = floor((bounds.size.height - 2 * 15 - 5 * 12) / 6)
+            ScrollViewReader { reader in
+                ScrollView {
+                    LazyVStack(spacing: 12) {
+                        ForEach(home.lineup.films) { film in
+                            Button { room.open(film) } label: {
+                                QueueLine(film: film, height: row)
+                            }
+                            .buttonStyle(QueueStyle())
+                            .focused($cursor, equals: film.id)
+                            .accessibilityIdentifier("film." + film.id)
+                            .accessibilityLabel([film.title, film.episode, film.displayYear.map(String.init)].compactMap { $0 }.joined(separator: ", "))
+                            .accessibilityHint(film.playable ? "Select for details. Play Pause starts playback." : "Select for episodes.")
+                            .onPlayPauseCommand { room.play(film) }
+                            .onMoveCommand { heading in
+                                if heading == .right { step(1) }
+                                if heading == .up && film.id == home.lineup.films.first?.id { step(0) }
+                            }
+                            .id(film.id)
+                        }
+                    }.padding(15)
+                }
+                .scrollIndicators(.hidden)
+                .focusSection()
+                .onAppear { if let id = home.selectedID { reader.scrollTo(id, anchor: .center) } }
+                .onChange(of: enter) { _, _ in
+                    guard let id = home.current?.id else { return }
+                    reader.scrollTo(id, anchor: .center)
+                    cursor = id
+                }
+                .onChange(of: cursor) { _, id in if let id { home.selectedID = id } }
+                .task(id: home.revision) {
+                    // When a movie moves to Continue Watching its old cell can disappear.
+                    guard room.playing == nil, home.revision == room.revision,
+                          let previous = home.returnToID else { return }
+                    defer { home.returnToID = nil }
+                    guard let id = home.lineup.films.first(where: { $0.id == previous })?.id
+                            ?? home.lineup.films.first?.id else { return }
+                    home.selectedID = id
+                    reader.scrollTo(id, anchor: .center)
+                    await Task.yield()
+                    guard !Task.isCancelled, room.playing == nil, room.path.isEmpty else { return }
+                    cursor = id
+                }
+            }
+        }.frame(width: 638)
+    }
+}
+
+private struct QueueLine: View {
     @Environment(Room.self) var room
     let film: Film
+    let height: CGFloat
+
+    private var detail: String {
+        if film.progress != nil {
+            return [film.episode, minutes(film.duration - film.position) + " left"].compactMap { $0 }.joined(separator: "   ·   ")
+        }
+        if let episode = film.episode { return episode + "   " + film.name }
+        let kind = film.type == .series ? "Series" : film.duration > 0 ? minutes(film.duration) : "Movie"
+        return [film.displayYear.map(String.init), kind].compactMap { $0 }.joined(separator: "   ·   ")
+    }
 
     var body: some View {
         let type = film.stillID != nil ? "Primary" : film.backdropID != nil ? "Backdrop" : film.thumbID != nil ? "Thumb" : "Primary"
         let id = film.stillID ?? film.backdropID ?? film.thumbID ?? film.posterID
-        ZStack(alignment: .bottomLeading) {
-            TheatreTheme.elevated
-            FoyerImage(id: id, type: type, width: 600, jelly: room.jelly,
-                       tag: film.artTags[film.stillID == nil ? type : "Still"])
-            LinearGradient(stops: [.init(color: .clear, location: 0.28),
-                                   .init(color: .black.opacity(0.86), location: 1)], startPoint: .top, endPoint: .bottom)
-            VStack(alignment: .leading, spacing: 10) {
-                if let episode = film.episode {
-                    Text(episode).font(.system(size: 22, weight: .medium)).foregroundStyle(Color.amber)
+        HStack(spacing: 21) {
+            ZStack(alignment: .bottomLeading) {
+                TheatreTheme.elevated
+                Image(systemName: film.type == .series ? "tv" : "film")
+                    .font(.system(size: 32, weight: .medium))
+                    .foregroundStyle(Color.linen.opacity(0.8))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                FoyerImage(id: id, type: type, width: 350, jelly: room.jelly,
+                           tag: film.artTags[film.stillID == nil ? type : "Still"])
+                if let progress = film.progress {
+                    WatchLine(progress: progress)
+                        .padding(9)
+                        .background(LinearGradient(colors: [.clear, .black.opacity(0.85)], startPoint: .top, endPoint: .bottom))
                 }
-                Text(film.title).lineLimit(2).font(.system(size: 27, weight: .semibold)).foregroundStyle(.white)
-                if let progress = film.progress { WatchLine(progress: progress) }
-            }.padding(.horizontal, 20).padding(.bottom, 18)
-        }.frame(width: 386, height: 205)
-            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            }.frame(width: 162, height: 91).clipShape(RoundedRectangle(cornerRadius: 10))
+            VStack(alignment: .leading, spacing: 7) {
+                Text(film.title).font(.system(size: 29, weight: .semibold)).lineLimit(1)
+                Text(detail).font(.system(size: 23, weight: .medium)).lineLimit(1).opacity(0.78)
+            }
+            Spacer(minLength: 0)
+            if film.watched { Image(systemName: "checkmark.circle.fill").font(.system(size: 23)) }
+        }
+        .padding(.leading, 14).padding(.trailing, 22)
+        .frame(maxWidth: .infinity, minHeight: height, maxHeight: height)
+        .contentShape(Rectangle())
+    }
+}
 
+private struct QueueStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        Face(content: configuration.label, pressed: configuration.isPressed)
+    }
+
+    private struct Face<Content: View>: View {
+        @Environment(\.isFocused) var focused
+        @Environment(\.accessibilityReduceMotion) var reduceMotion
+        let content: Content
+        let pressed: Bool
+        var body: some View {
+            content.foregroundStyle(focused ? TheatreTheme.obsidian : .white)
+                .background(focused ? Color.linen : TheatreTheme.obsidian.opacity(0.71), in: RoundedRectangle(cornerRadius: 20))
+                .overlay(RoundedRectangle(cornerRadius: 20).strokeBorder(.white.opacity(focused ? 1 : 0.13), lineWidth: 1))
+                .scaleEffect(reduceMotion ? 1 : pressed ? 0.98 : focused ? 1.02 : 1)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: focused)
+        }
     }
 }

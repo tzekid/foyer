@@ -173,7 +173,7 @@ struct Library: View {
             ZStack {
                 TheatreTheme.obsidian.ignoresSafeArea()
                 if place == .tonight {
-                    Backdrop(item: room.home.current, jelly: room.jelly)
+                    TonightBackdrop()
                 }
                 VStack(alignment: .leading, spacing: 18) {
                     navigationBar
