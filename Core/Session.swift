@@ -134,10 +134,30 @@ final class ScreenModel {
     var ready = false
     var confirmed = 0.0
     var startFailure = false
+    private(set) var hasPlayed = false
+    @ObservationIgnored private var lastAudio: Int?
+    @ObservationIgnored private var lastSubtitle: Int?
+    private(set) var retrying = false
+    private(set) var retryProblem: String?
+    private(set) var playbackAttempt = 0
+    var canRetry: Bool { startFailure && !closing && party?.joined != true && together?.joined != true }
     var audioDelay = 0.0
     var subDelay = 0.0
-    var timerEnds: Date?
-    var stopAfter = false
+    enum SleepSetting: Equatable {
+        case off
+        case endOfTitle
+        case after(minutes: Int, deadline: Date)
+    }
+    var sleep: SleepSetting = .off
+    var stopAfter: Bool { sleep == .endOfTitle }
+    var timerEnds: Date? {
+        if case .after(_, let deadline) = sleep { return deadline }
+        return nil
+    }
+    var timerMinutes: Int? {
+        if case .after(let minutes, _) = sleep { return minutes }
+        return nil
+    }
     var autoNext = false
     var nextIn = 10
     var extraDuration: Double = 0
@@ -148,7 +168,8 @@ final class ScreenModel {
     @ObservationIgnored var availability: Task<Void, Never>?
     var committing = false
     var precision = false
-    var holdSpeed = false
+    private(set) var holdSpeed = false
+    private(set) var preferredRate = 1.0
     var skippedOpening = false
     var captionScale = 1.0
     var captionTint = false
@@ -560,13 +581,47 @@ final class ScreenModel {
 
     func report(_ force: Bool = false) {
         guard ready && !closing else { return }
+        guard !player.state.isTerminal else { return }
+        lastAudio = audio.first { $0.selected }?.stream?.index ?? delivery.audioIndex
+        lastSubtitle = subtitles.first { $0.selected }?.stream?.index ?? -1
         reports.update(
             position: confirmed,
             paused: player.isPaused,
-            audio: audio.first { $0.selected }?.stream?.index,
-            subtitle: subtitles.first { $0.selected }?.stream?.index ?? -1,
+            audio: lastAudio,
+            subtitle: lastSubtitle,
             force: force
         )
+    }
+
+    // A previous transcode URL may have expired. Keep the chosen version and
+    // real playhead, but obtain a new session and ordered report stream.
+    func retryPlayback() async {
+        guard canRetry, !retrying else { return }
+        retrying = true
+        retryProblem = nil
+        defer { retrying = false }
+        do {
+            let audioID = delivery.hls ? delivery.audioIndex : lastAudio ?? delivery.audioIndex
+            var next = try await jelly.resolve(video.film, fromStart: true, version: sourceID,
+                                               quality: delivery.preference, audio: audioID, ceiling: delivery.cap)
+            guard !Task.isCancelled, canRetry else {
+                if next.delivery.hls { await jelly.releaseEncoder(next.session) }
+                return
+            }
+            restoreAudio = audioID
+            restoreSubtitle = lastSubtitle
+            next.start = confirmed
+            next.segments = video.segments
+            video = next
+            reports = Reports(next, jelly: jelly)
+            bufferBegan = nil
+            scenePaused = nil
+            ready = false
+            startFailure = false
+            playbackAttempt += 1
+        } catch {
+            if !Task.isCancelled && !closing { retryProblem = explain(error) }
+        }
     }
 
     func observe() async {
@@ -582,7 +637,14 @@ final class ScreenModel {
             } while growing && !Task.isCancelled
         }
         defer { hint.cancel() }
-        player.load(video.url, playAutomatically: true, startTime: .seconds(video.start))
+        var url = video.url
+        #if DEBUG && targetEnvironment(simulator)
+            if playbackAttempt == 0, jelly.profile.server.host == "127.0.0.1",
+               ProcessInfo.processInfo.environment["FOYER_FAIL_FIRST_OPEN"] == "1" {
+                url = URL.temporaryDirectory.appendingPathComponent("unavailable.mkv")
+            }
+        #endif
+        player.load(url, playAutomatically: true, startTime: .seconds(video.start))
         var buffering = false
         while !Task.isCancelled && !closing {
             if changingQuality && !ready {
@@ -600,14 +662,23 @@ final class ScreenModel {
             if ready && buffering != (player.state == .buffering) { buffering = player.state == .buffering
                 party?.ready(self, buffering: buffering) }
             if case .failed = player.state {
+                cancelPreview()
+                restoreSpeed()
+                changeTask?.cancel()
+                cancelNext()
+                tray = nil
+                ready = false
                 startFailure = true
                 ambience?.playbackDidAbort()
                 bar = true
-                await reports.stop(confirmed, failed: true)
+                // The old stop may time out. Retry opens a separate session immediately.
+                Task { [reports, confirmed] in await reports.stop(confirmed, failed: true) }
                 return
             }
             if player.isPlaybackReady && player.hasVideoFrame && !ready {
                 ready = true
+                hasPlayed = true
+                if preferredRate != 1 { player.setPlaybackRate(preferredRate) }
                 captions(save: false)
                 initialChoices()
                 reveal()
@@ -630,9 +701,9 @@ final class ScreenModel {
                 }
                 report()
             }
-            if let deadline = timerEnds, Date() >= deadline { timerEnds = nil
+            if let deadline = timerEnds, Date() >= deadline {
+                sleep = video.next == nil ? .off : .endOfTitle
                 player.pause()
-                stopAfter = true
                 report(true)
                 reveal()
                 announce("Sleep timer finished.") }
@@ -647,9 +718,21 @@ final class ScreenModel {
         }
     }
 
+    func setSpeed(_ rate: Double) {
+        preferredRate = rate
+        if !holdSpeed { player.setPlaybackRate(rate) }
+    }
+
+    func beginFastForward() {
+        holdSpeed = true
+        player.setPlaybackRate(2)
+        announce("2×")
+    }
+
     func restoreSpeed() {
-        if holdSpeed { holdSpeed = false
-            player.setPlaybackRate(1) }
+        guard holdSpeed else { return }
+        holdSpeed = false
+        player.setPlaybackRate(preferredRate)
     }
 
     func leave(_ next: Film? = nil) {

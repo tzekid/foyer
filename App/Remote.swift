@@ -199,9 +199,7 @@ struct TransportRemote: UIViewRepresentable {
             case .skipSegment:
                 if let end = model.skipTo { model.jump(end) }
             case .startHoldSpeed:
-                model.holdSpeed = true
-                model.player.setPlaybackRate(2)
-                model.announce("2×")
+                model.beginFastForward()
             case .stopHoldSpeed:
                 model.restoreSpeed()
             case .replayWithCaptions:

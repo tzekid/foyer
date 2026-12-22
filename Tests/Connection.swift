@@ -496,6 +496,54 @@ final class Connection: XCTestCase {
         #endif
     }
 
+    func testRetryReopensTheSameVersionAtTheConfirmedPosition() async throws {
+        #if targetEnvironment(simulator)
+        let jelly = try await localSession()
+        let rows = try await jelly.library(.movies, query: "Offset")
+        let film = try XCTUnwrap(rows.first { $0.name.hasPrefix("Offset") })
+        var video = try await jelly.resolve(film, fromStart: true)
+        video.start = 18
+        video.url = URL.temporaryDirectory.appendingPathComponent("unavailable.mkv")
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let view = UIWindow(windowScene: scene)
+        let m = ScreenModel(video, jelly: jelly) { _ in }
+        view.rootViewController = UIHostingController(rootView: MPVVideoPlayer(player: m.player))
+        view.makeKeyAndVisible()
+        let failed = Task { await m.observe() }
+        defer { failed.cancel(); m.leave(); view.isHidden = true }
+        try await awaitValue { m.startFailure && !m.retrying }
+        guard m.startFailure else { return }
+        XCTAssertEqual(m.confirmed, 18)
+        XCTAssertFalse(m.hasPlayed)
+        await m.retryPlayback()
+        XCTAssertFalse(m.startFailure)
+        XCTAssertEqual(m.video.source.id, video.source.id)
+        XCTAssertEqual(m.video.start, 18)
+        XCTAssertEqual(m.playbackAttempt, 1)
+        let resumed = Task { await m.observe() }
+        defer { resumed.cancel() }
+        try await awaitValue { m.ready && m.confirmed > 18 }
+        XCTAssertLessThan(m.confirmed, 22)
+        XCTAssertTrue(m.hasPlayed)
+        m.setSpeed(1.5)
+        m.beginFastForward()
+        XCTAssertEqual(m.player.playbackRate, 2)
+        m.restoreSpeed()
+        XCTAssertEqual(m.player.playbackRate, 1.5)
+        m.sleep = .after(minutes: 15, deadline: .now.addingTimeInterval(0.3))
+        XCTAssertEqual(m.timerMinutes, 15)
+        try await awaitValue { m.player.isPaused && m.sleep == .off }
+        XCTAssertNil(m.timerEnds)
+        XCTAssertTrue(m.player.isMuted || m.player.volume == 0)
+        resumed.cancel()
+        m.player.stop()
+        await m.reports.stop(m.confirmed)
+        try await jelly.client.signOut()
+        #else
+        throw XCTSkip("Loopback playback only")
+        #endif
+    }
+
     func testSessionAndResume() async throws {
         #if targetEnvironment(simulator)
             let jelly = try await localSession()

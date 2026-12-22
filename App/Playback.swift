@@ -4,8 +4,8 @@ import SwiftUI
 
 struct Screening: View {
     @State private var m: ScreenModel
-    @State private var selectedRate: Double = 1.0
     @State private var focusEpoch: Int = 0
+    @State private var retryRequest = 0
     @State private var appliedSubPos: Int = 100
     @State private var showDelayedSpinner = false
     @Environment(\.scenePhase) private var phase
@@ -136,7 +136,7 @@ struct Screening: View {
                 }
             } else if !m.startFailure {
                 // Modern bottom-anchored frosted Cinema Control Deck (upper 55% live video stays unobstructed).
-                PlayerPanel(m: m, playbackRate: $selectedRate) {
+                PlayerPanel(m: m) {
                     closeDrawerAndReclaimFocus()
                 }
                 .frame(maxHeight: .infinity, alignment: .bottom)
@@ -148,14 +148,27 @@ struct Screening: View {
                     Image(systemName: "exclamationmark.triangle.fill")
                         .font(.system(size: 52))
                         .foregroundStyle(Color.amber)
-                    Text("Couldn’t play this version.")
+                    Text(m.hasPlayed ? "Playback stopped" : "Couldn’t open this video")
                         .font(.system(size: 38, weight: .medium, design: .serif))
                         .foregroundStyle(Color.linen)
-                    Text("Try another version or verify your connection to Jellyfin.")
-                        .font(.system(size: 24))
+                    Text(m.retryProblem ?? (m.canRetry ? "Check your connection to Jellyfin and try again." :
+                        "Go back to rejoin the group."))
+                        .font(.system(size: 26))
                         .foregroundStyle(TheatreTheme.secondaryText)
-                    Button("Go back") { m.leave() }
-                        .buttonStyle(TheatrePrimaryButtonStyle())
+                        .multilineTextAlignment(.center).frame(maxWidth: 850)
+                    HStack(spacing: 24) {
+                        if m.canRetry {
+                            Button {
+                                if !m.retrying { retryRequest += 1 }
+                            } label: {
+                                Text(m.retrying ? "Reconnecting…" :
+                                     m.confirmed > 1 ? "Retry from " + stamp(m.confirmed) : "Try again")
+                            }
+                            .buttonStyle(TheatrePrimaryButtonStyle())
+                            .accessibilityIdentifier("player.retry")
+                        }
+                        Button("Go back") { m.leave() }.buttonStyle(TheatreGlassButtonStyle())
+                    }.focusSection()
                 }
                 .padding(.horizontal, 64)
                 .padding(.vertical, 52)
@@ -218,8 +231,8 @@ struct Screening: View {
         .animation(.easeInOut(duration: 0.2), value: m.autoNext)
         .animation(.easeInOut(duration: 0.18), value: m.notice)
         .ignoresSafeArea()
-        .onChange(of: m.tray == nil) { _, isClosed in
-            if isClosed { focusEpoch &+= 1 }
+        .onChange(of: m.tray == nil && !m.startFailure) { _, active in
+            if active { focusEpoch &+= 1 }
         }
         .onChange(of: desiredSubPos, initial: true) { _, target in
             applyTransientSubPos(target)
@@ -237,7 +250,10 @@ struct Screening: View {
                 showDelayedSpinner = true
             }
         }
-        .task {
+        .task(id: retryRequest) {
+            if retryRequest > 0 { await m.retryPlayback() }
+        }
+        .task(id: m.playbackAttempt) {
             party.screen = m
             m.ambience = ambience
             m.party = party
@@ -381,7 +397,6 @@ private struct UpNextCard: View {
 
 struct PlayerPanel: View {
     let m: ScreenModel
-    @Binding var playbackRate: Double
     let onClose: () -> Void
 
     @FocusState private var deckFocus: DeckFocus?
@@ -416,9 +431,8 @@ struct PlayerPanel: View {
             // 1. Live Cinema Context Header (Artwork + Title + Plot + Badges + Mini Progress)
             filmContextHeader
 
-            // 2. Single-Row Tab Bar (Exact Tray.allCases order: Audio -> Subtitles -> Chapters -> Timing -> Sleep -> Quality -> Signal)
             HStack(spacing: 12) {
-                ForEach(Tray.allCases) { value in
+                ForEach(Tray.allCases.filter { $0 != .chapters || !m.video.chapters.isEmpty }) { value in
                     let isSelectedTab = (activeTray == value)
                     Button {
                         m.tray = value
@@ -508,8 +522,14 @@ struct PlayerPanel: View {
                 deckFocus = .tab(activeTray)
             }
         }
-        .onChange(of: deckFocus) { _, newFocus in
-            if case .tab(let tray) = newFocus, m.tray != tray {
+        .onChange(of: deckFocus) { oldFocus, newFocus in
+            // tvOS may choose a nearer tab before the row receives an Up command.
+            // Crossing from a choice to the header should preserve its section.
+            if case .option = oldFocus, case .tab = newFocus, newFocus != .tab(activeTray) {
+                deckFocus = .tab(activeTray)
+            } else if case .option = oldFocus, newFocus == .close {
+                deckFocus = .tab(activeTray)
+            } else if case .tab(let tray) = newFocus, m.tray != tray {
                 m.tray = tray
             }
         }
@@ -586,7 +606,7 @@ struct PlayerPanel: View {
                 if !badges.isEmpty {
                     TheatreMediaBadgeRow(badges: badges)
                 }
-                Text("↑ or Back to return  ·  ▶/⏸ \(m.player.isPaused ? "Resume" : "Pause")")
+                Text("↑ or Back to return  ·  ▶/⏸ \(m.ended ? "Play again" : m.player.isPaused ? "Resume" : "Pause")")
                     .font(.system(size: 18, weight: .medium))
                     .foregroundStyle(TheatreTheme.mutedText)
             }
@@ -619,6 +639,8 @@ struct PlayerPanel: View {
                 }
             }
 
+        case .subtitles where m.subtitles.isEmpty:
+            emptyPaneNote("This version has no subtitle tracks.")
         case .subtitles:
             let isOff = (m.player.selectedSubtitle() == nil)
             Button {
@@ -708,11 +730,10 @@ struct PlayerPanel: View {
                     .foregroundStyle(TheatreTheme.mutedText)
                 HStack(spacing: 12) {
                     ForEach([0.75, 1.0, 1.25, 1.5, 2.0], id: \.self) { rate in
-                        let isSelected = abs(playbackRate - rate) < 0.02
+                        let isSelected = abs(m.preferredRate - rate) < 0.02
                         let label = rate == 1.0 ? "1×" : String(format: "%g×", rate)
                         Button(label) {
-                            playbackRate = rate
-                            m.player.setPlaybackRate(rate)
+                            m.setSpeed(rate)
                             m.announce("Speed \(label)")
                         }
                         .buttonStyle(DeckPillButtonStyle(selected: isSelected))
@@ -759,10 +780,9 @@ struct PlayerPanel: View {
             )
 
         case .timer:
-            let timerOff = (m.timerEnds == nil && !m.stopAfter)
+            let timerOff = m.sleep == .off
             Button {
-                m.timerEnds = nil
-                m.stopAfter = false
+                m.sleep = .off
                 m.announce("Sleep timer off")
             } label: {
                 DeckOptionCard(title: "Off", subtitle: timerOff ? "No timer active" : "Cancel timer", selected: timerOff)
@@ -771,28 +791,33 @@ struct PlayerPanel: View {
             .focused($deckFocus, equals: .option("timer.off"))
 
             ForEach([15, 30, 45, 60], id: \.self) { n in
+                let selected = m.timerMinutes == n
                 Button {
-                    m.timerEnds = Date().addingTimeInterval(Double(n * 60))
+                    m.sleep = .after(minutes: n, deadline: Date().addingTimeInterval(Double(n * 60)))
                     m.announce("Pausing in \(n) minutes")
                 } label: {
-                    DeckOptionCard(title: "\(n) min", subtitle: "Pause automatically", selected: false)
+                    DeckOptionCard(title: "\(n) min", subtitle: selected ? "Timer running" : "Pause playback", selected: selected)
                 }
-                .buttonStyle(DeckCardButtonStyle(selected: false))
+                .buttonStyle(DeckCardButtonStyle(selected: selected))
+                .accessibilityAddTraits(selected ? .isSelected : [])
+                .accessibilityIdentifier("sleep.\(n)")
                 .focused($deckFocus, equals: .option("timer.\(n)"))
             }
 
-            Button {
-                m.stopAfter.toggle()
-                m.announce(m.stopAfter ? "Stopping after this title" : "Auto-play restored")
-            } label: {
-                DeckOptionCard(
-                    title: "After This Title",
-                    subtitle: m.stopAfter ? "Auto-play paused" : "Stop at credits",
-                    selected: m.stopAfter
-                )
+            if m.video.next != nil {
+                Button {
+                    m.sleep = m.stopAfter ? .off : .endOfTitle
+                    m.announce(m.stopAfter ? "Stopping after this episode" : "Sleep timer off")
+                } label: {
+                    DeckOptionCard(
+                        title: "After This Episode",
+                        subtitle: m.stopAfter ? "Autoplay off" : "Don’t play the next episode",
+                        selected: m.stopAfter
+                    )
+                }
+                .buttonStyle(DeckCardButtonStyle(selected: m.stopAfter))
+                .focused($deckFocus, equals: .option("timer.end"))
             }
-            .buttonStyle(DeckCardButtonStyle(selected: m.stopAfter))
-            .focused($deckFocus, equals: .option("timer.end"))
 
         case .quality:
             ForEach(Quality.allCases) { mode in
@@ -802,8 +827,8 @@ struct PlayerPanel: View {
                     onClose()
                 } label: {
                     DeckOptionCard(
-                        title: mode.rawValue,
-                        subtitle: isCurrent ? m.delivery.mode.rawValue : "Switch delivery",
+                        title: mode == .lean ? "Original video" : mode.rawValue,
+                        subtitle: isCurrent ? m.delivery.mode.rawValue : qualityHint(mode),
                         selected: isCurrent
                     )
                 }
@@ -840,6 +865,15 @@ struct PlayerPanel: View {
     }
 
     // MARK: - Helpers
+
+    private func qualityHint(_ mode: Quality) -> String {
+        switch mode {
+        case .original: "Full file"
+        case .lean: "One audio track"
+        case .automatic: "Match connection"
+        case .high, .medium, .low, .travel: "Limit bitrate"
+        }
+    }
 
     private func syncStepperGroup(
         label: String,
@@ -927,6 +961,7 @@ struct PlayerPanel: View {
             let lang = (active.stream?.language ?? active.track?.language).map { languageName($0) }
             return PlayerTextFormat.compactTabBadge(rawName: active.name, localizedLanguage: lang)
         case .subtitles:
+            if m.subtitles.isEmpty { return "None" }
             if m.player.selectedSubtitle() == nil { return "Off" }
             guard let active = m.subtitles.first(where: \.selected) else { return nil }
             let lang = (active.stream?.language ?? active.track?.language).map { languageName($0) }
@@ -934,7 +969,7 @@ struct PlayerPanel: View {
         case .chapters:
             return m.video.chapters.isEmpty ? nil : "\(m.video.chapters.count)"
         case .sync:
-            return abs(playbackRate - 1.0) > 0.02 ? String(format: "%g×", playbackRate) : nil
+            return abs(m.preferredRate - 1.0) > 0.02 ? String(format: "%g×", m.preferredRate) : nil
         case .timer:
             if m.stopAfter { return "End" }
             if let deadline = m.timerEnds {
@@ -956,6 +991,7 @@ struct PlayerPanel: View {
                 deckFocus = .option("audio.\(selected.id)")
             }
         case .subtitles:
+            guard !m.subtitles.isEmpty else { return }
             if let selected = m.subtitles.first(where: \.selected) {
                 deckFocus = .option("sub.\(selected.id)")
             } else {
@@ -966,9 +1002,11 @@ struct PlayerPanel: View {
                 deckFocus = .option("chapter.0")
             }
         case .sync:
-            deckFocus = .option("speed.1×")
+            let speed = m.preferredRate == 1 ? "1×" : String(format: "%g×", m.preferredRate)
+            deckFocus = .option("speed.\(speed)")
         case .timer:
-            deckFocus = .option("timer.off")
+            let selected = m.timerMinutes.map(String.init) ?? (m.stopAfter ? "end" : "off")
+            deckFocus = .option("timer.\(selected)")
         case .quality:
             guard m.canChangeDelivery else { return }
             deckFocus = .option("quality.\(m.delivery.preference.id)")
