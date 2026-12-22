@@ -581,6 +581,7 @@ struct TitlePage: View {
                     rows: activeEpisodes,
                     room: room,
                     memory: episodeFocus,
+                    initialEpisodeID: nextPlayableEpisode?.id,
                     request: $requestedEpisode
                 )
                 .frame(height: 740)

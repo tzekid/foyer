@@ -39,22 +39,19 @@ extension ScreenModel {
             let count = meta.thumbnailCount,
             width > 0, width < 8192, height > 0, height < 8192, tw > 0, tw < 500, th > 0, th < 500, interval > 0,
             count > 0 else { return }
-        let frame = min(count - 1, Int(t * 1000) / interval)
+        let frame = min(count - 1, max(0, Int(t * 1000) / interval))
         if frame == imageKey { return }
         imageKey = frame
         thumbnailTask?.cancel()
-        thumbnailTask = Task {
-            try? await Task.sleep(for: .milliseconds(85))
-            guard !Task.isCancelled else { return }
-            let tile = frame / (tw * th), slot = frame % (tw * th)
-            let u = jelly.profile.server.appending(path: "Videos/\(video.film.id)/Trickplay/\(width)/\(tile).jpg")
-                .appending(queryItems: [.init(
-                    name: "mediaSourceId",
-                    value: sourceID
-                )])
-            guard
-                let image = await Artwork.shared.fetch(u, profile: jelly.profile, maxWidth: min(width * tw, 4096))?.cgImage,
-                !Task.isCancelled else { return }
+        let tile = frame / (tw * th), slot = frame % (tw * th)
+        let u = jelly.profile.server.appending(path: "Videos/\(video.film.id)/Trickplay/\(width)/\(tile).jpg")
+            .appending(queryItems: [.init(
+                name: "mediaSourceId",
+                value: sourceID
+            )])
+        let maxW = min(width * tw, 4096)
+
+        func crop(_ image: CGImage) -> UIImage? {
             let k = CGFloat(image.width) / CGFloat(width * tw)
             let rect = CGRect(
                 x: CGFloat(slot % tw * width) * k,
@@ -62,7 +59,21 @@ extension ScreenModel {
                 width: CGFloat(width) * k,
                 height: CGFloat(height) * k
             )
-            if let cropped = image.cropping(to: rect) { preview = UIImage(cgImage: cropped) }
+            return image.cropping(to: rect).map(UIImage.init(cgImage:))
+        }
+
+        if let cached = Artwork.shared.cached(u, profile: jelly.profile, maxWidth: maxW)?.cgImage {
+            if let cropped = crop(cached) { preview = cropped }
+            return
+        }
+
+        thumbnailTask = Task {
+            try? await Task.sleep(for: .milliseconds(85))
+            guard !Task.isCancelled else { return }
+            guard
+                let image = await Artwork.shared.fetch(u, profile: jelly.profile, maxWidth: maxW)?.cgImage,
+                !Task.isCancelled else { return }
+            if let cropped = crop(image) { preview = cropped }
         }
     }
 }
@@ -327,9 +338,17 @@ struct Timeline: View {
         .onChange(of: activeTarget, initial: true) { _, target in
             updateFilmstrip(for: target)
         }
+        .onChange(of: m.closing) { _, closing in
+            if closing {
+                Task { await Artwork.shared.clearTrickplay() }
+            }
+        }
         .onDisappear {
             committingTarget = nil
             filmstrip.reset()
+            if m.closing {
+                Task { await Artwork.shared.clearTrickplay() }
+            }
         }
     }
 
@@ -357,7 +376,6 @@ struct Timeline: View {
                             RoundedRectangle(cornerRadius: 14, style: .continuous)
                                 .strokeBorder(Color.amber, lineWidth: 2.5)
                         )
-                        .shadow(color: .black.opacity(0.65), radius: 14, y: 6)
 
                     if hasNeighbors {
                         neighborThumb(filmstrip.nextFrame)

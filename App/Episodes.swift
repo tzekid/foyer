@@ -13,12 +13,14 @@ struct EpisodeList: UIViewControllerRepresentable {
     var rows: [Film]
     let room: Room
     let memory: EpisodeFocusMemory
+    let initialEpisodeID: String?
     @Binding var request: String?
 
     func makeUIViewController(context: Context) -> Reel { Reel() }
 
     func updateUIViewController(_ controller: Reel, context: Context) {
-        controller.update(rows, anchor: memory.id, room: room, save: { [memory] in memory.id = $0 })
+        let remembered = memory.id.flatMap { id in rows.contains { $0.id == id } ? id : nil }
+        controller.update(rows, anchor: remembered ?? initialEpisodeID, room: room, save: { [memory] in memory.id = $0 })
         if let id = request {
             Task { @MainActor in
                 guard request == id else { return }
@@ -98,7 +100,7 @@ struct EpisodeList: UIViewControllerRepresentable {
                     let idx = self.data.indexPath(for: id)
                 else { return }
                 if old.isEmpty || preferred == nil {
-                    self.collectionView.scrollToItem(at: idx, at: .centeredVertically, animated: false)
+                    self.collectionView.scrollToItem(at: idx, at: .top, animated: false)
                     self.setNeedsFocusUpdate()
                 }
             }
@@ -109,7 +111,7 @@ struct EpisodeList: UIViewControllerRepresentable {
             generation += 1
             anchor = id
             save?(id)
-            collectionView.scrollToItem(at: idx, at: .centeredVertically, animated: false)
+            collectionView.scrollToItem(at: idx, at: .top, animated: false)
             collectionView.layoutIfNeeded()
             if let system = UIFocusSystem.focusSystem(for: collectionView) {
                 system.requestFocusUpdate(to: collectionView)
@@ -180,6 +182,33 @@ struct EpisodeList: UIViewControllerRepresentable {
 
 // MARK: - Visual 16:9 Episode Cell (UIKit)
 
+private final class EpisodeProgressBar: UIView {
+    private let fill = UIView()
+    var fraction: CGFloat = 0 {
+        didSet {
+            if bounds.width > 0 { updateFill() } else { setNeedsLayout() }
+        }
+    }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = UIColor.white.withAlphaComponent(0.25)
+        fill.backgroundColor = UIColor(Color.amber)
+        addSubview(fill)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        updateFill()
+    }
+
+    private func updateFill() {
+        fill.frame = CGRect(x: 0, y: 0, width: bounds.width * fraction, height: bounds.height)
+    }
+}
+
 private final class EpisodeCardCell: UICollectionViewCell {
     private let cardView = UIView()
     private let stillContainer = UIView()
@@ -187,9 +216,8 @@ private final class EpisodeCardCell: UICollectionViewCell {
     private let episodeBadge = UILabel()
     private let episodeNumber = UILabel()
     private let watchedBadge = UIImageView()
-    private let progressTrack = UIView()
-    private let progressFill = UIView()
-    private var progressWidthConstraint: NSLayoutConstraint?
+    private let progressTrack = EpisodeProgressBar()
+    private var lastCardBounds: CGRect = .zero
 
     private let titleLabel = UILabel()
     private let metaLabel = UILabel()
@@ -228,6 +256,15 @@ private final class EpisodeCardCell: UICollectionViewCell {
 
     required init?(coder: NSCoder) { nil }
 
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        contentView.layoutIfNeeded()
+        if cardView.bounds != lastCardBounds {
+            lastCardBounds = cardView.bounds
+            cardView.layer.shadowPath = UIBezierPath(roundedRect: cardView.bounds, cornerRadius: 22).cgPath
+        }
+    }
+
     override func prepareForReuse() {
         super.prepareForReuse()
         imageTask?.cancel()
@@ -240,6 +277,7 @@ private final class EpisodeCardCell: UICollectionViewCell {
         episodeNumber.isHidden = false
         watchedBadge.isHidden = true
         progressTrack.isHidden = true
+        progressTrack.fraction = 0
     }
 
     func configure(with film: Film, jelly: Jelly, pixelWidth: Int) {
@@ -265,13 +303,11 @@ private final class EpisodeCardCell: UICollectionViewCell {
         accessibilityHint = "Select for details. Play Pause starts playback."
 
         if film.duration > 0, film.position > 0 {
-            let ratio = CGFloat(min(1, max(0, film.position / film.duration)))
             progressTrack.isHidden = false
-            progressWidthConstraint?.isActive = false
-            progressWidthConstraint = progressFill.widthAnchor.constraint(equalTo: progressTrack.widthAnchor, multiplier: ratio)
-            progressWidthConstraint?.isActive = true
+            progressTrack.fraction = CGFloat(min(1, max(0, film.position / film.duration)))
         } else {
             progressTrack.isHidden = true
+            progressTrack.fraction = 0
         }
 
         let url = Self.artworkURL(for: film, jelly: jelly, pixelWidth: pixelWidth)
@@ -383,12 +419,7 @@ private final class EpisodeCardCell: UICollectionViewCell {
         stillContainer.addSubview(watchedBadge)
 
         progressTrack.translatesAutoresizingMaskIntoConstraints = false
-        progressTrack.backgroundColor = UIColor.white.withAlphaComponent(0.25)
         stillContainer.addSubview(progressTrack)
-
-        progressFill.translatesAutoresizingMaskIntoConstraints = false
-        progressFill.backgroundColor = UIColor(Color.amber)
-        progressTrack.addSubview(progressFill)
 
         titleLabel.font = UIFont.systemFont(ofSize: 28, weight: .semibold)
         titleLabel.numberOfLines = 1
@@ -436,10 +467,6 @@ private final class EpisodeCardCell: UICollectionViewCell {
             progressTrack.trailingAnchor.constraint(equalTo: stillContainer.trailingAnchor),
             progressTrack.bottomAnchor.constraint(equalTo: stillContainer.bottomAnchor),
             progressTrack.heightAnchor.constraint(equalToConstant: 5),
-
-            progressFill.leadingAnchor.constraint(equalTo: progressTrack.leadingAnchor),
-            progressFill.topAnchor.constraint(equalTo: progressTrack.topAnchor),
-            progressFill.bottomAnchor.constraint(equalTo: progressTrack.bottomAnchor),
 
             textStack.leadingAnchor.constraint(equalTo: stillContainer.trailingAnchor, constant: 26),
             textStack.trailingAnchor.constraint(equalTo: cardView.trailingAnchor, constant: -26),

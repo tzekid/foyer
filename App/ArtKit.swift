@@ -49,22 +49,29 @@ struct FoyerImage: View {
 }
 
 struct FilmTitle: View {
+    private struct RequestKey: Equatable {
+        let profileID: String
+        let url: URL?
+    }
+
     let film: Film
     let jelly: Jelly
     let width: CGFloat, height: CGFloat
     @State private var logo: UIImage?
     @State private var loaded: URL?
+    @State private var loadedProfileID: String?
+    @State private var lastChange: ContinuousClock.Instant?
 
     var body: some View {
         let pixels = Int(width * 1.6)
         let url = film.logoID.map { jelly.image($0, type: "Logo", width: pixels, tag: film.artTags["Logo"]) }
+        let key = RequestKey(profileID: jelly.profile.id, url: url)
         let cached = url.flatMap { Artwork.shared.cached($0, profile: jelly.profile, maxWidth: pixels) }
-        let displayed = (loaded == url ? logo : nil) ?? cached
+        let displayed = (loaded == url && loadedProfileID == jelly.profile.id ? logo : nil) ?? cached
 
         Group {
             if let displayed {
                 Image(uiImage: displayed).resizable().scaledToFit()
-                    .shadow(color: .black.opacity(0.55), radius: 8, y: 3)
             } else {
                 Text(film.title)
                     .font(.system(size: min(height * 0.63, 91), weight: .semibold, design: .serif))
@@ -73,25 +80,38 @@ struct FilmTitle: View {
             }
         }.frame(width: width, height: height, alignment: .bottomLeading)
         .accessibilityElement(children: .ignore).accessibilityLabel(film.title)
-        .task(id: url) {
+        .task(id: key) {
             guard let url else {
                 if logo != nil || loaded != nil {
                     logo = nil
                     loaded = nil
+                    loadedProfileID = nil
+                }
+                lastChange = nil
+                return
+            }
+            let sameProfile = (loadedProfileID == jelly.profile.id)
+            let now = ContinuousClock.now
+            let rapid = sameProfile && (lastChange.map { $0.duration(to: now) < .milliseconds(220) } ?? false)
+            lastChange = now
+
+            if let hit = Artwork.shared.cached(url, profile: jelly.profile, maxWidth: pixels) {
+                if !sameProfile || loaded != url || logo !== hit {
+                    logo = hit
+                    loaded = url
+                    loadedProfileID = jelly.profile.id
                 }
                 return
             }
-            if let hit = Artwork.shared.cached(url, profile: jelly.profile, maxWidth: pixels) {
-                if loaded != url || logo !== hit {
-                    logo = hit
-                    loaded = url
-                }
-                return
+            if rapid {
+                try? await Task.sleep(for: .milliseconds(160))
+                guard !Task.isCancelled else { return }
             }
             let image = await Artwork.shared.fetch(url, profile: jelly.profile, maxWidth: pixels)
             guard !Task.isCancelled else { return }
             logo = image
             loaded = url
+            loadedProfileID = jelly.profile.id
         }
     }
 }
@@ -173,7 +193,7 @@ struct ArtFocus: ButtonStyle {
                         .strokeBorder(focused ? Color.white : Color.white.opacity(0.10), lineWidth: focused ? 5 : 1)
                         .padding(.bottom, caption ? 46 : 0)
                 }
-                .shadow(color: .black.opacity(focused ? 0.55 : 0.15), radius: focused ? 18 : 5, y: focused ? 12 : 4)
+                .shadow(color: focused ? .black.opacity(0.55) : .clear, radius: focused ? 18 : 0, y: focused ? 12 : 0)
                 .scaleEffect(reduceMotion ? 1 : (pressed ? 0.98 : focused ? 1.045 : 1))
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: focused)
         }

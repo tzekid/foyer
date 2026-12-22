@@ -364,17 +364,50 @@ private extension UIView {
     }
 }
 
+private final class PosterProgressBar: UIView {
+    private let fill = UIView()
+    var fraction: CGFloat = 0 {
+        didSet {
+            if bounds.width > 0 { updateFill() } else { setNeedsLayout() }
+        }
+    }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = UIColor.black.withAlphaComponent(0.65)
+        layer.cornerRadius = 3
+        clipsToBounds = true
+        fill.backgroundColor = UIColor(Color.amber)
+        fill.layer.cornerRadius = 3
+        addSubview(fill)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        updateFill()
+    }
+
+    private func updateFill() {
+        fill.frame = CGRect(x: 0, y: 0, width: bounds.width * fraction, height: bounds.height)
+    }
+}
+
 private final class PosterGridCell: UICollectionViewCell {
+    private static let posterShadowPath = UIBezierPath(
+        roundedRect: CGRect(origin: .zero, size: PosterGrid.Controller.posterSize),
+        cornerRadius: 16
+    ).cgPath
+
     private let posterHost = UIView()
     private let focusRing = UIView()
     private let posterBox = UIView()
     private let fallbackTitle = UILabel()
     private let posterImage = UIImageView()
-    private let progressTrack = UIView()
-    private let progressFill = UIView()
+    private let progressTrack = PosterProgressBar()
     private let captionLabel = UILabel()
 
-    private var progressWidth: NSLayoutConstraint?
     private var motionEffect: UIMotionEffectGroup?
     private var currentID: String?
     private var currentURL: URL?
@@ -394,6 +427,7 @@ private final class PosterGridCell: UICollectionViewCell {
         imageTask?.cancel(); imageTask = nil
         currentID = nil; currentURL = nil; onActivate = nil
         posterImage.image = nil; fallbackTitle.isHidden = false; progressTrack.isHidden = true
+        progressTrack.fraction = 0
         setMotion(false); applyFocus(false)
     }
 
@@ -415,11 +449,10 @@ private final class PosterGridCell: UICollectionViewCell {
 
         if let progress = film.progress {
             progressTrack.isHidden = false
-            progressWidth?.isActive = false
-            progressWidth = progressFill.widthAnchor.constraint(equalTo: progressTrack.widthAnchor, multiplier: CGFloat(min(1, max(0, progress))))
-            progressWidth?.isActive = true
+            progressTrack.fraction = CGFloat(min(1, max(0, progress)))
         } else {
             progressTrack.isHidden = true
+            progressTrack.fraction = 0
         }
 
         let url = film.posterID.map { jelly.image($0, type: "Primary", width: pixelWidth, tag: film.artTags["Primary"]) }
@@ -457,9 +490,9 @@ private final class PosterGridCell: UICollectionViewCell {
         posterBox.layer.borderWidth = focused ? 0 : 1
         posterBox.layer.borderColor = focused ? UIColor.clear.cgColor : UIColor.white.withAlphaComponent(0.11).cgColor
         posterHost.layer.shadowColor = UIColor.black.cgColor
-        posterHost.layer.shadowOpacity = focused ? 0.62 : 0.2
-        posterHost.layer.shadowRadius = focused ? 22 : 6
-        posterHost.layer.shadowOffset = CGSize(width: 0, height: focused ? 14 : 4)
+        posterHost.layer.shadowOpacity = focused ? 0.62 : 0
+        posterHost.layer.shadowRadius = focused ? 22 : 0
+        posterHost.layer.shadowOffset = CGSize(width: 0, height: focused ? 14 : 0)
         captionLabel.font = .systemFont(ofSize: 23, weight: focused ? .semibold : .medium)
         captionLabel.textColor = focused ? .white : UIColor(Color.linen).withAlphaComponent(0.82)
         captionLabel.transform = (!reduceMotion && focused) ? CGAffineTransform(translationX: 0, y: 8) : .identity
@@ -480,14 +513,14 @@ private final class PosterGridCell: UICollectionViewCell {
 
     private func buildView() {
         clipsToBounds = false; contentView.clipsToBounds = false
-        [posterHost, focusRing, posterBox, fallbackTitle, posterImage, progressTrack, progressFill, captionLabel]
+        [posterHost, focusRing, posterBox, fallbackTitle, posterImage, progressTrack, captionLabel]
             .forEach { $0.translatesAutoresizingMaskIntoConstraints = false }
 
         contentView.addSubview(posterHost); contentView.addSubview(captionLabel)
         posterHost.addSubview(focusRing); posterHost.addSubview(posterBox)
         [fallbackTitle, posterImage, progressTrack].forEach(posterBox.addSubview)
-        progressTrack.addSubview(progressFill)
 
+        posterHost.layer.shadowPath = Self.posterShadowPath
         focusRing.layer.cornerRadius = 19; focusRing.layer.cornerCurve = .continuous
         focusRing.layer.borderWidth = 5; focusRing.layer.borderColor = UIColor.white.cgColor
         posterBox.layer.cornerRadius = 16; posterBox.layer.cornerCurve = .continuous
@@ -501,9 +534,7 @@ private final class PosterGridCell: UICollectionViewCell {
         fallbackTitle.textColor = .white; fallbackTitle.numberOfLines = 5
         fallbackTitle.adjustsFontSizeToFitWidth = true; fallbackTitle.minimumScaleFactor = 0.72
         posterImage.contentMode = .scaleAspectFill; posterImage.clipsToBounds = true
-        progressTrack.backgroundColor = UIColor.black.withAlphaComponent(0.65)
-        progressTrack.layer.cornerRadius = 3; progressTrack.clipsToBounds = true; progressTrack.isHidden = true
-        progressFill.backgroundColor = UIColor(Color.amber); progressFill.layer.cornerRadius = 3
+        progressTrack.isHidden = true
         captionLabel.numberOfLines = 1; captionLabel.lineBreakMode = .byTruncatingTail
 
         focusRing.pin(to: posterHost, inset: -4)
@@ -521,9 +552,6 @@ private final class PosterGridCell: UICollectionViewCell {
             progressTrack.trailingAnchor.constraint(equalTo: posterBox.trailingAnchor, constant: -12),
             progressTrack.bottomAnchor.constraint(equalTo: posterBox.bottomAnchor, constant: -12),
             progressTrack.heightAnchor.constraint(equalToConstant: 6),
-            progressFill.leadingAnchor.constraint(equalTo: progressTrack.leadingAnchor),
-            progressFill.topAnchor.constraint(equalTo: progressTrack.topAnchor),
-            progressFill.bottomAnchor.constraint(equalTo: progressTrack.bottomAnchor),
             captionLabel.topAnchor.constraint(equalTo: posterHost.bottomAnchor, constant: 10),
             captionLabel.leadingAnchor.constraint(equalTo: posterHost.leadingAnchor),
             captionLabel.trailingAnchor.constraint(equalTo: posterHost.trailingAnchor),
@@ -537,10 +565,20 @@ private final class GridFooterActionCell: UICollectionViewCell {
     private let spinner = UIActivityIndicatorView(style: .medium)
     private let titleLabel = UILabel()
     private let subtitleLabel = UILabel()
+    private var lastPillBounds: CGRect = .zero
     private var onActivate: (() -> Void)?
 
     override init(frame: CGRect) { super.init(frame: frame); buildView(); applyFocus(false) }
     required init?(coder: NSCoder) { nil }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        contentView.layoutIfNeeded()
+        if pill.bounds != lastPillBounds {
+            lastPillBounds = pill.bounds
+            pill.layer.shadowPath = UIBezierPath(roundedRect: pill.bounds, cornerRadius: 29).cgPath
+        }
+    }
 
     override func prepareForReuse() {
         super.prepareForReuse()
