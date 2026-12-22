@@ -1,15 +1,5 @@
 import SwiftUI
 
-extension CatalogTitle: Hashable {
-    static func == (a: Self, b: Self) -> Bool { a.id == b.id }
-    func hash(into h: inout Hasher) { h.combine(id) }
-}
-
-extension Release: Hashable {
-    static func == (a: Self, b: Self) -> Bool { a.selection == b.selection }
-    func hash(into h: inout Hasher) { h.combine(selection) }
-}
-
 struct Versions: View {
     @Environment(Room.self) private var room
     @Environment(\.dismiss) private var dismiss

@@ -22,8 +22,8 @@ settings:
     SWIFT_STRICT_CONCURRENCY: complete
     CODE_SIGN_STYLE: Automatic
     EXCLUDED_ARCHS[sdk=appletvsimulator*]: x86_64
-    MARKETING_VERSION: '0.3.0'
-    CURRENT_PROJECT_VERSION: '7'
+    MARKETING_VERSION: '0.4.0'
+    CURRENT_PROJECT_VERSION: '8'
     GENERATE_INFOPLIST_FILE: YES
 schemes:
   FoyerDownloads:

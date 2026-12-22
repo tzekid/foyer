@@ -1,8 +1,8 @@
 import Foundation
 import FoyerMarkers
 
-struct ItemRef: Decodable, Sendable { let id: String }
-struct Release: Decodable, Sendable, Identifiable {
+struct ItemRef: Decodable, Sendable, Hashable { let id: String }
+struct Release: Decodable, Sendable, Identifiable, Hashable {
     let selection, release: String
     let size_gb: Double
     let season_group, scope: String?
@@ -10,7 +10,7 @@ struct Release: Decodable, Sendable, Identifiable {
     let freeleech: Bool?
     let profile: Format?
     var id: String { selection }
-    struct Format: Decodable, Sendable { let label, source, codec, resolution: String?
+    struct Format: Decodable, Sendable, Hashable { let label, source, codec, resolution: String?
         let hdr: Bool? }
 
     var coverage: String? {
@@ -35,8 +35,8 @@ struct Release: Decodable, Sendable, Identifiable {
     }
 }
 
-struct CatalogTitle: Decodable, Sendable, Identifiable {
-    struct Rating: Decodable, Sendable {
+struct CatalogTitle: Decodable, Sendable, Identifiable, Hashable {
+    struct Rating: Decodable, Sendable, Hashable {
         let source: String
         let value, scale: Double
     }
