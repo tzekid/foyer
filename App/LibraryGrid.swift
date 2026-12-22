@@ -42,6 +42,24 @@ struct LibraryShelves: View {
                         if heading == .left { step(-1) }
                         if heading == .right { step(1) }
                     }
+                    if shelf == .shows, room.archive.canManage {
+                        Button { room.path.append(CloudRoute.archived) } label: {
+                            HStack(spacing: 24) {
+                                Label("Archived", systemImage: "icloud").font(.system(size: 32, weight: .semibold))
+                                Text(room.archive.active ? "Transfers in progress" :
+                                     room.archive.items.isEmpty ? "Cloud storage" : "\(room.archive.items.count) in cloud storage")
+                                    .foregroundStyle(.secondary)
+                                Spacer()
+                                Image(systemName: "chevron.right")
+                            }
+                        }
+                        .buttonStyle(TheatreRowButtonStyle())
+                        .accessibilityIdentifier("library.archived")
+                        .onMoveCommand { heading in
+                            if heading == .left { step(-1) }
+                            if heading == .right { step(1) }
+                        }
+                    }
                 }
             }.padding(.horizontal, 48).padding(.vertical, 16)
         }

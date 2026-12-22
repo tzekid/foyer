@@ -52,7 +52,10 @@ struct Film: Identifiable, Hashable, Sendable {
     let favorite: Bool
     let imdb: String?
     let age: String?
-    var playable: Bool { type == .movie || type == .episode || type == .video || type == .musicVideo }
+    let seasonIndex: Int?
+    let episodeIndex: Int?
+    var cloud: CloudEpisode?
+    var playable: Bool { cloud == nil && (type == .movie || type == .episode || type == .video || type == .musicVideo) }
     var title: String { series ?? name }
     var displayYear: Int? {
         guard let year else { return nil }
@@ -95,6 +98,8 @@ struct Film: Identifiable, Hashable, Sendable {
         name = dto.name ?? "Untitled"
         series = dto.seriesName
         seriesID = dto.seriesID
+        seasonIndex = t == .season ? dto.indexNumber : dto.parentIndexNumber
+        episodeIndex = dto.indexNumber
         if
             let number = dto.indexNumber,
             t == .episode { episode = "S\(dto.parentIndexNumber ?? 1) E\(number)" } else { episode = nil }

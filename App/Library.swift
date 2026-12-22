@@ -9,6 +9,7 @@ final class Room {
     var privateTools: Bool { !restricted && jelly.profile.hasFileList }
     let ambience: AmbienceCoordinator
     let downloads: Acquisition
+    let archive: CloudArchive
     let find = FindSession()
     let home = HomeSelection()
     var afterDismissal: Film?
@@ -33,10 +34,12 @@ final class Room {
         party = Party(service)
         markers = MarkerScan(service)
         downloads = Acquisition(api: service.fileList)
+        archive = CloudArchive(service.fileList, allowed: !restricted && p.hasFileList)
         desk = RequestDesk(p)
     }
 
     func libraryChanged(_ ids: [String]) {
+        if archive.canManage && !archive.busy { Task { await archive.refresh() } }
         if playing == nil { revision += 1 }
         guard !restricted && !ids.isEmpty && !UserDefaults.standard.bool(forKey:"hideNotices." + jelly.profile.id) else { return }
         addedIDs.formUnion(ids.prefix(32))
@@ -56,7 +59,11 @@ final class Room {
         }
     }
 
-    func open(_ item: Film) { path.append(item) }
+    func open(_ item: Film) {
+        if let stored = item.cloud {
+            if privateTools && archive.canManage { path.append(CloudRoute.detail(stored.archive)) }
+        } else { path.append(item) }
+    }
     func play(_ item: Film, fromStart: Bool = false, version: String? = nil, remote: Bool = false) {
         guard item.playable else { open(item)
             return }
@@ -205,6 +212,20 @@ struct Library: View {
             .focusScope(navigation)
             .navigationDestination(for: Shelf.self) { shelf in LibraryGrid(shelf: shelf) }
             .navigationDestination(for: Film.self) { item in TitlePage(item: item) }
+            .navigationDestination(for: CloudRoute.self) { destination in
+                if room.privateTools, room.archive.canManage {
+                    switch destination {
+                    case .archived: Archived()
+                    case .filtered(let title): Archived(search: title)
+                    case .detail(let id): ArchiveDetail(id: id)
+                    case .move(let target): CloudMove(target: target)
+                    case .manage: CloudSettings()
+                    }
+                } else {
+                    ContentUnavailableView("Archived unavailable", systemImage: "lock.icloud",
+                                           description: Text("Use a server administrator profile to manage archived titles."))
+                }
+            }
         }
         .environment(room)
         .accessibilityHidden(room.playing != nil || room.preparing)
@@ -217,6 +238,17 @@ struct Library: View {
         .modifier(RoomAtmosphere(room: room))
         .task { if !room.restricted { await room.party.listen(room) }}
         .task { if !room.restricted { await room.together.observe(room) }}
+        .task(id: phase) {
+            if phase == .active, room.privateTools { await room.archive.refresh() }
+        }
+        .task(id: place) {
+            if (place == .library || place == .downloads), room.archive.canCheck,
+               !room.archive.busy, room.archive.failure != nil { await room.archive.refresh() }
+        }
+        .onChange(of: room.archive.revision) { _, _ in
+            if room.playing == nil { room.revision += 1 }
+            Task { await room.downloads.refresh() }
+        }
         .task(id: room.revision) {
             do { try await room.jelly.validate() }
             catch APIError.unacceptableStatusCode(401) { house.expired(room.jelly.profile) }

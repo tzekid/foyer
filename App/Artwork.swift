@@ -186,7 +186,12 @@ actor Artwork {
     ) async -> UIImage? {
         guard !Task.isCancelled else { return nil }
         var request = URLRequest(url: url, timeoutInterval: 14)
-        request.setValue(profile.auth, forHTTPHeaderField: "Authorization")
+        let archive = profile.server.appending(path: "filelist/api/archive")
+        if url.path.hasPrefix(archive.path + "/") {
+            guard profile.hasFileList, url.host == archive.host, url.scheme == archive.scheme,
+                  url.port == archive.port else { return nil }
+            request.setValue("FoyerTV " + profile.token, forHTTPHeaderField: "Authorization")
+        } else { request.setValue(profile.auth, forHTTPHeaderField: "Authorization") }
         guard
             let (data, reply) = try? await session.data(for: request),
             !Task.isCancelled,

@@ -359,6 +359,12 @@ struct Preferences: View {
             }
 
             VStack(alignment: .leading, spacing: 16) {
+                if room.archive.canManage {
+                    Button { room.path.append(CloudRoute.manage) } label: {
+                        TheatreValueRowLabel(title: "Automatic archiving and pins",
+                                             value: room.archive.policy?.enabled == true ? "On" : "Off")
+                    }.buttonStyle(TheatreRowButtonStyle())
+                }
                 Text("PARENTAL CONTROLS")
                     .font(.system(size: 19, weight: .bold))
                     .tracking(1.1)

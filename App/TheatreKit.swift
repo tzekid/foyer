@@ -644,8 +644,13 @@ struct TheatreEpisodeCard: View {
         VStack(alignment: .leading, spacing: 14) {
             Button(action: onSelect) {
                 ZStack(alignment: .bottomLeading) {
-                    FoyerImage(id: imageID, type: imageType, width: Int(width * 1.4), jelly: jelly)
-                        .frame(width: width, height: height)
+                    if let cloud = episode.cloud {
+                        CloudPoster(id: cloud.archive, title: episode.name, width: width, episode: cloud)
+                            .opacity(0.55)
+                    } else {
+                        FoyerImage(id: imageID, type: imageType, width: Int(width * 1.4), jelly: jelly)
+                            .frame(width: width, height: height)
+                    }
 
                     LinearGradient(
                         colors: [.clear, Color.black.opacity(0.72)],
@@ -664,7 +669,11 @@ struct TheatreEpisodeCard: View {
                                 .background(Color.black.opacity(0.62), in: Capsule())
                         }
                         Spacer()
-                        if episode.watched {
+                        if episode.cloud != nil {
+                            Label("Archived", systemImage: "icloud")
+                                .font(.system(size: 20, weight: .semibold)).padding(8)
+                                .background(.black.opacity(0.85), in: Capsule())
+                        } else if episode.watched {
                             Image(systemName: "checkmark.circle.fill")
                                 .font(.system(size: 24))
                                 .foregroundStyle(Color.sea)
@@ -698,6 +707,7 @@ struct TheatreEpisodeCard: View {
             .buttonStyle(ArtFocus())
             .onPlayPauseCommand(perform: onPlay)
             .accessibilityIdentifier("episode." + episode.id)
+            .accessibilityHint(episode.cloud == nil ? "Select for details." : "Archived. Select to review restoring this episode.")
 
             VStack(alignment: .leading, spacing: 5) {
                 Text(episode.name)

@@ -241,6 +241,7 @@ private final class EpisodeCardCell: UICollectionViewCell {
     private var imageTask: Task<Void, Never>?
 
     static func artworkURL(for film: Film, jelly: Jelly, pixelWidth: Int) -> URL? {
+        if let cloud = film.cloud { return jelly.cloudImage(id: cloud.archive, episode: cloud) }
         let artID = film.stillID ?? film.thumbID ?? film.backdropID ?? film.art
         guard let artID else { return nil }
         let artType: String
@@ -285,6 +286,7 @@ private final class EpisodeCardCell: UICollectionViewCell {
         currentItemID = nil
         currentURL = nil
         stillView.image = nil
+        stillView.alpha = 1
         episodeBadge.text = nil
         episodeBadge.isHidden = true
         episodeNumber.isHidden = false
@@ -298,8 +300,9 @@ private final class EpisodeCardCell: UICollectionViewCell {
         let duration = film.duration > 0 ? minutes(film.duration) : nil
         let remaining = film.progress == nil ? nil : minutes(film.duration - film.position) + " left"
         let facts = [remaining ?? duration, film.rating.map { "★ " + $0 }].compactMap { $0 }
-        metaLabel.text = facts.joined(separator: "   ·   ")
-        metaLabel.isHidden = facts.isEmpty
+        metaLabel.text = film.cloud != nil ? "Archived · Restore to watch" : facts.joined(separator: "   ·   ")
+        metaLabel.isHidden = facts.isEmpty && film.cloud == nil
+        stillView.alpha = film.cloud == nil ? 1 : 0.55
         episodeNumber.text = film.episode
         synopsisLabel.text = film.synopsis
         synopsisLabel.isHidden = film.synopsis.isEmpty
@@ -313,7 +316,7 @@ private final class EpisodeCardCell: UICollectionViewCell {
             remaining ?? duration,
             film.watched ? "Watched" : nil
         ].compactMap { $0 }.joined(separator: ", ")
-        accessibilityHint = "Select for details. Play Pause starts playback."
+        accessibilityHint = film.cloud == nil ? "Select for details. Play Pause starts playback." : "Archived. Select to review restoring this episode."
 
         if film.duration > 0, film.position > 0 {
             progressTrack.isHidden = false

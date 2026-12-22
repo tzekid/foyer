@@ -154,6 +154,7 @@ struct QueueState: Decodable, Sendable {
 struct Stored: Decodable, Sendable, Identifiable {
     let id, title, scope: String
     let kind, parent: String?
+    let pinned: Bool?
     let reclaimable_bytes, stored_bytes: Double
     let deletable: Bool
     let notes: [String]?
@@ -250,7 +251,7 @@ actor FileList {
     }
 
     deinit { http.invalidateAndCancel() }
-    private func request<T: Decodable>(
+    func request<T: Decodable>(
         _ route: String,
         _ query: [String: String] = [:],
         body: [String: Any]? = nil
@@ -270,6 +271,21 @@ actor FileList {
         }
         let (data, response) = try await http.data(for: r)
         guard let status = (response as? HTTPURLResponse)?.statusCode, (200 ..< 300).contains(status) else {
+            if route == "archive" || route.hasPrefix("archive/") {
+                switch (response as? HTTPURLResponse)?.statusCode {
+                case 401: throw ArchiveIssue.expired
+                case 403: throw ArchiveIssue.noAccess
+                case 404 where route == "archive": throw ArchiveIssue.unavailable
+                case 400, 404, 409, 410:
+                    if let response = try? JSONDecoder().decode([String: String].self, from: data),
+                       let reason = response["error"], !reason.isEmpty, reason.count <= 240,
+                       !reason.contains(profile.token), !reason.contains("/"), !reason.contains("\n") {
+                        throw Failure(reason)
+                    }
+                    throw Failure("The files, transfer or available space changed. Refresh and review the current selection.")
+                default: throw Failure("Check Archived for the latest status before trying again.")
+                }
+            }
             switch (response as? HTTPURLResponse)?.statusCode {
             case 401: throw Failure("Sign in again to use this service.")
             case 403: throw Failure("This profile does not have permission.")

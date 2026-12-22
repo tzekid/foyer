@@ -90,6 +90,61 @@ class Fixture(BaseHTTPRequestHandler):
     # A disposable in-memory rendezvous for two simulator processes. The only
     # sign-in code is made by the test Jellyfin server running on loopback.
     phase = "waiting"
+    # Each test account owns an isolated, in-memory transfer queue.
+    transfers = {}
+
+    def archive(self, auth, endpoint, data):
+        if auth not in {"FoyerTV downloads-cloud", "FoyerTV fixture-cloud"}:
+            return self.reply({}, 403)
+        state = self.transfers.setdefault(auth, dict(enabled=True, pinned=True, status="archived"))
+        pins = [dict(id="f"*24, title="Sample show", kind="series")] if state["pinned"] else []
+        policy = dict(enabled=state["enabled"], pins=pins, reason="")
+        providers = dict(google=True, icloud=True, awake=False)
+        space = dict(total=100000000000, floor=10000000000, free=20000000000, reserved=1000000000)
+        cloud = dict(title="Open Water", year=2024, kind="movie", scope="Movie", status=state["status"],
+                     id="a"*32, image=False, amount=3000000000, need=3100000000, done=0,
+                     shortfall=0, after=15900000000, can_restore=True, direction="up", provider="google")
+        if state["status"] == "downloading":
+            cloud.update(direction="down", done=1200000000, busy=1)
+        if self.command == "GET" and endpoint == "archive":
+            rows = [cloud, cloud | dict(title="Sample show", kind="episode", scope="S01E01 · Pilot",
+                                        status="archived", id="b"*32, amount=22000000000, need=22100000000,
+                                        shortfall=13100000000, can_restore=False, direction="up", provider="icloud")]
+            if state.get("moved"):
+                rows.append(cloud | dict(id="c"*32, title="Archive test", status="uploading", direction="up"))
+            return self.reply(dict(items=rows, space=space, providers=providers, policy=policy))
+        if self.command == "GET" and endpoint == "archive/context/" + "1"*32:
+            row = dict(id="2"*32, series="1"*32, season="3"*32, seasonNumber=1, episode=1,
+                       title="Pilot", image=False, year=2024, scope="S01E01 · Pilot", archive="b"*32, status="archived")
+            return self.reply(dict(id="f"*24, title="Sample show", kind="series", pinned=state["pinned"], episodes=[row]))
+        if self.command != "POST":
+            return self.reply({}, 404)
+        if endpoint == "archive/preview" and data == {"item_id": "1"*32}:
+            return self.reply(dict(token="d"*48, title="Sample show", scope="Full series", kind="series",
+                                   amount=3400000000, need=3500000000, reclaimable_bytes=3700000000,
+                                   count=3, notes=["Stops seeding one download."], providers=providers,
+                                   pinned=state["pinned"], projected_shortfall=0))
+        if data.get("confirmed") is not True:
+            return self.reply({}, 400)
+        if endpoint == "archive/move" and data.get("token") == "d"*48 and data.get("provider") == "google":
+            state["moved"] = True
+            return self.reply(dict(id="c"*32, status="queued"), 202)
+        if endpoint == "archive/pin" and data.get("storage_id") == "f"*24:
+            state["pinned"] = data["pinned"]
+            return self.reply(policy | dict(pins=[]))
+        if endpoint == "archive/policy":
+            state["enabled"] = data["enabled"]
+            return self.reply(policy | dict(enabled=state["enabled"]))
+        if data.get("id") != "a"*32:
+            return self.reply({}, 409)
+        if endpoint == "archive/restore" and state["status"] == "archived":
+            state["status"] = "downloading"
+        elif endpoint == "archive/cancel" and state["status"] == "downloading":
+            state["status"] = "archived"
+        else:
+            return self.reply({}, 409)
+        return self.reply(dict(id="a"*32, status=state["status"]), 202)
+
     def log_message(self, format, *args):
         pass
 
@@ -187,8 +242,11 @@ class Fixture(BaseHTTPRequestHandler):
                 return self.reply({"Items": data, "TotalRecordCount": len(data), "StartIndex": 0})
             if loc.path == "/Items/Filters2":
                 return self.reply({"Genres": []})
+        if loc.path.startswith("/filelist/api/archive"):
+            payload = json.loads(self.rfile.read(int(self.headers["Content-Length"]))) if self.command == "POST" else {}
+            return self.archive(auth, loc.path.removeprefix("/filelist/api/"), payload)
         queue = auth == "FoyerTV downloads-queue"
-        downloads = (self.command == "GET" and auth == "FoyerTV downloads") or (queue and (
+        downloads = (self.command == "GET" and auth in {"FoyerTV downloads", "FoyerTV downloads-cloud"}) or (queue and (
             self.command == "GET" or loc.path in {"/filelist/api/download/cancel-preview", "/filelist/api/storage/preview"}))
         if not downloads and auth != "FoyerTV fixture":
             return self.reply({}, 401)

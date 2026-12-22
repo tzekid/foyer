@@ -311,6 +311,15 @@ struct Discover: View {
                 }.buttonStyle(TheatreGlassButtonStyle()).accessibilityIdentifier("find.source")
             }
             if showFiles { FindFilters(filters: $model.filters) }
+            if room.archive.canManage && !find.query.isEmpty {
+                let hits = room.archive.items.filter {
+                    ($0.title + " " + $0.scope).localizedCaseInsensitiveContains(find.query)
+                }.count
+                if hits > 0 {
+                    Button("Archived (\(hits))") { room.path.append(CloudRoute.filtered(find.query)) }
+                        .buttonStyle(TheatreGlassButtonStyle(compact: true))
+                }
+            }
             if !room.restricted && room.desk.connected {
                 Button("Request via Seerr") { remember(); requests = true }
                     .buttonStyle(TheatreGlassButtonStyle())
@@ -767,6 +776,12 @@ struct Downloads: View {
                     Text("Updated \(updated.formatted(date: .omitted, time: .shortened))")
                         .foregroundStyle(TheatreTheme.secondaryText).font(.caption)
                 }
+                if room.archive.canManage {
+                    Button { room.path.append(CloudRoute.archived) } label: {
+                        Label(room.archive.active ? "Transfers" : "Archived", systemImage: "icloud")
+                    }
+                    .accessibilityIdentifier("downloads.archived")
+                }
                 if q.state?.can_manage_storage == true {
                     Button { storage = true } label: { Label("Storage", systemImage: "externaldrive") }
                         .focused($target, equals: .storage)
@@ -858,6 +873,12 @@ struct Downloads: View {
         .buttonStyle(TheatreRowButtonStyle(inset: 11))
         .focused($target, equals: .job(job.id))
         .accessibilityIdentifier("download." + job.id)
+        .contextMenu {
+            if room.archive.canManage && (job.progress_percent ?? 0) >= 100 &&
+                job.available != nil && job.deleting != true && job.cancellation == nil {
+                Button("Move to cloud…") { room.path.append(CloudRoute.move(.job(job.id))) }
+            }
+        }
         .onPlayPauseCommand {
             if let id = job.watch { Task { await room.byID(id, autoplay: true) } }
         }
@@ -958,6 +979,8 @@ struct StoragePage: View {
     @FocusState private var selectedItem: String?
     @State private var items: Inventory?
     @State private var chosen: Stored?
+    @State private var pinChange: Stored?
+    @State private var moveTarget: ArchiveTarget?
     @State private var message: String?
     @State private var working = false
     var body: some View {
@@ -1016,6 +1039,24 @@ struct StoragePage: View {
                 selectedItem = items?.titles.first(where: \.canReview)?.id
             }
         }
+        .navigationDestination(item: $moveTarget) { CloudMove(target: $0) }
+        .onChange(of: moveTarget) { _, value in if value == nil { Task { await refresh() } } }
+        .confirmationDialog(pinChange.map { ($0.pinned == true ? "Unpin " : "Pin ") + $0.title + "?" } ?? "",
+                            isPresented: Binding(get: { pinChange != nil }, set: { if !$0 { pinChange = nil } }),
+                            titleVisibility: .visible, presenting: pinChange) { entry in
+            Button("Cancel", role: .cancel) {}
+            Button(entry.pinned == true ? "Unpin" : "Pin to server", role: entry.pinned == true ? .destructive : nil) {
+                Task {
+                    do {
+                        try await room.archive.configure(target: .storage(entry.id), enabled: entry.pinned != true)
+                        await refresh()
+                    } catch { message = explain(error) }
+                }
+            }
+        } message: { entry in
+            Text(entry.pinned == true ? "Automatic archiving can move this title after it’s watched." :
+                "Automatic archiving will skip this title for everyone, including future episodes of a show.")
+        }
         .fullScreenCover(item: $chosen) { v in
             RemovalView(id: v.id, cancel: false) { removed in
                 chosen = nil
@@ -1030,7 +1071,28 @@ struct StoragePage: View {
     @ViewBuilder
     private func storageRow(_ title: Inventory.Title) -> some View {
         Group {
-            if title.seasons.isEmpty {
+            if room.archive.canManage {
+                Menu {
+                    if title.item.kind == "series" || title.item.kind == "movie" {
+                        Button(title.item.pinned == true ? "Unpin…" : "Pin to server…") { pinChange = title.item }
+                    }
+                    if title.seasons.isEmpty {
+                        Button("Move to cloud…") { moveTarget = .storage(title.id) }.disabled(!title.item.deletable)
+                        Button("Review removal…") { chosen = title.item }.disabled(!title.item.deletable)
+                    } else {
+                        Menu("Move to cloud…") {
+                            ForEach(title.seasons) { entry in moveOption(entry) }
+                            Divider()
+                            moveOption(title.item)
+                        }
+                        Menu("Review removal…") {
+                            ForEach(title.seasons) { entry in reviewOption(entry) }
+                            Divider()
+                            reviewOption(title.item)
+                        }
+                    }
+                } label: { storageLabel(title) }
+            } else if title.seasons.isEmpty {
                 Button { chosen = title.item } label: { storageLabel(title) }
             } else {
                 Menu {
@@ -1041,9 +1103,15 @@ struct StoragePage: View {
             }
         }
         .buttonStyle(TheatreRowButtonStyle())
-        .disabled(working || !title.canReview)
+        .disabled(working || (!title.canReview && !(room.archive.canManage && ["movie","series"].contains(title.item.kind ?? ""))))
         .focused($selectedItem, equals: title.id)
         .accessibilityIdentifier("storage." + title.id)
+    }
+
+    private func moveOption(_ entry: Stored) -> some View {
+        let detail = entry.deletable ? gigabytes(entry.reclaimable_bytes / 1e9) : entry.problem ?? "Unavailable"
+        return Button(entry.scope + " · " + detail) { moveTarget = .storage(entry.id) }
+            .disabled(!entry.deletable)
     }
 
     private func reviewOption(_ entry: Stored) -> some View {
@@ -1059,7 +1127,10 @@ struct StoragePage: View {
         let scope = options ? (count == 1 ? "1 season" : "\(count) seasons") : entry.scope
         return HStack(spacing: 28) {
             VStack(alignment: .leading, spacing: 6) {
-                Text(entry.title + " · " + scope).lineLimit(1)
+                HStack {
+                    if entry.pinned == true { Image(systemName: "pin.fill").accessibilityLabel("Pinned") }
+                    Text(entry.title + " · " + scope).lineLimit(1)
+                }
                 Text(title.reviewHint).font(.caption).lineLimit(2)
             }
             Spacer(minLength: 10)

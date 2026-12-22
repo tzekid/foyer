@@ -125,10 +125,10 @@ final class House {
 
     init() {
         #if DEBUG && targetEnvironment(simulator)
-            if let mode = ProcessInfo.processInfo.environment["FOYER_FIXTURE"], mode == "1" || mode == "queue" {
+            if let mode = ProcessInfo.processInfo.environment["FOYER_FIXTURE"], ["1", "queue", "cloud"].contains(mode) {
                 let fixture = Account(
                     server: URL(string: "http://127.0.0.1:18887")!, serverID: "test", user: "viewer",
-                    name: "Home", token: mode == "queue" ? "downloads-queue" : "downloads", device: "simulator"
+                    name: "Home", token: mode == "1" ? "downloads" : "downloads-" + mode, device: "simulator"
                 )
                 profiles = [fixture]
                 current = fixture

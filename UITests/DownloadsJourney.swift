@@ -648,6 +648,59 @@ final class DownloadsJourney: XCTestCase {
         #endif
     }
 
+    func testArchivedMovieAndBlockedEpisode() throws {
+        #if targetEnvironment(simulator)
+        continueAfterFailure = false
+        app.launchEnvironment = ["FOYER_FIXTURE": "cloud", "FOYER_LOCAL": "http://127.0.0.1:18887"]
+        app.launch()
+        expectFocus(app.buttons["Tonight"])
+        remote.press(.right)
+        remote.press(.right)
+        expectFocus(app.buttons["Library"])
+        remote.press(.select)
+        expectFocus(app.buttons["Movies"])
+        remote.press(.down)
+        expectFocus(app.buttons["Shows"])
+        remote.press(.down)
+        let archived = app.buttons["library.archived"]
+        expectFocus(archived)
+        remote.press(.select)
+        let first = app.buttons["archive.item." + String(repeating: "a", count: 32)]
+        expectFocus(first)
+        capture("Archived")
+        remote.press(.select)
+        let restore = app.buttons["archive.action.restore"]
+        expectFocus(restore)
+        remote.press(.select)
+        let dialog = app.sheets.firstMatch
+        XCTAssertTrue(dialog.waitForExistence(timeout: 4))
+        XCTAssertTrue(dialog.label.contains("Open Water"))
+        capture("Confirm restore")
+        remote.press(.menu)
+        expectFocus(restore)
+        remote.press(.menu)
+        expectFocus(first)
+        remote.press(.right)
+        let second = app.buttons["archive.item." + String(repeating: "b", count: 32)]
+        expectFocus(second)
+        remote.press(.select)
+        let review = app.buttons["archive.action.storage"]
+        expectFocus(review)
+        XCTAssertFalse(restore.isEnabled)
+        capture("Archive shortfall")
+        remote.press(.select)
+        XCTAssertTrue(app.buttons["Refresh inventory"].waitForExistence(timeout: 6))
+        remote.press(.menu)
+        expectFocus(review)
+        remote.press(.menu)
+        expectFocus(second)
+        remote.press(.menu)
+        expectFocus(archived)
+        #else
+        throw XCTSkip("Synthetic archive only")
+        #endif
+    }
+
     func testLongQueueAndSeasonStorageReview() throws {
         try enterDownloads("queue")
         for id in ["job", "pending"] + (3...9).map({ "ready\($0)" }) {

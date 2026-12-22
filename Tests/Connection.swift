@@ -704,6 +704,79 @@ final class Connection: XCTestCase {
         #endif
     }
 
+    func testArchivePermissionsRestoreProgressAndEpisodeOrdering() async throws {
+        #if targetEnvironment(simulator)
+        let host = URL(string: "http://127.0.0.1:18887")!
+        func account(_ token: String) -> Account {
+            Account(server: host, serverID: "test", user: "viewer", name: "Test", token: token, device: "silent")
+        }
+        let restricted = Room(account("fixture-cloud"), restricted: true)
+        await restricted.archive.refresh()
+        XCTAssertFalse(restricted.archive.canManage)
+        let viewer = Room(account("downloads"))
+        await viewer.archive.refresh()
+        XCTAssertFalse(viewer.archive.canManage)
+        let room = Room(account("fixture-cloud"))
+        let archive = room.archive
+        await archive.refresh()
+        XCTAssertTrue(archive.canManage)
+        let movie = try XCTUnwrap(archive.item(String(repeating: "a", count: 32)))
+        let show = try XCTUnwrap(archive.item(String(repeating: "b", count: 32)))
+        XCTAssertFalse(show.canRestore)
+        do {
+            try await archive.execute("restore", item: show)
+            XCTFail("Restored without sufficient free space")
+        } catch { XCTAssertTrue(explain(error).contains("space")) }
+        let sid = String(repeating: "1", count: 32)
+        let season = String(repeating: "3", count: 32)
+        let context = try await archive.context(sid)
+        var dto = BaseItemDto()
+        dto.id = "local"
+        dto.type = .episode
+        dto.seriesID = sid
+        dto.name = "Episode two"
+        dto.parentIndexNumber = 1
+        dto.indexNumber = 2
+        let live = try XCTUnwrap(Film(dto))
+        let rows = context.insertingMissingEpisodes(into: [live], series: sid, season: season, number: 1)
+        XCTAssertEqual(rows.map(\.episodeIndex), [1, 2])
+        let first = try XCTUnwrap(rows.first)
+        XCTAssertFalse(first.playable)
+        XCTAssertEqual(rows.filter(\.playable), [live])
+        room.play(first)
+        XCTAssertNil(room.playing)
+        XCTAssertFalse(room.preparing)
+        XCTAssertEqual(room.path.count, 1)
+        XCTAssertEqual(context.insertingMissingEpisodes(into: [live], series: sid, season: "other", number: 2), [live])
+        dto.indexNumber = 1
+        let restored = try XCTUnwrap(Film(dto))
+        XCTAssertEqual(context.insertingMissingEpisodes(into: [restored], series: sid, season: season, number: 1), [restored])
+
+        let preview = try await archive.preview(.title(sid))
+        XCTAssertTrue(preview.providers.google)
+        XCTAssertTrue(preview.providers.icloud)
+        XCTAssertFalse(preview.providers.awake)
+        try await archive.configure(target: .storage(context.id), enabled: false)
+        XCTAssertEqual(archive.policy?.pins.count, 0)
+        try await archive.configure(target: nil, enabled: false)
+        XCTAssertEqual(archive.policy?.enabled, false)
+        let id = try await archive.move(preview, provider: "google")
+        XCTAssertEqual(archive.item(id)?.status, "uploading")
+        try await archive.execute("restore", item: movie)
+        let active = try XCTUnwrap(archive.item(movie.id))
+        XCTAssertEqual(active.status, "downloading")
+        XCTAssertTrue(active.busy)
+        do {
+            try await archive.execute("restore", item: movie)
+            XCTFail("Accepted an outdated restore decision")
+        } catch { XCTAssertTrue(explain(error).contains("changed")) }
+        try await archive.execute("cancel", item: active)
+        XCTAssertEqual(archive.item(movie.id)?.status, "archived")
+        #else
+        throw XCTSkip("Synthetic archive only")
+        #endif
+    }
+
     func testStorageScopesKeepTheirOwnPermissions() throws {
         let data = Data("""
         {"total_bytes":200,"used_bytes":90,"free_bytes":110,"items":[

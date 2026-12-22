@@ -31,6 +31,8 @@ struct TitlePage: View {
     @State private var showVersionsSheet = false
     @State private var pendingHistoryChange: Film?
     @State private var savingMark = false
+    @State private var archiveInfo: ArchiveContext?
+    @State private var confirmPin = false
 
     @FocusState private var heroFocus: HeroAction?
 
@@ -63,9 +65,15 @@ struct TitlePage: View {
     var movie: Film { full ?? item }
 
     private var activeEpisodes: [Film] {
-        if !seasons.isEmpty { return loadedSeasonID == selectedSeasonID ? seasonEpisodes : [] }
-        if members.first?.type == .episode { return members }
-        return []
+        let local = seasons.isEmpty ? (members.first?.type == .episode ? members : []) :
+            (loadedSeasonID == selectedSeasonID ? seasonEpisodes : [])
+        guard seasons.isEmpty || loadedSeasonID == selectedSeasonID, room.archive.canManage,
+              let info = archiveInfo, movie.type == .series || movie.type == .season else { return local }
+        let sid = movie.type == .series ? movie.id : movie.seriesID ?? ""
+        let season = movie.type == .season ? movie.id : selectedSeasonID
+        let number = movie.type == .season ? movie.episodeIndex :
+            seasons.first(where: { $0.id == season })?.episodeIndex
+        return info.insertingMissingEpisodes(into: local, series: sid, season: season, number: number)
     }
 
     private var nextPlayableEpisode: Film? {
@@ -166,6 +174,14 @@ struct TitlePage: View {
         .task(id: "\(selectedSeasonID ?? "")-\(seasonRetry)-\(room.revision)") {
             guard let sid = selectedSeasonID, movie.type == .series else { return }
             await loadSeasonEpisodes(seriesID: movie.id, seasonID: sid)
+        }
+        .task(id: "\(movie.id)-\(room.archive.canManage)-\(room.archive.revision)") {
+            guard room.archive.canManage, [.movie, .series, .season, .episode].contains(movie.type) else {
+                archiveInfo = nil
+                return
+            }
+            let info = try? await room.archive.context(movie.id)
+            if !Task.isCancelled { archiveInfo = info }
         }
         .sheet(isPresented: $showFullPlot) {
             SynopsisSheet(film: movie, metadata: metadataLine)
@@ -407,6 +423,10 @@ struct TitlePage: View {
                 }
             }
 
+            if let info = archiveInfo, room.archive.canManage {
+                cloudMenu(info)
+            }
+
             if movie.playable && !room.restricted && !room.party.joined {
                 if room.together.joined {
                     Button {
@@ -474,6 +494,40 @@ struct TitlePage: View {
                     .buttonStyle(TheatreGlassButtonStyle(selected: matching, compact: true))
                 }
             }
+        }
+    }
+
+    private func cloudMenu(_ info: ArchiveContext) -> some View {
+        let series = info.kind == "series"
+        let action = info.pinned ? (series ? "Unpin show" : "Unpin movie") : (series ? "Pin show" : "Pin movie")
+        return Menu {
+            Button(action + "…") { confirmPin = true }
+            Button("Move to cloud…") { room.path.append(CloudRoute.move(.title(movie.id))) }
+            if !info.episodes.isEmpty {
+                Button("Archived episodes") {
+                    let ids = Set(info.episodes.map(\.archive))
+                    if ids.count == 1, let id = ids.first { room.path.append(CloudRoute.detail(id)) }
+                    else { room.path.append(CloudRoute.filtered(info.title)) }
+                }
+            }
+        } label: {
+            Label(info.pinned ? "Pinned" : "Cloud", systemImage: info.pinned ? "pin.fill" : "icloud")
+        }
+        .buttonStyle(TheatreGlassButtonStyle(compact: true))
+        .accessibilityIdentifier("title.cloud")
+        .confirmationDialog(action + " · " + info.title + "?", isPresented: $confirmPin, titleVisibility: .visible) {
+            Button("Cancel", role: .cancel) {}
+            Button(action, role: info.pinned ? .destructive : nil) {
+                Task {
+                    do {
+                        try await room.archive.configure(target: .title(movie.id), enabled: !info.pinned)
+                        archiveInfo = try await room.archive.context(movie.id)
+                    } catch { room.error = explain(error) }
+                }
+            }
+        } message: {
+            let scope = series ? "This applies to the whole show, including future episodes." : "This applies to everyone on this server."
+            Text((info.pinned ? "Watched titles can be archived automatically. " : "Keep this title out of automatic archiving. ") + scope)
         }
     }
 
@@ -556,11 +610,18 @@ struct TitlePage: View {
         }
     }
 
+    private var episodeCount: String? {
+        let rows = activeEpisodes
+        let archived = rows.filter { $0.cloud != nil }.count
+        if archived > 0 { return "\(rows.count) · \(archived) archived" }
+        return rows.isEmpty ? nil : String(rows.count)
+    }
+
     private var episodesSection: some View {
         VStack(alignment: .leading, spacing: 26) {
             TheatreSectionHeader(
                 title: "Episodes",
-                detail: activeEpisodes.isEmpty ? nil : String(activeEpisodes.count)
+                detail: episodeCount
             )
 
             // Inline Season Selector Pills for multi-season series
