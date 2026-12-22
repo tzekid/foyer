@@ -43,9 +43,7 @@ final class RemoteModel {
     var selectedSessionID: String = "" {
         didSet {
             if oldValue != selectedSessionID {
-                scrubOverrideSeconds = nil
-                nowPlayingDetails = nil
-                loadedDetailKey = ""
+                invalidateTargetContext()
                 if let session = selectedSession {
                     updatePlaybackState(session)
                 }
@@ -57,12 +55,21 @@ final class RemoteModel {
     private(set) var lastSyncDate: Date?
     private(set) var isRefreshing: Bool = false
 
+    // Monotonic fencing tokens:
+    // - targetEpoch increments whenever the active account or selected TV changes, cancelling stale work.
+    // - commandEpoch increments whenever a playback mutation is initiated, discarding earlier in-flight silent polls.
+    private(set) var targetEpoch: UInt64 = 0
+    private(set) var commandEpoch: UInt64 = 0
+
     // Now Playing details (audio/subtitle tracks + chapters for current item)
     private(set) var nowPlayingDetails: BaseItemDto?
-    private var loadedDetailKey: String = ""
+    private(set) var loadedDetailKey: String = ""
+    @ObservationIgnored private var loadingDetailKey: String = ""
 
-    // Timeline interpolation & optimistic scrubbing
+    // Timeline interpolation, optimistic scrubbing & coalesced relative skips
     var scrubOverrideSeconds: Double?
+    private(set) var pendingSkipDelta: Double = 0
+    private(set) var pendingSkipTargetSeconds: Double?
     private var lastSyncedPositionSeconds: Double = 0
     private var lastPositionSyncDate: Date = Date()
 
@@ -91,6 +98,9 @@ final class RemoteModel {
     private(set) var isSceneActive: Bool = true
     @ObservationIgnored private var toastTask: Task<Void, Never>?
     @ObservationIgnored private var postCommandRefreshTask: Task<Void, Never>?
+    @ObservationIgnored private var skipFlushTask: Task<Void, Never>?
+    @ObservationIgnored private var activeCommandToken: UUID?
+    @ObservationIgnored var skipFlushDelayNanoseconds: UInt64 = 240_000_000
     @ObservationIgnored private let authProbeSession = URLSession(
         configuration: .ephemeral,
         delegate: NoRedirect(),
@@ -197,12 +207,37 @@ final class RemoteModel {
         if let override = scrubOverrideSeconds {
             return override
         }
+        if let pending = pendingSkipTargetSeconds {
+            return pending
+        }
         guard isPlayingOnTV else { return 0 }
         let base = lastSyncedPositionSeconds
         let cap = durationSeconds > 0 ? durationSeconds : max(base, 0)
         guard !isPausedOnTV else { return min(max(0, base), cap) }
         let delta = max(0, min(15, now.timeIntervalSince(lastPositionSyncDate)))
         return min(max(0, base + delta), cap)
+    }
+
+    func shouldApplyPollResponse(
+        silent: Bool,
+        pollProfileID: String,
+        pollTargetEpoch: UInt64,
+        pollCommandEpoch: UInt64
+    ) -> Bool {
+        guard active?.id == pollProfileID, targetEpoch == pollTargetEpoch else { return false }
+        if silent && commandEpoch != pollCommandEpoch { return false }
+        return true
+    }
+
+    func canCommitPendingSkip(
+        expectedProfileID: String,
+        expectedSessionID: String,
+        expectedTargetEpoch: UInt64
+    ) -> Bool {
+        active?.id == expectedProfileID
+            && selectedSession?.id == expectedSessionID
+            && targetEpoch == expectedTargetEpoch
+            && isPlayingOnTV
     }
 
     // MARK: - Foreground & Polling Loop
@@ -225,7 +260,7 @@ final class RemoteModel {
             let intervalSeconds: Double = isPlayingOnTV ? 3.5 : 12.0
             try? await Task.sleep(for: .milliseconds(Int64(intervalSeconds * 1000)))
             guard !Task.isCancelled else { break }
-            guard isSceneActive, active != nil, scrubOverrideSeconds == nil else { continue }
+            guard isSceneActive, active != nil, scrubOverrideSeconds == nil, pendingSkipTargetSeconds == nil else { continue }
             await refreshSessions(silent: true)
         }
     }
@@ -317,6 +352,8 @@ final class RemoteModel {
             connectionState = .signedOut
             return
         }
+        let pollTargetEpoch = targetEpoch
+        let pollCommandEpoch = commandEpoch
         if !silent { isRefreshing = true }
         defer { if !silent { isRefreshing = false } }
 
@@ -329,7 +366,12 @@ final class RemoteModel {
                     )
                 )
             ).value
-            guard active?.id == profile.id else { return }
+            guard shouldApplyPollResponse(
+                silent: silent,
+                pollProfileID: profile.id,
+                pollTargetEpoch: pollTargetEpoch,
+                pollCommandEpoch: pollCommandEpoch
+            ) else { return }
 
             let foyerSessions = raw
                 .filter {
@@ -359,12 +401,13 @@ final class RemoteModel {
             } else {
                 nowPlayingDetails = nil
                 loadedDetailKey = ""
+                loadingDetailKey = ""
                 connectionState = .waitingForTV
             }
         } catch {
-            guard active?.id == profile.id else { return }
+            guard active?.id == profile.id, targetEpoch == pollTargetEpoch else { return }
             let unauthorized = await probeUnauthorized(for: profile)
-            guard active?.id == profile.id else { return }
+            guard active?.id == profile.id, targetEpoch == pollTargetEpoch else { return }
             if unauthorized {
                 handleExpiredProfile(profile)
             } else {
@@ -392,27 +435,68 @@ final class RemoteModel {
         }
     }
 
-    private func refreshNowPlayingDetailsIfNeeded() async {
+    func refreshNowPlayingDetailsIfNeeded() async {
         guard let profile = active,
               let api = client,
-              let item = selectedSession?.nowPlayingItem,
+              let session = selectedSession,
+              let sessionID = session.id,
+              let item = session.nowPlayingItem,
               let itemID = item.id
         else {
             nowPlayingDetails = nil
             loadedDetailKey = ""
+            loadingDetailKey = ""
             return
         }
-        let key = "\(profile.id)|\(itemID)|\(selectedSession?.playState?.mediaSourceID ?? "")"
-        guard key != loadedDetailKey else { return }
-        loadedDetailKey = key
-        nowPlayingDetails = nil
+        let key = detailCacheKey(profileID: profile.id, itemID: itemID, mediaSourceID: session.playState?.mediaSourceID)
+        guard key != loadedDetailKey, key != loadingDetailKey else { return }
+        let capturedEpoch = targetEpoch
+        loadingDetailKey = key
+        if loadedDetailKey != key {
+            nowPlayingDetails = nil
+        }
+        defer {
+            if loadingDetailKey == key { loadingDetailKey = "" }
+        }
         do {
             let full = try await api.send(Paths.getItem(itemID: itemID, userID: profile.user)).value
-            guard loadedDetailKey == key else { return }
-            nowPlayingDetails = full
+            applyFetchedNowPlayingDetails(
+                full,
+                forKey: key,
+                profileID: profile.id,
+                sessionID: sessionID,
+                expectedTargetEpoch: capturedEpoch
+            )
         } catch {
-            // Fall back cleanly to streams already included in SessionInfoDto.nowPlayingItem.
+            // Read-only metadata fetch failed: leave loadedDetailKey unset so the next refresh retries cleanly.
         }
+    }
+
+    func detailCacheKey(profileID: String, itemID: String, mediaSourceID: String?) -> String {
+        "\(profileID)|\(itemID)|\(mediaSourceID ?? "")"
+    }
+
+    @discardableResult
+    func applyFetchedNowPlayingDetails(
+        _ details: BaseItemDto,
+        forKey key: String,
+        profileID: String,
+        sessionID: String,
+        expectedTargetEpoch: UInt64
+    ) -> Bool {
+        guard targetEpoch == expectedTargetEpoch,
+              active?.id == profileID,
+              selectedSession?.id == sessionID,
+              let currentItemID = selectedSession?.nowPlayingItem?.id,
+              detailCacheKey(
+                  profileID: profileID,
+                  itemID: currentItemID,
+                  mediaSourceID: selectedSession?.playState?.mediaSourceID
+              ) == key
+        else { return false }
+        loadedDetailKey = key
+        nowPlayingDetails = details
+        return true
     }
 
     private func probeUnauthorized(for profile: Account) async -> Bool {
@@ -447,15 +531,39 @@ final class RemoteModel {
     }
 
     func sendPlaystate(_ command: PlaystateCommand, seekTicks: Int? = nil, feedback: String? = nil) {
+        cancelPendingSkip()
+        dispatchPlaystate(command, seekTicks: seekTicks, feedback: feedback)
+    }
+
+    private func dispatchPlaystate(
+        _ command: PlaystateCommand,
+        seekTicks: Int? = nil,
+        feedback: String? = nil,
+        expectedEpoch: UInt64? = nil,
+        expectedSessionID: String? = nil
+    ) {
         guard let api = client, let profile = active, let sessionID = selectedSession?.id else {
             errorBanner = "Open Foyer on Apple TV first."
             return
         }
+        if let expectedEpoch, targetEpoch != expectedEpoch { return }
+        if let expectedSessionID, sessionID != expectedSessionID { return }
         guard !isSendingCommand else { return }
+
+        let capturedEpoch = targetEpoch
+        let capturedProfileID = profile.id
+        let token = UUID()
+        activeCommandToken = token
         isSendingCommand = true
+        commandEpoch &+= 1
 
         Task {
-            defer { isSendingCommand = false }
+            defer {
+                if activeCommandToken == token {
+                    activeCommandToken = nil
+                    isSendingCommand = false
+                }
+            }
             do {
                 _ = try await api.send(
                     Paths.sendPlaystateCommand(
@@ -465,14 +573,20 @@ final class RemoteModel {
                         controllingUserID: profile.user
                     )
                 )
+                guard targetEpoch == capturedEpoch,
+                      active?.id == capturedProfileID,
+                      selectedSession?.id == sessionID
+                else { return }
                 errorBanner = nil
                 if let seekTicks {
                     lastSyncedPositionSeconds = Double(seekTicks) / 10_000_000.0
                     lastPositionSyncDate = Date()
                 }
                 if let feedback { showToast(feedback) }
-                schedulePostCommandRefresh()
+                schedulePostCommandRefresh(expectedEpoch: capturedEpoch)
             } catch {
+                // Never blanket-retry a playback command whose delivery result is uncertain.
+                guard targetEpoch == capturedEpoch, active?.id == capturedProfileID else { return }
                 errorBanner = explain(error)
                 await refreshSessions(silent: true)
             }
@@ -480,19 +594,111 @@ final class RemoteModel {
     }
 
     func jumpRelative(seconds delta: Double) {
-        guard canSeekOnTV else {
-            sendPlaystate(delta >= 0 ? .fastForward : .rewind, feedback: delta >= 0 ? "+10s" : "-10s")
+        guard delta.isFinite, delta != 0 else { return }
+        guard let profile = active, let sessionID = selectedSession?.id, isPlayingOnTV else {
+            errorBanner = "Open Foyer on Apple TV first."
             return
         }
-        let current = interpolatedPosition(at: Date())
-        let upper = max(0, durationSeconds - 1)
-        let target = min(max(0, current + delta), upper)
-        let label = delta >= 0 ? "+\(Int(delta))s" : "\(Int(delta))s"
-        seek(toSeconds: target, feedback: label)
+        guard canSeekOnTV else {
+            sendPlaystate(delta >= 0 ? .fastForward : .rewind, feedback: delta >= 0 ? "+10s" : "−10s")
+            return
+        }
+        let base = pendingSkipTargetSeconds ?? interpolatedPosition(at: Date())
+        let upper = durationSeconds > 0 ? max(0, durationSeconds - 0.5) : max(base, 0)
+        let target = min(max(0, base + delta), upper)
+
+        pendingSkipDelta += delta
+        pendingSkipTargetSeconds = target
+        commandEpoch &+= 1
+
+        let feedback = formatSkipDelta(pendingSkipDelta)
+        showToast(feedback)
+
+        let capturedEpoch = targetEpoch
+        let capturedProfileID = profile.id
+        let capturedSessionID = sessionID
+        let delay = skipFlushDelayNanoseconds
+
+        skipFlushTask?.cancel()
+        skipFlushTask = Task { [weak self] in
+            if delay > 0 {
+                try? await Task.sleep(nanoseconds: delay)
+            }
+            guard let self, !Task.isCancelled else { return }
+            self.flushPendingSkip(
+                expectedProfileID: capturedProfileID,
+                expectedSessionID: capturedSessionID,
+                expectedTargetEpoch: capturedEpoch,
+                remainingWaits: 4
+            )
+        }
+    }
+
+    func flushPendingSkip(
+        expectedProfileID: String,
+        expectedSessionID: String,
+        expectedTargetEpoch: UInt64,
+        remainingWaits: Int = 0
+    ) {
+        guard let target = pendingSkipTargetSeconds else { return }
+        let delta = pendingSkipDelta
+        guard canCommitPendingSkip(
+            expectedProfileID: expectedProfileID,
+            expectedSessionID: expectedSessionID,
+            expectedTargetEpoch: expectedTargetEpoch
+        ) else {
+            cancelPendingSkip()
+            return
+        }
+        if isSendingCommand {
+            guard remainingWaits > 0 else {
+                cancelPendingSkip()
+                return
+            }
+            skipFlushTask = Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(120))
+                guard let self, !Task.isCancelled else { return }
+                self.flushPendingSkip(
+                    expectedProfileID: expectedProfileID,
+                    expectedSessionID: expectedSessionID,
+                    expectedTargetEpoch: expectedTargetEpoch,
+                    remainingWaits: remainingWaits - 1
+                )
+            }
+            return
+        }
+        pendingSkipDelta = 0
+        pendingSkipTargetSeconds = nil
+        skipFlushTask = nil
+        lastSyncedPositionSeconds = target
+        lastPositionSyncDate = Date()
+        let ticks = Int(target * 10_000_000.0)
+        dispatchPlaystate(
+            .seek,
+            seekTicks: ticks,
+            feedback: formatSkipDelta(delta),
+            expectedEpoch: expectedTargetEpoch,
+            expectedSessionID: expectedSessionID
+        )
+    }
+
+    func cancelPendingSkip() {
+        skipFlushTask?.cancel()
+        skipFlushTask = nil
+        pendingSkipDelta = 0
+        pendingSkipTargetSeconds = nil
+    }
+
+    private func formatSkipDelta(_ delta: Double) -> String {
+        let rounded = Int(delta.rounded())
+        if rounded > 0 { return "+\(rounded)s" }
+        if rounded < 0 { return "−\(abs(rounded))s" }
+        return "Seek"
     }
 
     func seek(toSeconds seconds: Double, feedback: String? = nil) {
         guard seconds.isFinite else { return }
+        cancelPendingSkip()
         let clamped = max(0, durationSeconds > 0 ? min(seconds, max(0, durationSeconds - 0.5)) : seconds)
         let ticks = Int(clamped * 10_000_000.0)
         sendPlaystate(.seek, seekTicks: ticks, feedback: feedback ?? "Jumped to \(RemoteFormat.timestamp(clamped))")
@@ -518,15 +724,26 @@ final class RemoteModel {
     }
 
     private func sendGeneralCommand(name: GeneralCommandType, arguments: [String: String], feedback: String) {
+        cancelPendingSkip()
         guard let api = client, let profile = active, let sessionID = selectedSession?.id else {
             errorBanner = "Open Foyer on Apple TV first."
             return
         }
         guard !isSendingCommand else { return }
+        let capturedEpoch = targetEpoch
+        let capturedProfileID = profile.id
+        let token = UUID()
+        activeCommandToken = token
         isSendingCommand = true
+        commandEpoch &+= 1
 
         Task {
-            defer { isSendingCommand = false }
+            defer {
+                if activeCommandToken == token {
+                    activeCommandToken = nil
+                    isSendingCommand = false
+                }
+            }
             do {
                 let body = GeneralCommand(
                     arguments: arguments,
@@ -534,10 +751,15 @@ final class RemoteModel {
                     name: name
                 )
                 _ = try await api.send(Paths.sendFullGeneralCommand(sessionID: sessionID, body))
+                guard targetEpoch == capturedEpoch,
+                      active?.id == capturedProfileID,
+                      selectedSession?.id == sessionID
+                else { return }
                 errorBanner = nil
                 showToast(feedback)
-                schedulePostCommandRefresh()
+                schedulePostCommandRefresh(expectedEpoch: capturedEpoch)
             } catch {
+                guard targetEpoch == capturedEpoch, active?.id == capturedProfileID else { return }
                 errorBanner = explain(error)
                 await refreshSessions(silent: true)
             }
@@ -660,17 +882,29 @@ final class RemoteModel {
 
     func playOnTV(_ item: BaseItemDto, fromStart: Bool = false) async -> Bool {
         handoffError = nil
+        cancelPendingSkip()
         guard let itemID = item.id, RemoteFormat.isPlayable(item) else {
             errorBanner = "Choose a movie or episode to play on Apple TV."
             return false
         }
-        guard let api = client, let sessionID = selectedSession?.id else {
+        guard let api = client, let profile = active, let sessionID = selectedSession?.id else {
             errorBanner = "Open Foyer on Apple TV first to start playback."
             return false
         }
         guard !isSendingCommand else { return false }
+        let capturedEpoch = targetEpoch
+        let capturedProfileID = profile.id
+        let deviceName = selectedSession?.deviceName ?? "Apple TV"
+        let token = UUID()
+        activeCommandToken = token
         isSendingCommand = true
-        defer { isSendingCommand = false }
+        commandEpoch &+= 1
+        defer {
+            if activeCommandToken == token {
+                activeCommandToken = nil
+                isSendingCommand = false
+            }
+        }
 
         let startTicks = fromStart ? 0 : (item.userData?.playbackPositionTicks ?? 0)
         do {
@@ -684,11 +918,16 @@ final class RemoteModel {
                     )
                 )
             )
+            guard targetEpoch == capturedEpoch,
+                  active?.id == capturedProfileID,
+                  selectedSession?.id == sessionID
+            else { return true }
             errorBanner = nil
-            showToast("Playing \(RemoteFormat.displayTitle(item)) on \(selectedSession?.deviceName ?? "Apple TV")")
-            schedulePostCommandRefresh(delayMs: 900)
+            showToast("Playing \(RemoteFormat.displayTitle(item)) on \(deviceName)")
+            schedulePostCommandRefresh(delayMs: 900, expectedEpoch: capturedEpoch)
             return true
         } catch {
+            guard targetEpoch == capturedEpoch, active?.id == capturedProfileID else { return false }
             handoffError = explain(error)
             await refreshSessions(silent: true)
             return false
@@ -779,21 +1018,33 @@ final class RemoteModel {
         }
     }
 
-    private func schedulePostCommandRefresh(delayMs: Int64 = 550) {
+    private func schedulePostCommandRefresh(delayMs: Int64 = 550, expectedEpoch: UInt64? = nil) {
+        let capturedEpoch = expectedEpoch ?? targetEpoch
         postCommandRefreshTask?.cancel()
         postCommandRefreshTask = Task {
             try? await Task.sleep(for: .milliseconds(delayMs))
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, targetEpoch == capturedEpoch else { return }
             await refreshSessions(silent: true)
         }
     }
 
-    private func resetTransientState() {
-        sessions = []
-        selectedSessionID = ""
+    private func invalidateTargetContext() {
+        targetEpoch &+= 1
+        cancelPendingSkip()
+        postCommandRefreshTask?.cancel()
+        postCommandRefreshTask = nil
+        activeCommandToken = nil
+        isSendingCommand = false
+        scrubOverrideSeconds = nil
         nowPlayingDetails = nil
         loadedDetailKey = ""
-        scrubOverrideSeconds = nil
+        loadingDetailKey = ""
+    }
+
+    private func resetTransientState() {
+        invalidateTargetContext()
+        sessions = []
+        selectedSessionID = ""
         lastSyncedPositionSeconds = 0
         lastSyncDate = nil
         resumeItems = []
@@ -804,7 +1055,19 @@ final class RemoteModel {
         searchError = nil
         handoffError = nil
         isSearching = false
-        postCommandRefreshTask?.cancel()
+    }
+
+    func loadSessionsForTesting(active: Account, sessions: [SessionInfoDto], selectedID: String) {
+        if self.active?.id != active.id {
+            invalidateTargetContext()
+        }
+        self.active = active
+        self.profiles = [active]
+        self.sessions = sessions
+        self.selectedSessionID = selectedID
+        if let current = selectedSession {
+            updatePlaybackState(current)
+        }
     }
 
     private func deduplicate(_ items: [BaseItemDto]) -> [BaseItemDto] {

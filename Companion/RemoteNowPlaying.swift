@@ -237,7 +237,10 @@ struct RemoteNowPlayingTab: View {
                 Slider(
                     value: Binding(
                         get: { min(max(0, current), total) },
-                        set: { model.scrubOverrideSeconds = $0 }
+                        set: {
+                            model.cancelPendingSkip()
+                            model.scrubOverrideSeconds = $0
+                        }
                     ),
                     in: 0 ... total,
                     onEditingChanged: { editing in
@@ -268,7 +271,7 @@ struct RemoteNowPlayingTab: View {
         HStack(spacing: 0) {
             step("gobackward.30", "Back 30 seconds", outer: true) { model.jumpRelative(seconds: -30) }
             Spacer(minLength: 0)
-            step("gobackward.10", "Back 10 seconds") { model.sendPlaystate(.rewind, feedback: "−10s") }
+            step("gobackward.10", "Back 10 seconds") { model.jumpRelative(seconds: -10) }
             Spacer(minLength: 0)
             Button {
                 model.togglePlayPause()
@@ -280,13 +283,13 @@ struct RemoteNowPlayingTab: View {
                     .frame(width: 78, height: 78)
                     .background(Color.foyerLinen, in: Circle())
             }
+            .disabled(model.isSendingCommand)
             .accessibilityLabel(model.isPausedOnTV ? "Play" : "Pause")
             Spacer(minLength: 0)
-            step("goforward.10", "Forward 10 seconds") { model.sendPlaystate(.fastForward, feedback: "+10s") }
+            step("goforward.10", "Forward 10 seconds") { model.jumpRelative(seconds: 10) }
             Spacer(minLength: 0)
             step("goforward.30", "Forward 30 seconds", outer: true) { model.jumpRelative(seconds: 30) }
         }
-        .disabled(model.isSendingCommand)
     }
 
     private func step(_ symbol: String, _ label: String, outer: Bool = false, action: @escaping () -> Void) -> some View {
@@ -297,7 +300,7 @@ struct RemoteNowPlayingTab: View {
                 .frame(minWidth: 44, minHeight: 52)
                 .contentShape(Rectangle())
         }
-        .disabled(outer && !model.canSeekOnTV)
+        .disabled((outer && !model.canSeekOnTV) || (!model.canSeekOnTV && model.isSendingCommand))
         .accessibilityLabel(label)
     }
 
