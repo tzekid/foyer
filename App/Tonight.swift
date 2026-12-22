@@ -35,6 +35,7 @@ struct TopTab: ButtonStyle {
     var lineup = TonightLineup()
     var selectedID: String?
     var returnToID: String?
+    @ObservationIgnored var firstVisibleRow = 0
     var shelf: Shelf = .movies
     var snapshots: [Shelf:[Film]] = [:]
     var revision = -1
@@ -182,56 +183,72 @@ private struct TonightQueue: View {
     @Environment(Room.self) var room
     @Environment(\.sectionStep) var step
     @FocusState private var cursor: String?
+    @State private var position = ScrollPosition(edge: .top)
     let enter: Int
+
+    private func reveal(_ id: String, pitch: CGFloat) {
+        let home = room.home
+        guard let index = home.lineup.films.firstIndex(where: { $0.id == id }) else { return }
+        // Six rows fit. Centering one would cut a row in half at both edges.
+        let previous = home.firstVisibleRow
+        let first = (previous..<(previous + 6)).contains(index) ? previous : index - 2
+        let limited = min(max(0, first), max(0, home.lineup.films.count - 6))
+        position.scrollTo(y: CGFloat(limited) * pitch)
+    }
 
     var body: some View {
         let home = room.home
         GeometryReader { bounds in
             let row = floor((bounds.size.height - 2 * 15 - 5 * 12) / 6)
-            ScrollViewReader { reader in
-                ScrollView {
-                    LazyVStack(spacing: 12) {
-                        ForEach(home.lineup.films) { film in
-                            Button { room.open(film) } label: {
-                                QueueLine(film: film, height: row)
-                            }
-                            .buttonStyle(QueueStyle())
-                            .focused($cursor, equals: film.id)
-                            .accessibilityIdentifier("film." + film.id)
-                            .accessibilityLabel([film.title, film.episode, film.displayYear.map(String.init)].compactMap { $0 }.joined(separator: ", "))
-                            .accessibilityHint(film.playable ? "Select for details. Play Pause starts playback." : "Select for episodes.")
-                            .onPlayPauseCommand { room.play(film) }
-                            .onMoveCommand { heading in
-                                if heading == .right { step(1) }
-                                if heading == .up && film.id == home.lineup.films.first?.id { step(0) }
-                            }
-                            .id(film.id)
+            let pitch = row + 12
+            ScrollView {
+                LazyVStack(spacing: 12) {
+                    ForEach(home.lineup.films) { film in
+                        Button { room.open(film) } label: {
+                            QueueLine(film: film, height: row)
                         }
-                    }.padding(15)
-                }
-                .scrollIndicators(.hidden)
-                .scrollTargetBehavior(RowStops(pitch: row + 12))
-                .focusSection()
-                .onAppear { if let id = home.selectedID { reader.scrollTo(id, anchor: .center) } }
-                .onChange(of: enter) { _, _ in
-                    guard let id = home.current?.id else { return }
-                    reader.scrollTo(id, anchor: .center)
-                    cursor = id
-                }
-                .onChange(of: cursor) { _, id in if let id { home.selectedID = id } }
-                .task(id: home.revision) {
-                    // When a movie moves to Continue Watching its old cell can disappear.
-                    guard room.playing == nil, home.revision == room.revision,
-                          let previous = home.returnToID else { return }
-                    defer { home.returnToID = nil }
-                    guard let id = home.lineup.films.first(where: { $0.id == previous })?.id
-                            ?? home.lineup.films.first?.id else { return }
-                    home.selectedID = id
-                    reader.scrollTo(id, anchor: .center)
-                    await Task.yield()
-                    guard !Task.isCancelled, room.playing == nil, room.path.isEmpty else { return }
-                    cursor = id
-                }
+                        .buttonStyle(QueueStyle())
+                        .focused($cursor, equals: film.id)
+                        .accessibilityIdentifier("film." + film.id)
+                        .accessibilityLabel([film.title, film.episode, film.displayYear.map(String.init)].compactMap { $0 }.joined(separator: ", "))
+                        .accessibilityHint(film.playable ? "Select for details. Play Pause starts playback." : "Select for episodes.")
+                        .onPlayPauseCommand { room.play(film) }
+                        .onMoveCommand { heading in
+                            if heading == .right { step(1) }
+                            if heading == .up && film.id == home.lineup.films.first?.id { step(0) }
+                        }
+                        .id(film.id)
+                    }
+                }.padding(15)
+            }
+            .scrollIndicators(.hidden)
+            .scrollTargetBehavior(RowStops(pitch: pitch))
+            .scrollPosition($position)
+            .onScrollGeometryChange(for: Int.self) { geometry in
+                Int((geometry.contentOffset.y / max(1, pitch)).rounded())
+            } action: { _, first in
+                home.firstVisibleRow = max(0, first)
+            }
+            .focusSection()
+            .onAppear { if let id = home.selectedID { reveal(id, pitch: pitch) } }
+            .onChange(of: enter) { _, _ in
+                guard let id = home.current?.id else { return }
+                reveal(id, pitch: pitch)
+                cursor = id
+            }
+            .onChange(of: cursor) { _, id in if let id { home.selectedID = id } }
+            .task(id: home.revision) {
+                // When a movie moves to Continue Watching its old cell can disappear.
+                guard room.playing == nil, home.revision == room.revision,
+                      let previous = home.returnToID else { return }
+                defer { home.returnToID = nil }
+                guard let id = home.lineup.films.first(where: { $0.id == previous })?.id
+                        ?? home.lineup.films.first?.id else { return }
+                home.selectedID = id
+                reveal(id, pitch: pitch)
+                await Task.yield()
+                guard !Task.isCancelled, room.playing == nil, room.path.isEmpty else { return }
+                cursor = id
             }
         }.frame(width: 570).clipped()
     }
