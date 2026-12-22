@@ -190,7 +190,9 @@ final class RequestDesk {
 
     func detail(_ item: RequestTitle) async throws -> RequestTitle {
         let data = try await send((item.mediaType == "tv" ? "tv/" : "movie/") + String(item.id))
-        return try JSONDecoder().decode(RequestTitle.self, from: data)
+        let current = try JSONDecoder().decode(RequestTitle.self, from: data)
+        guard current.id == item.id else { throw Failure("Seerr returned details for another title. Try again.") }
+        return current
     }
 
     func request(_ item: RequestTitle, season: Int?) async throws {
@@ -198,7 +200,7 @@ final class RequestDesk {
             let kind = item.mediaType,
             kind == "movie" || (kind == "tv" && season != nil) else { throw Failure("Select the season first.") }
         let fresh = try await detail(item)
-        guard fresh.id == item.id, fresh.mediaInfo?.canRequest(kind, season: season) != false,
+        guard fresh.mediaInfo?.canRequest(kind, season: season) != false,
               season.map({ selected in fresh.seasons?.contains(where: { $0.seasonNumber == selected }) == true }) ?? true else {
             throw Failure("The availability of this title changed. Refresh before requesting it.")
         }
@@ -328,7 +330,7 @@ struct RequestDetails: View {
     @State var confirm = false
     @State private var sending = false
     @State private var submitted: Set<Int> = []
-    @State private var uncertain: Int?
+    @State private var uncertain: Set<Int> = []
     @State var message: String?
     private var requestKey: Int { season ?? -1 }
     @State private var refresh = 0
@@ -367,7 +369,7 @@ struct RequestDetails: View {
                         }
                     }
                 }
-                if uncertain == requestKey {
+                if uncertain.contains(requestKey) {
                     Button("Check request status") { refresh += 1 }
                 } else if (item.mediaType != "tv" || season != nil),
                           !submitted.contains(requestKey),
@@ -392,6 +394,8 @@ struct RequestDetails: View {
                 loadError = nil
                 while !Task.isCancelled {
                     do {
+                        // A response already in flight when a request fails cannot settle its status.
+                        let checking = uncertain
                         let current = try await desk.detail(item)
                         try Task.checkCancellation()
                         let options = current.seasons ?? []
@@ -400,9 +404,11 @@ struct RequestDetails: View {
                             else if !options.contains(where: { $0.seasonNumber == season }) { season = nil }
                         }
                         detail = current
-                        if uncertain == requestKey && current.mediaInfo?.canRequest(item.mediaType, season: season) == false {
-                            uncertain = nil
-                            message = current.mediaInfo?.state
+                        if checking.contains(requestKey) {
+                            uncertain.remove(requestKey)
+                            message = current.mediaInfo?.canRequest(item.mediaType, season: season) == false
+                                ? current.mediaInfo?.state
+                                : "Seerr shows no request. You can try again."
                         }
                     } catch {
                         if !Task.isCancelled { loadError = explain(error) }
@@ -418,7 +424,7 @@ struct RequestDetails: View {
             ) {
                 Button("Confirm request") {
                     let key = requestKey, chosenSeason = season
-                    guard !sending, !submitted.contains(key), uncertain != key else { return }
+                    guard !sending, !submitted.contains(key), !uncertain.contains(key) else { return }
                     sending = true
                     Task {
                         defer { sending = false }
@@ -428,7 +434,7 @@ struct RequestDetails: View {
                             if requestKey == key { message = "Request sent." }
                             refresh += 1
                         } catch {
-                            uncertain = key
+                            uncertain.insert(key)
                             if requestKey == key { message = "Couldn’t confirm the request. Check Seerr before trying again." }
                         }
                     }
