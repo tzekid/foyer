@@ -210,6 +210,45 @@ final class DownloadsJourney: XCTestCase {
         #endif
     }
 
+    func testRetryAfterPageFailureIsVisibleAndEntersTheNewRow() throws {
+        #if targetEnvironment(simulator)
+        continueAfterFailure = false
+        app.launchEnvironment = ["FOYER_FIXTURE": "1"]
+        app.launch()
+        expectFocus(app.buttons["Tonight"])
+        remote.press(.right)
+        remote.press(.right)
+        expectFocus(app.buttons["Library"])
+        remote.press(.down)
+        expectFocus(app.buttons["Movies"])
+        remote.press(.down)
+        expectFocus(app.buttons["Shows"])
+        remote.press(.select)
+        expectFocus(app.cells["film.series0"])
+        let top = app.cells["film.series0"].frame.minY
+        remote.press(.down)
+        expectFocus(app.cells["film.series6"])
+        remote.press(.down)
+        let retry = app.cells["grid.footer"]
+        expectFocus(retry)
+        XCTAssertEqual(retry.label, "Try again")
+        XCTAssertLessThanOrEqual(retry.frame.maxY, app.frame.height - 44)
+        capture("Retry next page")
+        remote.press(.select)
+        let next = app.cells["film.series12"]
+        expectFocus(next)
+        capture("After retry")
+        XCTAssertGreaterThanOrEqual(app.cells["film.series6"].frame.minY, top - 4)
+        XCTAssertLessThanOrEqual(next.frame.maxY, app.frame.height - 44)
+        remote.press(.up)
+        expectFocus(app.cells["film.series6"])
+        remote.press(.menu)
+        expectFocus(app.buttons["Shows"])
+        #else
+        throw XCTSkip("Local TV fixture only")
+        #endif
+    }
+
     func testMovieGridStaysOnTheSameColumnAcrossPageBoundaries() throws {
         #if targetEnvironment(simulator)
         continueAfterFailure = false

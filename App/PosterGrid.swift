@@ -42,7 +42,6 @@ struct PosterGrid: UIViewControllerRepresentable {
         private static let cellHeight: CGFloat = 373 // 333 poster + 10 gap + 30 caption
         private static let rowSpacing: CGFloat = 28
         private static let edge: CGFloat = 24
-        static let viewportHeight = 2 * cellHeight + rowSpacing + 2 * edge
         private static let pixelWidth = Int(posterSize.width * 2)
         private static let paginationLead = columns * 3 // Begin next page 3 rows before end
 
@@ -130,7 +129,7 @@ struct PosterGrid: UIViewControllerRepresentable {
             focusModel?.focusedFilm = lookup[id]
             if let idx = dataSource.indexPath(for: .film(id)) {
                 if !collectionView.indexPathsForVisibleItems.contains(idx) {
-                    collectionView.scrollToItem(at: idx, at: .centeredVertically, animated: false)
+                    revealRow(at: idx)
                 }
                 if !didClaimInitialFocus {
                     didClaimInitialFocus = true
@@ -214,13 +213,23 @@ struct PosterGrid: UIViewControllerRepresentable {
                       let id = self.anchorID, let idx = self.dataSource.indexPath(for: .film(id))
                 else { return }
                 if shouldScrollToAnchor {
-                    self.collectionView.scrollToItem(at: idx, at: .centeredVertically, animated: false)
+                    self.revealRow(at: idx)
                 }
                 if (needsInitialClaim || shouldFocusAnchor), self.collectionView.window != nil {
                     self.didClaimInitialFocus = true
                     self.requestCollectionFocus()
                 }
             }
+        }
+
+        // A two-row viewport has no centre row. Keep the previous row visible
+        // when entering the next page, including after a failed page is retried.
+        private func revealRow(at index: IndexPath) {
+            collectionView.layoutIfNeeded()
+            let row = index.item / Self.columns
+            let firstVisibleRow = max(0, row - 1)
+            let y = CGFloat(firstVisibleRow) * (Self.cellHeight + Self.rowSpacing)
+            collectionView.setContentOffset(CGPoint(x: 0, y: y), animated: false)
         }
 
         private func requestCollectionFocus() {

@@ -7,6 +7,7 @@ from urllib.parse import urlsplit, parse_qs
 
 
 class Fixture(BaseHTTPRequestHandler):
+    fail_series_page = False
     freed = False
     accepted = False
     title = dict(
@@ -117,6 +118,17 @@ class Fixture(BaseHTTPRequestHandler):
                 if loc.path == "/Items" and request.get("searchTerm") == ["film"]:
                     data = [dict(Id=f"local{i}", Name=f"Film {i+1}", Type="Movie", ProductionYear=2000+i) for i in range(6)]
                     return self.reply({"Items": data, "TotalRecordCount": len(data), "StartIndex": 0})
+                if loc.path == "/Items" and request.get("includeItemTypes") == ["Series"]:
+                    start = int(request.get("startIndex", ["0"])[0])
+                    limit = int(request.get("limit", ["12"])[0])
+                    if start == 0:
+                        Fixture.fail_series_page = True
+                    elif Fixture.fail_series_page:
+                        Fixture.fail_series_page = False
+                        return self.reply({}, 503)
+                    rows = [dict(Id=f"series{i}", Name=f"Show {i+1}", Type="Series")
+                            for i in range(start, min(start + min(limit, 12), 24))]
+                    return self.reply({"Items": rows, "TotalRecordCount": 24, "StartIndex": start})
                 if loc.path == "/Items" and "Movie" in request.get("includeItemTypes", []):
                     start = int(request.get("startIndex", ["0"])[0])
                     end = min(start + int(request.get("limit", ["78"])[0]), 180)
