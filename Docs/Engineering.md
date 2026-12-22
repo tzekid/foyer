@@ -35,6 +35,12 @@ SwiftUI handles most layout and focus. The poster grid and episode list use UIKi
 
 The production player uses an existing decoder stack to cover heterogeneous libraries. The [C23 pilot](../Pilot/RESULTS.md) investigates a narrower question. Can a decoder seek across partial data and resume both video and audio in sync? A regression delivered a picture after a backward seek while dropping audio. The repaired test checks timestamps and continued delivery on both tracks. Its timings describe the simulator fixture. HDMI output and performance on a real TV require separate measurements.
 
+## When the stream fails
+
+A saved position can point partway into a film even when the first frame never appears. [The player](../Core/Session.swift) keeps that position separate from whether it has displayed a frame. Retry asks Jellyfin for a fresh session with the same file, audio selection and quality limit. It can start while the old session reports its failure.
+
+[The remote test](../UITests/Journey.swift) points the first play attempt at a missing file. It selects Retry, seeks, changes the sleep timer and returns to the original film. This checks who receives the next remote press after each screen disappears.
+
 ## Measuring scrolling
 
 A display callback can arrive on time while focus lands on the wrong item. To check both, record the requested and selected item IDs in order, the time of each focus change and the intervals between display callbacks. Run the same route forward and back several times, then leave the section and return. A stable average can hide a pause on the first press.

@@ -27,13 +27,23 @@ open Foyer.xcodeproj
 4. In Foyer enter the address you use for Jellyfin, including any path prefix. For instance, if you open `https://media.example.org/jellyfin/web/index.html`, enter `https://media.example.org/jellyfin`.
 5. Choose **Quick Connect** and use your existing Jellyfin session to [approve the code](https://jellyfin.org/docs/general/server/quick-connect/). You can also choose **Username and password**. Sign-in belongs in the app. Keep passwords and Quick Connect codes out of Terminal and chat.
 
-When the library appears, press Down to highlight a movie. Play/Pause starts it. Press Back to return to browsing. For updates repeat the Run step with the original team and identifiers. Development installs need to be signed again when their profiles expire.
+When the library appears, press Down to highlight a movie. Press Play/Pause to watch. To switch accounts, select the name at the top right. Back from the profile chooser keeps the current account.
+
+For updates, repeat the Run step with the original team and identifiers. Development installs need to be signed again when their profiles expire.
 
 ## Use the iPhone remote
 
 1. Connect your iPhone to Xcode, choose the **FoyerRemote** target, select the same signing team and run the **FoyerRemote** scheme on the phone.
 2. Sign into Jellyfin. To sign in a new TV, use the QR code on its Quick Connect screen and review the request on the phone.
 3. Open Foyer on Apple TV and choose the TV on the phone. If it’s missing, check the server address, active profile and that the TV app is still open. Jellyfin controls which sessions that profile may operate.
+
+## Request a movie or season
+
+If your household uses Seerr, you can request a title that’s missing from Jellyfin.
+
+1. In Foyer, open **Settings → Services & Safety → Connect Seerr**. Enter the HTTPS address and the email and password for a local Seerr account.
+2. In **Find**, select **Request via Seerr** to browse, or search for a title first. For a series, choose a season. Foyer shows which ones you have and which are already requested.
+3. Review the title and season before you confirm. If you lose the connection while sending a request, check its status before trying again.
 
 ## If you get stuck
 

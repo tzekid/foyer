@@ -60,6 +60,6 @@ Captured during the [two-device test](Docs/Engineering.md#run-the-workflows), wh
 
 The Swift 6 apps use SwiftUI for most screens. UIKit keeps a stable selection as long lists grow. The TV uses mpv to play formats including MKV, MP4 and AVI. Jellyfin manages profiles, permissions and watch history.
 
-A standard Jellyfin server is enough to watch your library. Requests require Seerr. FileList, Downloads and Storage depend on a private server integration that isn’t included here.
+A standard Jellyfin server is enough to watch your library. To [request a movie or season](Docs/Install.md#request-a-movie-or-season), connect a Seerr account. FileList, Downloads and Storage depend on a private server integration that isn’t included here.
 
 [Engineering notes](Docs/Engineering.md) trace a seek from the remote to the server, explain the C23 experiments and show how to run the silent test suite with a disposable Jellyfin server.
