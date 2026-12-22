@@ -44,7 +44,7 @@ When your server provides Trickplay images, the preview and time move together. 
 - **Tonight** shows six choices at once. Press Right to go to Find, even from deep in the list.
 - **[Library](Docs/Screens/Library.jpg)** keeps two full rows of posters in view. Press Back after opening a movie to return to its poster.
 - **During playback**, press Down to change tracks, adjust subtitle timing or set a sleep timer.
-- **Shuffle** a show or season. During an episode, open **Down → Up Next** to change the order without restarting it.
+- **Shuffle episodes** sits one press to the right of Play or Resume on a show. Choose **Shuffle Season 2** beside the season picker to stay in that season. During playback, open **Down → Up Next** to see the order or switch shuffle off without restarting.
 
 ## Use your iPhone as a remote
 

@@ -389,6 +389,54 @@ final class DownloadsJourney: XCTestCase {
         #endif
     }
 
+    func testShuffleWithAnEmptySeasonAndASingleStory() throws {
+        #if targetEnvironment(simulator)
+        continueAfterFailure = false
+        app.launchEnvironment = ["FOYER_FIXTURE": "1"]
+        app.launch()
+        expectFocus(app.buttons["Tonight"])
+        remote.press(.right)
+        remote.press(.right)
+        expectFocus(app.buttons["Library"])
+        remote.press(.down)
+        remote.press(.down)
+        expectFocus(app.buttons["Shows"])
+        remote.press(.select)
+        expectFocus(app.cells["film.series0"])
+        remote.press(.right)
+        expectFocus(app.cells["film.series1"])
+        remote.press(.select)
+        let shuffle = app.buttons["episode.shuffle"]
+        XCTAssertTrue(shuffle.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(app.buttons["playTitle"].exists)
+        XCTAssertFalse(app.buttons["season.shuffle"].exists)
+        let seasons = app.buttons["season.picker"]
+        XCTAssertTrue(seasons.waitForExistence(timeout: 4), app.debugDescription)
+        capture("Empty season with playable show")
+        remote.press(.down)
+        remote.press(.select)
+        let second = app.cells.containing(.any, identifier: "Season 2").firstMatch
+        XCTAssertTrue(second.waitForExistence(timeout: 5), app.debugDescription)
+        remote.press(.down)
+        expectFocus(second)
+        remote.press(.select)
+        let season = app.buttons["season.shuffle"]
+        XCTAssertTrue(season.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(season.label, "Shuffle Season 2")
+        capture("Compact season selector")
+        remote.press(.menu)
+        expectFocus(app.cells["film.series1"])
+        remote.press(.right)
+        expectFocus(app.cells["film.series2"])
+        remote.press(.select)
+        expectFocus(app.buttons["playTitle"])
+        XCTAssertFalse(shuffle.exists)
+        capture("No shuffle for a single story")
+        #else
+        throw XCTSkip("Local TV fixture only")
+        #endif
+    }
+
     func testFilterEpisodesByEraAndReturnToAll() throws {
         #if targetEnvironment(simulator)
         continueAfterFailure = false
@@ -405,6 +453,11 @@ final class DownloadsJourney: XCTestCase {
         expectFocus(app.cells["film.series0"])
         remote.press(.select)
         expectFocus(app.buttons["playTitle"])
+        remote.press(.right)
+        let shuffle = app.buttons["episode.shuffle"]
+        expectFocus(shuffle)
+        XCTAssertEqual(shuffle.label, "Shuffle episodes")
+        capture("Shuffle episodes")
         remote.press(.right)
         remote.press(.right)
         let eras = app.buttons["episode.eras"]
@@ -429,6 +482,7 @@ final class DownloadsJourney: XCTestCase {
         expectFocus(all)
         remote.press(.select)
         XCTAssertTrue(app.buttons["playTitle"].label.contains("E171"))
+        XCTAssertEqual(shuffle.label, "Shuffle episodes")
         #else
         throw XCTSkip("Local TV fixture only")
         #endif
@@ -456,6 +510,8 @@ final class DownloadsJourney: XCTestCase {
         XCTAssertLessThan(current.frame.midY, app.frame.height)
         expectFocus(app.buttons["playTitle"])
         let menu = app.buttons["episode.jumps"]
+        remote.press(.right)
+        expectFocus(app.buttons["episode.shuffle"])
         remote.press(.right)
         capture("Menu entry")
         XCTAssertTrue(menu.hasFocus || menu.descendants(matching: .any)

@@ -43,9 +43,13 @@ A saved position can point partway into a film even when the first frame never a
 
 ## Episode order
 
-[WatchQueue](../Core/WatchQueue.swift) keeps a local play order while Jellyfin remains responsible for playback sessions. Unwatched titles come first. The client puts recent and in-progress titles later in the queue, remembers the last 20 choices per profile and keeps the current episode playing when you change modes.
+[WatchQueue](../Core/WatchQueue.swift) keeps the play order on the TV. Jellyfin owns the playback session. Shuffle draws from watched and unwatched episodes, placing unfinished episodes and the last 20 titles played by this profile later in the queue. An episode starts at the beginning. Switching shuffle during playback keeps the current episode and its position.
 
-A library can opt into era browsing with tags such as `Era · Early years`. A tag such as `Alternate of S01E04` excludes a duplicate from Shuffle only when the original episode is in the same selection. Both copies remain visible for manual playback. Group viewing uses the shared session’s play order.
+**Shuffle episodes** covers the whole show. When there are regular episodes, it leaves out Season 0 extras. Select **Shuffle season** on the specials season to play those separately. A tag such as `Era · Early years` enables era browsing on a fully tagged show. **Shuffle era** stays within that selection. Switching shuffle off and on during the same episode preserves the chosen season or era.
+
+A tag such as `Alternate of S01E04` lets Foyer keep one cut in the queue. It prefers the original when available. All versions remain visible for manual playback. Group viewing uses the shared session’s order.
+
+[Remote tests](../UITests/Journey.swift) start playback from a show, a season and an individual episode. A two-season library with two and three episodes makes it possible to check the scope after advancing to the next item.
 
 ## Measuring scrolling
 

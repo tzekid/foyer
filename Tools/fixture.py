@@ -190,8 +190,28 @@ class Fixture(BaseHTTPRequestHandler):
             def film(index):
                 return dict(Id="film" if index == 0 else f"grid{index}",
                             Name=f"Movie {index + 1}", Type="Movie", ProductionYear=2025)
-            if loc.path == "/Items/series0":
-                return self.reply(dict(Id="series0", Name="Show 1", Type="Series"))
+            if loc.path in ("/Items/series0", "/Items/series1", "/Items/series2"):
+                key = loc.path.split("/")[-1]
+                return self.reply(dict(Id=key, Name=f"Show {int(key[-1])+1}", Type="Series"))
+            if loc.path == "/Shows/series1/Seasons":
+                rows = [dict(Id=f"season{i}", Name=f"Season {i}", Type="Season",
+                             SeriesId="series1", IndexNumber=i) for i in range(1, 13)]
+                return self.reply({"Items": rows, "TotalRecordCount": len(rows)})
+            if loc.path == "/Shows/series2/Seasons":
+                return self.reply({"Items": [], "TotalRecordCount": 0})
+            if loc.path in ("/Shows/series1/Episodes", "/Shows/series2/Episodes"):
+                key = loc.path.split("/")[2]
+                season = parse_qs(loc.query).get("seasonId", [""])[0]
+                # The first season has no playable copies. A later one still has two.
+                base = dict(Type="Episode", SeriesId=key, ParentIndexNumber=2, IndexNumber=1)
+                rows = [dict(base, Id="only", Name="Episode 1"),
+                        dict(base, Id="duplicate", Name="Alternate", Tags=["Alternate of S02E01"], IndexNumber=3),
+                        dict(base, Id="missing", Name="Placeholder", IsPlaceHolder=True, IndexNumber=4)]
+                if key == "series1":
+                    rows.append(dict(base, Id="second", Name="Episode 2", IndexNumber=2))
+                    if season and season != "season2":
+                        rows = []
+                return self.reply({"Items": rows, "TotalRecordCount": len(rows)})
             if loc.path == "/Shows/series0/Seasons":
                 return self.reply({"Items": [], "TotalRecordCount": 0, "StartIndex": 0})
             if loc.path == "/Shows/series0/Episodes":

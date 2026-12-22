@@ -260,6 +260,59 @@ final class Connection: XCTestCase {
         #endif
     }
 
+    func testShufflePreparationAndSeasonBoundary() async throws {
+        #if targetEnvironment(simulator)
+        let jelly = try await localSession()
+        let shows = try await jelly.library(.shows)
+        let show = try XCTUnwrap(shows.first { $0.name == "Two Seasons" })
+        let available = try await jelly.hasShuffleChoices(show.id)
+        XCTAssertTrue(available)
+        let rows = try await jelly.episodes(show.id)
+        XCTAssertEqual(rows.count, 5)
+        let inspected = try XCTUnwrap(rows.first)
+
+        let room = Room(jelly.profile)
+        room.shuffleShow(show.id)
+        let stopped = try XCTUnwrap(room.loading)
+        room.abort()
+        await stopped.value
+        XCTAssertNil(room.playing)
+        XCTAssertFalse(room.preparing)
+
+        room.shuffleShow(show.id, avoiding: inspected.id)
+        try await awaitValue { !room.preparing }
+        let video = try XCTUnwrap(room.playing, room.error ?? "No shuffled episode")
+        XCTAssertNotEqual(video.film.id, inspected.id)
+        XCTAssertEqual(video.start, 0)
+        let order = try XCTUnwrap(video.queue)
+        XCTAssertEqual(order.scope, .show)
+        XCTAssertEqual(Set(order.order.map(\.id)), Set(rows.map(\.id)))
+        XCTAssertEqual(order.position(of: video.film.id), "1 of 5")
+        let currentID = video.film.id
+        room.shuffleShow(show.id)
+        XCTAssertFalse(room.preparing)
+        XCTAssertEqual(room.playing?.film.id, currentID)
+        room.playing = nil
+
+        let season = rows.filter { $0.seasonIndex == 2 }
+        XCTAssertEqual(season.count, 3)
+        let current = try XCTUnwrap(season.first)
+        let queue = WatchQueue()
+        for scope in [WatchQueue.Scope.season("Season 2"), .era("Later"), .playlist] {
+            try queue.start(season, profile: jelly.profile, scope: scope)
+            try await queue.toggle(current: current, jelly: jelly)
+            XCTAssertFalse(queue.shuffled)
+            try await queue.toggle(current: current, jelly: jelly)
+            XCTAssertEqual(queue.scope, scope)
+            XCTAssertEqual(queue.order.first?.id, current.id)
+            XCTAssertEqual(Set(queue.order.map(\.id)), Set(season.map(\.id)))
+        }
+        try await jelly.client.signOut()
+        #else
+        throw XCTSkip("Local library only")
+        #endif
+    }
+
     func testShuffleRespectsErasAlternateTagsAndPlaybackOrder() async throws {
         #if targetEnvironment(simulator)
         let jelly = try await localSession()
@@ -279,9 +332,32 @@ final class Connection: XCTestCase {
         XCTAssertEqual(alternate.era, "Early years")
         XCTAssertEqual(WatchQueue.candidates([first, alternate, first]), [first])
         XCTAssertEqual(WatchQueue.candidates([alternate]), [alternate])
+        dto.id = "second-cut"
+        dto.indexNumber = 901
+        let sibling = try XCTUnwrap(Film(dto))
+        XCTAssertEqual(WatchQueue.candidates([alternate, sibling]), [alternate])
+        XCTAssertFalse(WatchQueue.canShuffle([first, alternate, sibling]))
+        try queue.start([first, alternate, sibling, rows[1]], profile: jelly.profile, current: alternate)
+        XCTAssertEqual(queue.order, [alternate, rows[1]])
         dto.id = "blocked"
         dto.playAccess = PlayAccess.none
-        XCTAssertTrue(WatchQueue.candidates([try XCTUnwrap(Film(dto))]).isEmpty)
+        let blocked = try XCTUnwrap(Film(dto))
+        XCTAssertTrue(WatchQueue.candidates([blocked]).isEmpty)
+        dto.playAccess = nil
+        dto.tags = []
+        dto.parentIndexNumber = 0
+        dto.id = "special"
+        let special = try XCTUnwrap(Film(dto))
+        dto.id = "extra"
+        dto.indexNumber = 902
+        let extra = try XCTUnwrap(Film(dto))
+        XCTAssertFalse(WatchQueue.canShuffle([special, blocked, extra, first]))
+        XCTAssertTrue(WatchQueue.canShuffle([special, extra], scope: .season("Specials")))
+        XCTAssertTrue(WatchQueue.canShuffle([special, extra]))
+        XCTAssertEqual(WatchQueue.candidates([special, extra, first, rows[1]]), [first, rows[1]])
+        XCTAssertTrue(WatchQueue.canShuffle([special, first], scope: .playlist))
+        try queue.start([first, sibling, rows[1]], profile: jelly.profile, avoiding: sibling.id)
+        XCTAssertEqual(queue.order.first?.id, rows[1].id)
 
         try queue.start(rows + [alternate], profile: jelly.profile, avoiding: first.id)
         XCTAssertEqual(Set(queue.order.map(\.id)).count, 389)

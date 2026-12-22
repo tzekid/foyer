@@ -339,7 +339,7 @@ struct LibraryGrid: View {
                     hasMore = page.total.map { start < $0 } ?? (page.films.count == 200)
                 }
                 try Task.checkCancellation()
-                room.shuffle(rows)
+                room.shuffle(rows, scope: .movies)
             } catch { if !Task.isCancelled { room.error = explain(error) } }
         }
         .task { genres = (try? await room.jelly.genres(shelf)) ?? [] }
@@ -365,7 +365,7 @@ struct LibraryGrid: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
 
             HStack(spacing: 14) {
-                if shelf == .movies, !grouped, films.count > 1, !room.party.joined, !room.together.joined {
+                if shelf == .movies, !grouped, room.canShuffle, more || WatchQueue.canShuffle(films) {
                     if mixing { ProgressView("Loading movies…").font(.caption) }
                     Button { mixing.toggle() } label: {
                         Image(systemName: mixing ? "xmark" : "shuffle")

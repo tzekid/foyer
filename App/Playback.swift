@@ -118,7 +118,7 @@ struct Screening: View {
 
                 // Visual Up-Next cinema card or Skip Intro/Recap/Credits pill
                 if m.autoNext, let next = m.nextTitle {
-                    UpNextCard(next: next, secondsRemaining: m.nextIn, jelly: m.jelly)
+                    UpNextCard(next: next, secondsRemaining: m.nextIn, jelly: m.jelly, shuffled: m.shufflePosition != nil)
                         .padding(.trailing, 84)
                         .padding(.bottom, (m.bar || m.ghost != nil) ? 240 : 76)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
@@ -325,6 +325,7 @@ private struct UpNextCard: View {
     let next: Film
     let secondsRemaining: Int
     let jelly: Jelly
+    let shuffled: Bool
 
     private var imageID: String? {
         next.stillID ?? next.thumbID ?? next.backdropID ?? next.art
@@ -361,7 +362,7 @@ private struct UpNextCard: View {
             }
 
             VStack(alignment: .leading, spacing: 6) {
-                Text("UP NEXT")
+                Text(shuffled ? "UP NEXT · SHUFFLE" : "UP NEXT")
                     .font(.system(size: 17, weight: .bold))
                     .tracking(1.1)
                     .foregroundStyle(Color.amber)
@@ -857,6 +858,7 @@ struct PlayerPanel: View {
                     }
                     .buttonStyle(DeckCardButtonStyle(selected: false))
                     .focused($deckFocus, equals: .option("queue.next"))
+                    .accessibilityIdentifier("queue.next")
                 }
                 if let previous = m.previousTitle {
                     Button { m.leave(previous) } label: {
@@ -864,23 +866,29 @@ struct PlayerPanel: View {
                     }
                     .buttonStyle(DeckCardButtonStyle(selected: false))
                     .focused($deckFocus, equals: .option("queue.previous"))
+                    .accessibilityIdentifier("queue.previous")
                 }
-                if m.video.film.seriesID != nil {
+                if m.video.film.seriesID != nil || queue.shuffled || queue.hasSelection {
                     Button {
-                        guard !queue.preparing, !m.closing else { return }
+                        guard m.shuffleTask == nil, !queue.preparing, !m.closing else { return }
                         m.shuffleTask = Task {
+                            defer { m.shuffleTask = nil }
                             do {
                                 try await queue.toggle(current: m.video.film, jelly: m.jelly)
-                                if !Task.isCancelled { m.announce(queue.shuffled ? "Shuffle on" : "Playing in order") }
+                                guard !Task.isCancelled, !m.closing else { return }
+                                if !m.supportsLocalQueue { onClose() }
+                                m.announce(queue.shuffled ? "Shuffle on" : "Shuffle off")
                             } catch { if !Task.isCancelled { m.announce(explain(error)) } }
                         }
                     } label: {
-                        DeckOptionCard(title: queue.shuffled ? "Turn off shuffle" : "Shuffle series",
-                                       subtitle: queue.preparing ? "Loading episodes…" : "Keep this episode playing",
-                                       selected: queue.shuffled)
+                        DeckOptionCard(title: queue.shuffled ? "Turn off shuffle" : queue.scope.action,
+                                       subtitle: shuffleDetail(queue), selected: queue.shuffled,
+                                       icon: "shuffle")
                     }
                     .buttonStyle(DeckCardButtonStyle(selected: queue.shuffled))
                     .focused($deckFocus, equals: .option("queue.shuffle"))
+                    .accessibilityLabel(queue.shuffled ? "Turn off shuffle" : queue.scope.action)
+                    .accessibilityValue(shuffleDetail(queue))
                     .accessibilityIdentifier("queue.shuffle")
                 }
             }
@@ -995,6 +1003,13 @@ struct PlayerPanel: View {
             isExternal: choice.stream?.isExternal == true || choice.track?.isExternal == true,
             isAudio: isAudio
         )
+    }
+
+    private func shuffleDetail(_ queue: WatchQueue) -> String {
+        if queue.preparing { return "Loading episodes…" }
+        if let position = m.shufflePosition { return queue.scope.name + " · " + position }
+        if queue.hasSelection { return queue.scope.name + " · Keep playing" }
+        return "Keep this episode playing"
     }
 
     private func tabBadge(for tray: Tray) -> String? {

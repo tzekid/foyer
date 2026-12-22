@@ -207,6 +207,23 @@ actor Jelly {
         return list(try await client.send(Paths.getItems(parameters: q)).value)
     }
 
+    // Most episode pages only need to know whether a second distinct story exists.
+    // Avoid loading a whole long-running show until the viewer chooses Shuffle.
+    func hasShuffleChoices(_ sid: String) async throws -> Bool {
+        var q = Paths.GetEpisodesParameters()
+        q.userID = profile.user
+        q.isMissing = false
+        q.fields = [.tags]
+        q.limit = 4
+        let page = try await client.send(Paths.getEpisodes(seriesID: sid, parameters: q)).value
+        let rows = list(page)
+        let more = (page.totalRecordCount ?? 0) > (page.items?.count ?? 0)
+        if !more { return WatchQueue.canShuffle(rows) }
+        if rows.contains(where: { $0.canQueue && $0.seasonIndex != 0 }) && WatchQueue.canShuffle(rows) { return true }
+        try Task.checkCancellation()
+        return WatchQueue.canShuffle(try await episodes(sid))
+    }
+
     func episodes(_ sid: String, season: String? = nil) async throws -> [Film] {
         var q = Paths.GetEpisodesParameters()
         q.userID = profile.user

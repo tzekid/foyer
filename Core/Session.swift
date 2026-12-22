@@ -109,7 +109,7 @@ enum TrackMap {
 }
 
 enum Tray: String, Identifiable, CaseIterable {
-    case audio = "Audio", subtitles = "Subtitles", chapters = "Chapters", sync = "Timing", timer = "Sleep", quality = "Quality", details = "Signal", queue = "Up Next"
+    case audio = "Audio", subtitles = "Subtitles", queue = "Up Next", chapters = "Chapters", sync = "Timing", timer = "Sleep", quality = "Quality", details = "Signal"
     var id: String { rawValue }
 }
 

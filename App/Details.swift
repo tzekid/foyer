@@ -34,12 +34,13 @@ struct TitlePage: View {
     @State private var archiveInfo: ArchiveContext?
     @State private var confirmPin = false
     @State private var selectedEra: String?
-    @State private var shuffleRequest: String?
+    @State private var checkedShow: String?
+    @State private var canShuffleShow = false
 
     @FocusState private var heroFocus: HeroAction?
 
     private enum HeroAction: Hashable {
-        case primary
+        case primary, shuffle
         case favorite
         case watched
         case sharePlay
@@ -91,10 +92,25 @@ struct TitlePage: View {
     }
 
     private var nextPlayableEpisode: Film? {
-        let eps = activeEpisodes.filter(\.playable)
+        let eps = activeEpisodes.filter { $0.playable && $0.canQueue }
         if let resuming = eps.first(where: { $0.position > 0 && !$0.watched }) { return resuming }
         if let unwatched = eps.first(where: { !$0.watched }) { return unwatched }
         return eps.first
+    }
+
+    // A multi-season show's main action always covers the whole show. A
+    // selected season can be shuffled independently in the season picker.
+    private var showToCheck: String? {
+        guard room.canShuffle else { return nil }
+        if movie.type == .episode { return movie.seriesID }
+        guard movie.type == .series, !seasons.isEmpty, selectedEra == nil,
+              loadedSeasonID == selectedSeasonID || seasonFailed != nil,
+              !WatchQueue.canShuffle(activeEpisodes) || activeEpisodes.allSatisfy({ $0.seasonIndex == 0 }) else { return nil }
+        return movie.id
+    }
+
+    private var showCheckKey: String? {
+        showToCheck.map { "\($0)-\(room.revision)-\(room.archive.revision)-\(retry)" }
     }
 
     private var mediaBadges: [TheatreMediaBadge] {
@@ -202,14 +218,12 @@ struct TitlePage: View {
             episodeFocus.id = nil
             requestedEpisode = nextPlayableEpisode?.id
         }
-        .task(id: shuffleRequest) {
-            guard let shuffleRequest else { return }
-            defer { if !Task.isCancelled { self.shuffleRequest = nil } }
-            do {
-                let episodes = try await room.jelly.episodes(shuffleRequest)
-                try Task.checkCancellation()
-                room.shuffle(episodes, avoiding: movie.type == .episode ? movie.id : nil)
-            } catch { if !Task.isCancelled { room.error = explain(error) } }
+        .task(id: showCheckKey) {
+            guard let series = showToCheck, let key = showCheckKey else { return }
+            let eligible = try? await room.jelly.hasShuffleChoices(series)
+            guard !Task.isCancelled, showCheckKey == key else { return }
+            checkedShow = key
+            canShuffleShow = eligible == true
         }
         .sheet(isPresented: $showFullPlot) {
             SynopsisSheet(film: movie, metadata: metadataLine)
@@ -300,16 +314,12 @@ struct TitlePage: View {
             heroActionBar
                 .lineLimit(1).minimumScaleFactor(0.82)
                 .padding(.top, 8)
-                .overlay(alignment: .topLeading) {
-                    if shuffleRequest != nil {
-                        ProgressView("Loading episodes…").offset(y: -48).font(.caption)
-                    }
-                }
 
             if let markerResult {
                 Text(markerResult)
                     .font(.system(size: 22, weight: .medium))
                     .foregroundStyle(Color.sea)
+                    .padding(.top, 16)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -346,6 +356,66 @@ struct TitlePage: View {
         }
     }
 
+    @ViewBuilder private func iconCaption(_ action: HeroAction) -> some View {
+        if heroFocus == action, let caption = focusedIconCaption {
+            Text(caption)
+                .font(.system(size: 22, weight: .medium))
+                .foregroundStyle(Color.linen.opacity(0.9))
+                .fixedSize()
+                .offset(y: 35)
+                .accessibilityHidden(true)
+        }
+    }
+
+    private func shuffleButton(_ scope: WatchQueue.Scope, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(scope.action, systemImage: "shuffle")
+        }
+        .buttonStyle(TheatreGlassButtonStyle())
+        .focused($heroFocus, equals: .shuffle)
+        .accessibilityIdentifier("episode.shuffle")
+        .accessibilityHint(scope == .show ? "Play episodes from the whole show in random order." : "Play in random order.")
+    }
+
+    @ViewBuilder private var shuffleAction: some View {
+        if room.canShuffle {
+            if movie.type == .episode, let series = movie.seriesID {
+                // Reserve its place while checking so the other buttons don't
+                // jump sideways when the user is moving off Resume.
+                let pending = checkedShow != showCheckKey
+                if pending || canShuffleShow {
+                    shuffleButton(.show) { room.shuffleShow(series, avoiding: movie.id) }
+                        .disabled(pending)
+                }
+            } else if [.playlist, .boxSet].contains(movie.type) {
+                let scope: WatchQueue.Scope = movie.type == .playlist ? .playlist : .collection
+                if WatchQueue.canShuffle(members, scope: scope) {
+                    shuffleButton(scope) { room.shuffle(members, scope: scope) }
+                }
+            } else if movie.type == .series || movie.type == .season {
+                let episodes = activeEpisodes
+                if let era = selectedEra, eras.contains(era) {
+                    if WatchQueue.canShuffle(episodes, scope: .era(era)) {
+                        shuffleButton(.era(era)) { room.shuffle(episodes, scope: .era(era)) }
+                    }
+                } else if !seasons.isEmpty {
+                    if let key = showCheckKey {
+                        if checkedShow == key && canShuffleShow {
+                            shuffleButton(.show) { room.shuffleShow(movie.id) }
+                        }
+                    } else if WatchQueue.canShuffle(episodes) {
+                        shuffleButton(.show) { room.shuffleShow(movie.id) }
+                    }
+                } else {
+                    let scope: WatchQueue.Scope = movie.type == .season ? .season(movie.name) : .show
+                    if WatchQueue.canShuffle(episodes, scope: scope) {
+                        shuffleButton(scope) { room.shuffle(episodes, scope: scope) }
+                    }
+                }
+            }
+        }
+    }
+
     private var heroActionBar: some View {
         HStack(spacing: 18) {
             if movie.playable {
@@ -361,6 +431,7 @@ struct TitlePage: View {
                 .focused($heroFocus, equals: .primary)
                 .accessibilityIdentifier("playTitle")
 
+                if movie.type == .episode { shuffleAction }
                 if movie.position > 0 {
                     Button {
                         room.play(movie, fromStart: true)
@@ -390,6 +461,7 @@ struct TitlePage: View {
                 .focused($heroFocus, equals: .primary)
                 .accessibilityIdentifier("playTitle")
 
+                shuffleAction
                 if activeEpisodes.count > 25 {
                     Menu("Jump to episode") {
                         ForEach(Array(stride(from: 0, to: activeEpisodes.count, by: 25)), id: \.self) { start in
@@ -414,37 +486,12 @@ struct TitlePage: View {
                     .buttonStyle(TheatreGlassButtonStyle(compact: true))
                     .accessibilityIdentifier("episode.eras")
                 }
-                if !room.party.joined && !room.together.joined {
-                    if !seasons.isEmpty && selectedEra == nil {
-                        Menu {
-                            if activeEpisodes.filter(\.playable).count > 1 {
-                                Button("Shuffle season") { room.shuffle(activeEpisodes) }
-                            }
-                            Button("Shuffle series") { shuffleRequest = movie.id }
-                        } label: { Label("Shuffle", systemImage: "shuffle") }
-                        .buttonStyle(TheatreGlassButtonStyle())
-                    } else if activeEpisodes.filter(\.playable).count > 1 {
-                        Button { room.shuffle(activeEpisodes) } label: {
-                            Label(selectedEra == nil ? "Shuffle" : "Shuffle era", systemImage: "shuffle")
-                        }
-                        .buttonStyle(TheatreGlassButtonStyle())
-                        .accessibilityIdentifier("episode.shuffle")
-                    }
-                }
             } else if reading || loadingSeason {
-                ProgressView()
-                    .tint(Color.linen)
+                ProgressView().tint(Color.linen)
+            } else {
+                shuffleAction
             }
 
-            if !room.party.joined && !room.together.joined {
-                if movie.type == .episode, let series = movie.seriesID {
-                    Button { shuffleRequest = series } label: { Label("Shuffle series", systemImage: "shuffle") }
-                        .buttonStyle(TheatreGlassButtonStyle(compact: true))
-                } else if [.playlist, .boxSet].contains(movie.type), members.filter(\.playable).count > 1 {
-                    Button { room.shuffle(members) } label: { Label("Shuffle", systemImage: "shuffle") }
-                        .buttonStyle(TheatreGlassButtonStyle())
-                }
-            }
             Button {
                 mark(true)
             } label: {
@@ -452,6 +499,7 @@ struct TitlePage: View {
             }
             .buttonStyle(TheatreIconPillStyle(active: movie.favorite, accent: .amber))
             .focused($heroFocus, equals: .favorite)
+            .overlay(alignment: .bottom) { iconCaption(.favorite) }
             .accessibilityLabel(movie.favorite ? "Remove favorite" : "Favorite")
 
             if movie.type != .person {
@@ -463,6 +511,7 @@ struct TitlePage: View {
                 }
                 .buttonStyle(TheatreIconPillStyle(active: movie.watched, accent: .sea))
                 .focused($heroFocus, equals: .watched)
+                .overlay(alignment: .bottom) { iconCaption(.watched) }
                 .accessibilityLabel(movie.watched ? "Mark unwatched" : "Mark watched")
                 .accessibilityIdentifier("title.watched")
                 .confirmationDialog(
@@ -496,6 +545,7 @@ struct TitlePage: View {
                     }
                     .buttonStyle(TheatreIconPillStyle(active: true, accent: .sea))
                     .focused($heroFocus, equals: .sharePlay)
+                    .overlay(alignment: .bottomTrailing) { iconCaption(.sharePlay) }
                     .accessibilityLabel("Leave SharePlay")
                 } else {
                     Button {
@@ -511,16 +561,9 @@ struct TitlePage: View {
                     }
                     .buttonStyle(TheatreIconPillStyle())
                     .focused($heroFocus, equals: .sharePlay)
+                    .overlay(alignment: .bottomTrailing) { iconCaption(.sharePlay) }
                     .accessibilityLabel("SharePlay")
                 }
-            }
-
-            if let caption = focusedIconCaption {
-                Text(caption)
-                    .font(.system(size: 22, weight: .medium))
-                    .foregroundStyle(Color.linen.opacity(0.86))
-                    .padding(.leading, 6)
-                    .transition(.opacity)
             }
 
             if movie.type == .episode && room.privateTools {
@@ -534,8 +577,10 @@ struct TitlePage: View {
                         }
                     } label: {
                         Label("Detect Intro", systemImage: "waveform.badge.magnifyingglass")
+                            .labelStyle(.iconOnly)
                     }
-                    .buttonStyle(TheatreGlassButtonStyle(compact: true))
+                    .buttonStyle(TheatreIconPillStyle())
+                    .accessibilityLabel("Detect Intro")
                 } else {
                     Button {
                         analysisVersion = nil
@@ -684,21 +729,49 @@ struct TitlePage: View {
                 detail: episodeCount
             )
 
-            // Inline Season Selector Pills for multi-season series
             if seasons.count > 1 {
-                ScrollView(.horizontal) {
-                    HStack(spacing: 14) {
-                        ForEach(seasons) { season in
-                            Button(season.name) {
-                                selectedSeasonID = season.id
+                HStack(spacing: 24) {
+                    // Decide from the season list alone. The shuffle action can
+                    // disappear while episodes load without replacing the picker.
+                    if seasons.count <= 5 && seasons.allSatisfy({ $0.name.count <= 12 }) {
+                        HStack(spacing: 14) {
+                            ForEach(seasons) { season in
+                                Button(season.name) { selectedSeasonID = season.id }
+                                    .buttonStyle(TheatreGlassButtonStyle(selected: selectedSeasonID == season.id, compact: true))
+                                    .accessibilityIdentifier("season." + season.id)
                             }
-                            .buttonStyle(TheatreGlassButtonStyle(selected: selectedSeasonID == season.id, compact: true))
                         }
+                        .lineLimit(1).minimumScaleFactor(0.85)
+                    } else {
+                        Menu {
+                            Picker("Season", selection: $selectedSeasonID) {
+                                ForEach(seasons) { season in Text(season.name).tag(Optional(season.id)) }
+                            }.pickerStyle(.inline)
+                        } label: {
+                            Label(seasons.first { $0.id == selectedSeasonID }?.name ?? "Seasons",
+                                  systemImage: "chevron.up.chevron.down").lineLimit(1)
+                        }
+                        .buttonStyle(TheatreGlassButtonStyle(compact: true))
+                        .accessibilityIdentifier("season.picker")
+                        .frame(maxWidth: 480, alignment: .leading)
                     }
-                    .padding(.vertical, 8)
+                    if room.canShuffle, selectedEra == nil,
+                       let season = seasons.first(where: { $0.id == selectedSeasonID }),
+                       WatchQueue.canShuffle(activeEpisodes, scope: .season(season.name)) {
+                        Button {
+                            room.shuffle(activeEpisodes, scope: .season(season.name))
+                        } label: {
+                            Label(season.name.count <= 18 ? "Shuffle " + season.name : "Shuffle season", systemImage: "shuffle")
+                                .lineLimit(1).minimumScaleFactor(0.8)
+                        }
+                        .buttonStyle(TheatreGlassButtonStyle(compact: true))
+                        .accessibilityLabel("Shuffle " + season.name)
+                        .accessibilityIdentifier("season.shuffle")
+                        .layoutPriority(1)
+                    }
+                    Spacer(minLength: 0)
                 }
-                .scrollClipDisabled()
-                .scrollIndicators(.hidden)
+                .padding(.vertical, 8)
                 .focusSection()
             }
 

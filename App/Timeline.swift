@@ -93,6 +93,9 @@ struct Timeline: View {
                 Spacer()
 
                 HStack(spacing: 12) {
+                    if !isPreviewing, let position = m.shufflePosition {
+                        statusPill("Shuffle · " + position, foreground: Color.amber, background: Color.black.opacity(0.55))
+                    }
                     if m.holdSpeed {
                         statusPill("2×", foreground: Color.theatre, background: Color.amber)
                     }
@@ -388,6 +391,10 @@ struct Timeline: View {
         }
     }
 
+    private var controlsCue: String {
+        m.supportsLocalQueue ? "↓  Audio, Subtitles & Up Next" : "↓  Info, Audio & Subtitles"
+    }
+
     @ViewBuilder
     private var contextualCue: some View {
         if m.checkingTarget != nil {
@@ -403,11 +410,11 @@ struct Timeline: View {
                 .font(.system(size: 21, weight: .medium))
                 .foregroundStyle(Color.amber.opacity(0.86))
         } else if m.player.isPaused {
-            Text("▶  Resume     ·     ←  10s  →     ·     ↓  Info, Audio & Subtitles")
+            Text("▶  Resume     ·     ←  10s  →     ·     " + controlsCue)
                 .font(.system(size: 22, weight: .medium))
                 .foregroundStyle(Color.linen.opacity(0.78))
         } else {
-            Text("↓  Info, Audio & Subtitles")
+            Text(controlsCue)
                 .font(.system(size: 21, weight: .medium))
                 .foregroundStyle(Color.linen.opacity(0.56))
         }

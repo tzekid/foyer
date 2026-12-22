@@ -65,11 +65,32 @@ final class Room {
             if privateTools && archive.canManage { path.append(CloudRoute.detail(stored.archive)) }
         } else { path.append(item) }
     }
-    func shuffle(_ rows: [Film], avoiding: String? = nil) {
-        guard !party.joined, !together.joined else { return }
+    var canShuffle: Bool { !party.joined && !together.joined }
+
+    func shuffleShow(_ series: String, avoiding: String? = nil) {
+        guard canShuffle, !preparing, playing == nil else { return }
+        preparing = true
+        ambience.stopThemeImmediately()
+        loading = Task {
+            do {
+                let episodes = try await jelly.episodes(series)
+                try Task.checkCancellation()
+                preparing = false
+                loading = nil
+                shuffle(episodes, scope: .show, avoiding: avoiding)
+            } catch {
+                guard !Task.isCancelled else { return }
+                preparing = false
+                self.error = explain(error)
+            }
+        }
+    }
+
+    func shuffle(_ rows: [Film], scope: WatchQueue.Scope, avoiding: String? = nil) {
+        guard canShuffle, !preparing, playing == nil else { return }
         let queue = WatchQueue()
         do {
-            try queue.start(rows, profile: jelly.profile, avoiding: avoiding)
+            try queue.start(rows, profile: jelly.profile, scope: scope, avoiding: avoiding)
             if let first = queue.order.first { play(first, fromStart: true, queue: queue) }
         } catch { self.error = explain(error) }
     }
@@ -83,6 +104,7 @@ final class Room {
         ambience.dismissWall()
         loading = Task {
             do {
+                if queue?.shuffled == true && !canShuffle { preparing = false; return }
                 if party.joined && !remote {
                     try await party.queue(item, start: fromStart ? 0 : item.position)
                     preparing = false
@@ -100,7 +122,8 @@ final class Room {
                         where !v.segments.contains(where: { $0.type == marker.type }) { v.segments.append(marker) }
                 }
                 try Task.checkCancellation()
-                if !party.joined && !together.joined {
+                if queue?.shuffled == true && !canShuffle { preparing = false; return }
+                if canShuffle {
                     v.queue = queue ?? (v.film.type == .episode ? WatchQueue() : nil)
                 }
                 handedOff = true
@@ -292,7 +315,7 @@ struct Library: View {
             Screening(video: video, jelly: room.jelly, party: room.party, together: room.together, ambience: room.ambience) { next in
                 guard room.playing?.id == video.id else { return }
                 room.afterDismissal = next
-                room.continuingQueue = next == nil ? nil : video.queue
+                room.continuingQueue = next != nil && video.queue?.shuffled == true ? video.queue : nil
                 room.playing = nil
             }.id(video.id)
         }

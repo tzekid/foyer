@@ -106,6 +106,16 @@ for number in range(1, 390):
     (root / (stem + ".nfo")).write_text(
         f"<episodedetails><title>Episode {number:03d}</title><season>1</season><episode>{number}</episode><runtime>2</runtime></episodedetails>"
     )
+# Different season lengths make a series-wide queue distinguishable from either season.
+for season, count in [(1, 2), (2, 3)]:
+    folder = root.parent.parent / "Two Seasons (2025)" / f"Season {season:02d}"
+    folder.mkdir(parents=True, exist_ok=True)
+    for episode in range(1, count + 1):
+        stem = f"Two Seasons S{season:02d}E{episode:02d} - Part {episode}"
+        (folder / (stem + ".strm")).write_text("http://127.0.0.1:18877/offset.mkv\n")
+        (folder / (stem + ".nfo")).write_text(
+            f"<episodedetails><title>Part {episode}</title><season>{season}</season><episode>{episode}</episode></episodedetails>"
+        )
 tv = dict(
     PathInfos=[dict(Path="/lab/series")],
     EnableRealtimeMonitor=False,
@@ -129,7 +139,7 @@ for attempt in range(155):
     if attempt in (3, 30):
         api("/Library/Refresh", {}, admin)
     batch = api("/Items", token=admin, includeItemTypes="Episode", recursive="true", limit=1)
-    if batch.get("TotalRecordCount") == 389:
+    if batch.get("TotalRecordCount") == 394:
         break
     time.sleep(1)
 else:
