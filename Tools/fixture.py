@@ -115,9 +115,28 @@ class Fixture(BaseHTTPRequestHandler):
             if loc.path in {"/UserItems/Resume", "/Shows/NextUp", "/Items"}:
                 data = []
                 request = parse_qs(loc.query)
-                if loc.path == "/Items" and request.get("searchTerm") == ["film"]:
-                    data = [dict(Id=f"local{i}", Name=f"Film {i+1}", Type="Movie", ProductionYear=2000+i) for i in range(6)]
-                    return self.reply({"Items": data, "TotalRecordCount": len(data), "StartIndex": 0})
+                if loc.path == "/Items" and request.get("searchTerm") == ["broad"]:
+                    start = int(request.get("startIndex", ["0"])[0])
+                    limit = int(request["limit"][0])
+                    ids = list(range(min(324, 3 * limit)))
+                    if limit == 60:
+                        ids = ids[120:] + ids[:120]
+                    rows = [dict(Id=f"ep{i}", Name=f"Match {i}", Type="Episode", IndexNumber=i+1)
+                            for i in ids[start:start + limit]]
+                    return self.reply({"Items": rows, "TotalRecordCount": len(ids), "StartIndex": start})
+                if loc.path == "/Items" and request.get("searchTerm") in (["film"], ["show"]):
+                    start = int(request.get("startIndex", ["0"])[0])
+                    limit = int(request.get("limit", ["60"])[0])
+                    if "Episode" in request.get("includeItemTypes", [""])[0]:
+                        total = 132
+                        data = [dict(Id=f"episode{i}", Name=f"Episode {i+1}", Type="Episode",
+                                     SeriesName="Film club", IndexNumber=i+1, ParentIndexNumber=1)
+                                for i in range(start, min(start+limit, total))]
+                    else:
+                        total = 6 if request["searchTerm"] == ["film"] else 18
+                        data = [dict(Id=f"local{i}", Name=f"Film {i+1}", Type="Movie", ProductionYear=2000+i)
+                                for i in range(start, min(start+limit, total))]
+                    return self.reply({"Items": data, "TotalRecordCount": total, "StartIndex": start})
                 if loc.path == "/Items" and request.get("includeItemTypes") == ["Series"]:
                     start = int(request.get("startIndex", ["0"])[0])
                     limit = int(request.get("limit", ["12"])[0])
@@ -178,7 +197,7 @@ class Fixture(BaseHTTPRequestHandler):
                 releases=[dict(selection=f"part-{n}", release=f"Season {n} · 1080p", size_gb=3.0*n,
                                season_group=str(n), scope=f"Season {n}", seeders=7,
                                profile=dict(label="1080p", codec="H.264")) for n in (1, 2)])
-            if endpoint == "catalog" and params.get("q") == ["film"]:
+            if endpoint == "catalog" and params.get("q") in (["film"], ["show"]):
                 return self.reply({"movies": [self.title | {"id": "result", "title": "Film series"}]})
             if endpoint == "movie" and params.get("id") == ["result"]:
                 return self.reply(self.title | {"id": "result", "title": "Film series",

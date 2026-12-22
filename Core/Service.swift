@@ -1,6 +1,8 @@
 import Foundation
 import JellyfinAPI
 
+enum SearchKind: Sendable { case titles, episodes, all }
+
 struct LibraryPage: Sendable {
     let films: [Film]
     let total: Int?
@@ -98,7 +100,8 @@ actor Jelly {
         unwatched: Bool = false,
         rating: Double? = nil,
         grouped: Bool = false,
-        person: String? = nil
+        person: String? = nil,
+        matching: SearchKind = .all
     ) async throws -> LibraryPage {
         var q = Paths.GetItemsParameters()
         q.userID = profile.user
@@ -112,7 +115,11 @@ actor Jelly {
         q.includeItemTypes = shelf.types
         q.isFavorite = shelf == .favorites ? true : nil
         if !query.isEmpty { q.searchTerm = query
-            q.includeItemTypes = [.movie, .series, .episode, .boxSet]
+            switch matching {
+            case .titles: q.includeItemTypes = [.movie, .series, .boxSet]
+            case .episodes: q.includeItemTypes = [.episode]
+            case .all: q.includeItemTypes = [.movie, .series, .episode, .boxSet]
+            }
             q.sortBy = nil
             q.sortOrder = nil }
         if let genre { q.genres = [genre] }

@@ -210,6 +210,64 @@ final class DownloadsJourney: XCTestCase {
         #endif
     }
 
+    func testSearchSeparatesEpisodesAndKeepsBothSourcesInReach() throws {
+        #if targetEnvironment(simulator)
+        continueAfterFailure = false
+        app.launchEnvironment = ["FOYER_FIXTURE": "1"]
+        app.launch()
+        expectFocus(app.buttons["Tonight"])
+        remote.press(.right)
+        expectFocus(app.buttons["Find"])
+        remote.press(.select)
+        let search = app.textFields["find"]
+        expectFocus(search)
+        remote.press(.select)
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        app.typeText("show")
+        remote.press(.menu)
+        expectFocus(search)
+        let otherSource = app.buttons["find.title.result"]
+        XCTAssertTrue(otherSource.waitForExistence(timeout: 6))
+        XCTAssertLessThanOrEqual(otherSource.frame.maxY, app.frame.height - 44)
+        XCTAssertTrue(app.staticTexts["Episodes (132)"].waitForExistence(timeout: 4))
+        for i in 0..<5 {
+            remote.press(.down)
+            expectFocus(app.buttons["find.library.local\(i)"])
+        }
+        remote.press(.down)
+        expectFocus(app.buttons["find.allLocal"])
+        capture("Mixed large")
+        remote.press(.select)
+        expectFocus(app.buttons["find.library.local5"])
+        for _ in 0..<6 { remote.press(.up) }
+        expectFocus(search)
+        remote.press(.right)
+        remote.press(.right)
+        let menu = app.buttons["find.source"]
+        XCTAssertTrue(menu.hasFocus || menu.descendants(matching: .any)
+            .matching(NSPredicate(format: "hasFocus == YES")).firstMatch.exists)
+        remote.press(.select)
+        capture("Sources")
+        let episodes = app.cells.containing(.any, identifier: "Episodes (132)").firstMatch
+        XCTAssertTrue(episodes.waitForExistence(timeout: 4), app.debugDescription)
+        for _ in 0..<2 {
+            if episodes.hasFocus { break }
+            remote.press(.down)
+        }
+        expectFocus(episodes)
+        remote.press(.select)
+        let firstEpisode = app.buttons["find.library.episode0"]
+        XCTAssertTrue(firstEpisode.waitForExistence(timeout: 5))
+        remote.press(.down)
+        expectFocus(firstEpisode)
+        capture("Episode matches")
+        remote.press(.menu)
+        expectFocus(app.buttons["Find"])
+        #else
+        throw XCTSkip("Local TV fixture only")
+        #endif
+    }
+
     func testRetryAfterPageFailureIsVisibleAndEntersTheNewRow() throws {
         #if targetEnvironment(simulator)
         continueAfterFailure = false

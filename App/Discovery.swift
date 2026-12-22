@@ -5,6 +5,80 @@ struct FindCriteria: Equatable {
     let filters: [String: String]
 }
 
+// Jellyfin can return hundreds of episodes ahead of the first matching film.
+// Keep independent offsets so a title never competes with an episode for a place.
+@MainActor @Observable
+final class LibraryMatches {
+    let kind: SearchKind
+    private(set) var films = [Film]()
+    private(set) var total: Int?
+    private(set) var query: String?
+    private(set) var failure: String?
+    private(set) var loadingMore = false
+    private(set) var moreFailure: String?
+    private var offset = 0
+    private var generation = 0
+    private var limit = 60
+    // Jellyfin's search provider caps the candidate set at three times the
+    // requested limit before ranking. That count can be a lower bound.
+    private var capped: Bool { query?.isEmpty == false && total == limit * 3 }
+    var countLabel: String { String(total ?? films.count) + (capped ? "+" : "") }
+    var hasMore: Bool { (total ?? offset) > offset }
+
+    init(_ kind: SearchKind) { self.kind = kind }
+
+    func load(_ jelly: Jelly, term: String, browse: Bool = false) async {
+        guard term != query else { return }
+        generation += 1
+        let request = generation
+        query = nil
+        failure = nil
+        films = []
+        total = nil
+        offset = 0
+        limit = 60
+        loadingMore = false
+        moreFailure = nil
+        guard !term.isEmpty || browse else { query = term; return }
+        do {
+            if !term.isEmpty { try await Task.sleep(for: .milliseconds(210)) }
+            let page = try await jelly.libraryPage(.movies, query: term, limit: limit, matching: kind)
+            guard !Task.isCancelled, request == generation else { return }
+            films = page.films
+            offset = films.count
+            total = films.isEmpty ? 0 : page.total
+            query = term
+        } catch {
+            if !Task.isCancelled, request == generation { failure = explain(error) }
+        }
+    }
+
+    func next(_ jelly: Jelly) async -> String? {
+        guard !loadingMore, hasMore, let term = query else { return nil }
+        let request = generation
+        loadingMore = true
+        moreFailure = nil
+        defer { if request == generation { loadingMore = false } }
+        do {
+            // Widening changes the ranking, even on page one. Re-read the
+            // prefix and append unseen IDs without moving existing results.
+            let start = capped ? 0 : offset
+            let size = capped ? limit + 60 : limit
+            let page = try await jelly.libraryPage(.movies, query: term, offset: start, limit: size, matching: kind)
+            guard !Task.isCancelled, request == generation else { return nil }
+            let prior = films.count
+            films = (films + page.films).distinct
+            limit = size
+            offset = start + page.films.count
+            total = films.count == prior ? offset : page.total
+            return films.dropFirst(prior).first?.id
+        } catch {
+            if !Task.isCancelled, request == generation { moreFailure = explain(error) }
+            return nil
+        }
+    }
+}
+
 // Owned by the room, so leaving Find and coming back keeps the search and pages on this profile.
 @MainActor @Observable
 final class FindSession {
@@ -13,18 +87,20 @@ final class FindSession {
     var history = [String]()
     fileprivate var selection: FindTarget?
     fileprivate var scope: SearchScope = .all
-    var local = [Film]()
-    var localTotal: Int?
-    var localOffset = 0
-    var localMore = false
-    var localMoreFailure: String?
-    var hasMoreLocal: Bool { localTotal.map { $0 > localOffset } ?? false }
+    let titles = LibraryMatches(.titles)
+    let episodes = LibraryMatches(.episodes)
+    var matches: LibraryMatches {
+        if scope == .episodes || (scope == .all && !query.isEmpty && titles.query == query && titles.films.isEmpty) {
+            return episodes
+        }
+        return titles
+    }
+    var local: [Film] { matches.films }
+    var localKey: String? { matches.query }
     var page: CatalogPage?
     var previews = [String: CatalogTitle]()
-    var localFailure: String?
     var catalogFailure: String?
     var pageFailure: String?
-    var localKey: String?
     var pageKey: FindCriteria?
     var more = false
     var needsRefresh = false
@@ -42,7 +118,8 @@ final class FindSession {
     }
 
     func libraryMatch(_ title: CatalogTitle) -> Film? {
-        guard localKey == query else { return nil }
+        guard titles.query == query else { return nil }
+        let local = titles.films
         if let id = title.available?.id, let match = local.first(where: { $0.id == id }) { return match }
         guard let imdb = title.imdb, !imdb.isEmpty else { return nil }
         let matches = local.filter {
@@ -52,48 +129,10 @@ final class FindSession {
     }
 
     func loadLibrary(_ jelly: Jelly, linked: Bool) async {
-        let key = query
-        guard key != localKey else { return }
-        localKey = nil
-        localFailure = nil
-        local = []
-        localTotal = nil
-        localOffset = 0
-        localMore = false
-        localMoreFailure = nil
-        guard !key.isEmpty || !linked else { localKey = key; return }
-        do {
-            if !key.isEmpty { try await Task.sleep(for: .milliseconds(210)) }
-            let items = try await jelly.libraryPage(.movies, query: key, limit: 60)
-            guard !Task.isCancelled, key == query else { return }
-            local = items.films
-            localOffset = items.films.count
-            localTotal = items.films.isEmpty ? 0 : items.total
-            localKey = key
-        } catch {
-            if !Task.isCancelled, key == query { localFailure = explain(error) }
-        }
-    }
-
-    func loadMoreLocal(_ jelly: Jelly) async -> String? {
-        let key = query
-        guard !localMore, hasMoreLocal, localKey == key else { return nil }
-        let start = localOffset
-        localMore = true
-        localMoreFailure = nil
-        defer { if localKey == key { localMore = false } }
-        do {
-            let next = try await jelly.libraryPage(.movies, query: key, offset: start, limit: 60)
-            guard !Task.isCancelled, query == key, localKey == key, localOffset == start else { return nil }
-            let prior = local.count
-            local = (local + next.films).distinct
-            localOffset += next.films.count
-            localTotal = local.count == prior ? localOffset : next.total
-            return local.dropFirst(prior).first?.id
-        } catch {
-            if !Task.isCancelled && key == query { localMoreFailure = explain(error) }
-            return nil
-        }
+        let term = query
+        async let names: Void = titles.load(jelly, term: term, browse: !linked)
+        async let episodeMatches: Void = episodes.load(jelly, term: term)
+        _ = await (names, episodeMatches)
     }
 
     func loadCatalog(_ api: FileList) async {
@@ -157,12 +196,13 @@ final class FindSession {
 }
 
 private enum FindTarget: Hashable {
-    case search, library(String), title(String), more, moreLocal
+    case search, library(String), title(String), more, moreLocal, showAll
 }
 
 private enum SearchScope: String, CaseIterable {
-    case all = "All results"
+    case all = "All titles"
     case library = "Library"
+    case episodes = "Episodes"
     case fileList = "FileList"
 }
 
@@ -178,7 +218,11 @@ struct Discover: View {
     private var linked: Bool { room.privateTools }
     private var historyKey: String { "recent.search." + room.jelly.profile.id }
     private var showLocal: Bool { !linked || (!find.query.isEmpty && find.scope != .fileList) }
-    private var showFiles: Bool { linked && (find.scope != .library || find.query.isEmpty) }
+    private var showFiles: Bool { linked && (find.scope == .all || find.scope == .fileList || find.query.isEmpty) }
+    private var compactMatches: Bool {
+        showFiles && find.scope == .all && !find.query.isEmpty && find.local.count > 6 &&
+        !(find.pageKey == find.criteria && find.results.isEmpty) && find.catalogFailure == nil
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 15) {
@@ -204,7 +248,7 @@ struct Discover: View {
         }
         .onChange(of: find.filters) { _, _ in
             find.selection = nil
-            if find.scope == .library { find.scope = .all }
+            if !showFiles { find.scope = .all }
         }
         .onChange(of: sectionEntry) { _, _ in focus = .search }
         .onChange(of: focus) { _, target in
@@ -242,37 +286,47 @@ struct Discover: View {
                     }
                 }.buttonStyle(TheatreGlassButtonStyle())
             }
-            if linked {
-                if !find.query.isEmpty {
-                    Menu {
-                        ForEach(SearchScope.allCases, id: \.self) { source in
-                            Button {
-                                find.scope = source
-                                find.selection = nil
-                                focus = .search
-                            } label: {
-                                if source == find.scope { Label(scopeName(source), systemImage: "checkmark") }
-                                else { Text(scopeName(source)) }
-                            }
+            if !find.query.isEmpty {
+                Menu {
+                    ForEach(linked ? SearchScope.allCases : [.all, .episodes], id: \.self) { source in
+                        Button {
+                            find.scope = source
+                            find.selection = nil
+                            focus = .search
+                        } label: {
+                            if source == find.scope { Label(scopeName(source), systemImage: "checkmark") }
+                            else { Text(scopeName(source)) }
                         }
-                    } label: {
-                        Label(find.scope.rawValue, systemImage: "chevron.up.chevron.down")
-                    }.buttonStyle(TheatreGlassButtonStyle()).accessibilityIdentifier("find.source")
-                }
-                FindFilters(filters: $model.filters)
+                    }
+                } label: {
+                    Label(find.scope.rawValue, systemImage: "chevron.up.chevron.down")
+                }.buttonStyle(TheatreGlassButtonStyle()).accessibilityIdentifier("find.source")
             }
+            if showFiles { FindFilters(filters: $model.filters) }
             if !room.restricted && room.desk.connected {
                 Button("Request via Seerr") { remember(); requests = true }
                     .buttonStyle(TheatreGlassButtonStyle())
             }
         }
         .frame(maxWidth: .infinity, minHeight: 81, alignment: .leading).padding(.horizontal, 15).focusSection()
+        .onMoveCommand { heading in
+            guard heading == .down else { return }
+            // Controls over the non-interactive preview need a route into the list.
+            if showLocal, find.localKey == find.query, let first = find.local.first {
+                focus = .library(first.id)
+            } else if showFiles, find.pageKey == find.criteria, let first = find.results.first {
+                focus = .title(first.id)
+            }
+        }
     }
 
     private func scopeName(_ source: SearchScope) -> String {
         switch source {
         case .all: return source.rawValue
-        case .library: return find.localKey == find.query ? "Library (\(find.localTotal ?? find.local.count))" : source.rawValue
+        case .library, .episodes:
+            let group = source == .library ? find.titles : find.episodes
+            guard group.query == find.query else { return source.rawValue }
+            return "\(source.rawValue) (\(group.countLabel))"
         case .fileList: return find.pageKey == find.criteria ? "FileList (\(find.results.count)\(find.page?.next_cursor == nil ? "" : "+"))" : source.rawValue
         }
     }
@@ -284,7 +338,10 @@ struct Discover: View {
                     if find.query.isEmpty {
                         Text(find.filters.isEmpty ? "New on FileList" : "FileList").font(.system(size: 31, weight: .semibold))
                     } else {
-                        if showLocal { Text(scopeName(.library)) }
+                        if showLocal && find.matches === find.titles { Text(scopeName(.library)) }
+                        if showLocal && (find.matches === find.episodes || (find.scope == .all && !find.episodes.films.isEmpty)) {
+                            Text(scopeName(.episodes))
+                        }
                         if showFiles { Text(scopeName(.fileList)) }
                     }
                     if !find.filters.isEmpty && showFiles {
@@ -301,10 +358,11 @@ struct Discover: View {
                         LazyVStack(alignment: .leading, spacing: 9) {
                             if showLocal {
                                 if find.localKey == find.query {
-                                    ForEach(find.local) { film in
+                                    ForEach(find.local.prefix(compactMatches ? 5 : find.local.count)) { film in
                                         localRow(film).id(FindTarget.library(film.id))
                                     }
-                                    moreLocal(reader)
+                                    if compactMatches { expandLibrary(reader) }
+                                    else { moreLocal(reader) }
                                 } else { localStatus }
                             }
                             if showFiles {
@@ -361,7 +419,7 @@ struct Discover: View {
             FindInspector(session: find, local: showLocal, files: showFiles)
                 .frame(width: 710, alignment: .leading)
                 .frame(maxHeight: .infinity, alignment: .center)
-        }
+        }.focusSection()
     }
 
     private func restoreFocus(_ reader: ScrollViewProxy) {
@@ -373,9 +431,9 @@ struct Discover: View {
     }
 
     @ViewBuilder private var localStatus: some View {
-        if let message = find.localFailure {
+        if let message = find.matches.failure {
             Text(message).font(.caption)
-            Button("Retry library") { Task { await find.loadLibrary(room.jelly, linked: linked) } }
+            Button("Retry library") { Task { await find.matches.load(room.jelly, term: find.query, browse: !linked) } }
                 .buttonStyle(TheatreGlassButtonStyle())
         } else { ProgressView("Searching library…").font(.caption) }
     }
@@ -396,12 +454,33 @@ struct Discover: View {
         }.buttonStyle(TheatreGlassButtonStyle()).padding(.top, 40)
     }
 
+    private func expandLibrary(_ reader: ScrollViewProxy) -> some View {
+        let group = find.matches
+        let label = group === find.episodes ? "episodes" : "library titles"
+        return Button {
+            guard group.films.count > 5 else { return }
+            let next = FindTarget.library(group.films[5].id)
+            find.scope = group === find.episodes ? .episodes : .library
+            Task { @MainActor in
+                await Task.yield()
+                reader.scrollTo(next)
+                focus = next
+            }
+        } label: {
+            FindLine(title: "See all \(group.countLabel) \(label)", detail: "",
+                     trailing: "", symbol: "chevron.right")
+        }
+        .buttonStyle(FindLineStyle()).focused($focus, equals: .showAll)
+        .accessibilityIdentifier("find.allLocal")
+    }
+
     @ViewBuilder private func moreLocal(_ reader: ScrollViewProxy) -> some View {
-        if find.hasMoreLocal {
-            if let error = find.localMoreFailure { Text(error).font(.caption).foregroundStyle(Color.amber) }
-            Button(find.localMore ? "Loading…" : "More from your library") {
+        if find.matches.hasMore {
+            if let error = find.matches.moreFailure { Text(error).font(.caption).foregroundStyle(Color.amber) }
+            Button(find.matches.loadingMore ? "Loading…" : "More from your library") {
+                let group = find.matches
                 Task {
-                    if let id = await find.loadMoreLocal(room.jelly), focus == .moreLocal {
+                    if let id = await group.next(room.jelly), find.matches === group, focus == .moreLocal {
                         let target = FindTarget.library(id)
                         reader.scrollTo(target)
                         await Task.yield()
@@ -491,8 +570,11 @@ private struct FindLine: View {
                 }
             }
             Spacer(minLength: 0)
-            Label(trailing, systemImage: symbol).font(.system(size: 23, weight: .medium))
-                .monospacedDigit().fixedSize()
+            if trailing.isEmpty { Image(systemName: symbol).font(.system(size: 23, weight: .medium)) }
+            else {
+                Label(trailing, systemImage: symbol).font(.system(size: 23, weight: .medium))
+                    .monospacedDigit().fixedSize()
+            }
         }
         .padding(.horizontal, 24)
         .frame(maxWidth: .infinity, minHeight: 91, maxHeight: 91, alignment: .leading)
@@ -786,7 +868,7 @@ private struct DownloadRow: View {
                         }
                         Image(systemName: complete ? (job.watch != nil ? "checkmark.circle.fill" : "clock") : "arrow.down")
                             .font(.system(size: complete ? 52 : 30, weight: .semibold))
-                    }.frame(width: 65, height: 65).frame(width: 92, height: 108)
+                    }.frame(width: 65, height: 65).frame(width: 191, height: 108)
                 }
             }
             .accessibilityHidden(true)

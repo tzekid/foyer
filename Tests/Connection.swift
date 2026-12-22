@@ -532,6 +532,29 @@ final class Connection: XCTestCase {
         #endif
     }
 
+    func testSearchPastTheServerRankingLimit() async throws {
+        #if targetEnvironment(simulator)
+        let profile = Account(server: URL(string: "http://127.0.0.1:18887")!, serverID: "test",
+                              user: "viewer", name: "Home", token: "downloads", device: "simulator")
+        let api = Jelly(profile)
+        let matches = LibraryMatches(.episodes)
+        await matches.load(api, term: "broad")
+        XCTAssertEqual(matches.countLabel, "180+")
+        let original = matches.films.map(\.id)
+        for _ in 0..<4 where matches.hasMore {
+            let firstNew = await matches.next(api)
+            XCTAssertNotNil(firstNew)
+            XCTAssertEqual(Array(matches.films.prefix(original.count)).map(\.id), original)
+        }
+        XCTAssertFalse(matches.hasMore)
+        XCTAssertEqual(matches.films.count, 324)
+        XCTAssertEqual(Set(matches.films.map(\.id)), Set((0..<324).map { "ep\($0)" }))
+        XCTAssertEqual(matches.countLabel, "324")
+        #else
+        throw XCTSkip("Local search fixture only")
+        #endif
+    }
+
     func testDiscoveryAndSpace() async throws {
         #if targetEnvironment(simulator)
             let url = URL(string: "http://127.0.0.1:18887")!
