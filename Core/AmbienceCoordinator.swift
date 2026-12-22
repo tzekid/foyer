@@ -39,13 +39,13 @@ final class AmbienceCoordinator {
     let theme: AmbienceThemeController
 
     private let defaults: UserDefaults
-    private var idleTracker: AmbienceIdleTracker
+    @ObservationIgnored private var idleTracker: AmbienceIdleTracker
     private let nowProvider: @Sendable () -> Date
 
-    private var isSceneActive: Bool = true
-    private var isPlaybackOverlayPresented: Bool = false
-    private var isPreparingPlayback: Bool = false
-    private var isGroupSessionActive: Bool = false
+    @ObservationIgnored private var isSceneActive: Bool = true
+    @ObservationIgnored private var isPlaybackOverlayPresented: Bool = false
+    @ObservationIgnored private var isPreparingPlayback: Bool = false
+    @ObservationIgnored private var isGroupSessionActive: Bool = false
 
     private var isPreviewWall: Bool {
         if case .wallPresented(_, let preview) = idleTracker.state { return preview }
@@ -269,7 +269,9 @@ final class AmbienceCoordinator {
     // MARK: - Private Helpers
 
     private func applyWallPresentation(_ presented: Bool) {
-        wallPresented = presented
+        if wallPresented != presented {
+            wallPresented = presented
+        }
         theme.setWallActive(presented)
         setIdleTimerDisabled(presented)
     }

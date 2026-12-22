@@ -1,18 +1,24 @@
 import SwiftUI
 import UIKit
 
+/// Non-observed focus memory so moving through hundreds of episodes never invalidates `TitlePage.body`.
+@MainActor
+final class EpisodeFocusMemory {
+    var id: String?
+}
+
 /// Diffable, focus-stable 16:9 visual episode list for long seasons (up to hundreds of episodes).
-/// Preserves exact focus identity across metadata refreshes and instant Play/Pause launch.
+/// Preserves exact focus identity across metadata refreshes, prefetches episode stills, and supports Play/Pause launch.
 struct EpisodeList: UIViewControllerRepresentable {
     var rows: [Film]
     let room: Room
-    @Binding var focused: String?
+    let memory: EpisodeFocusMemory
     @Binding var request: String?
 
     func makeUIViewController(context: Context) -> Reel { Reel() }
 
     func updateUIViewController(_ controller: Reel, context: Context) {
-        controller.update(rows, anchor: focused, room: room, save: { focused = $0 })
+        controller.update(rows, anchor: memory.id, room: room, save: { [memory] in memory.id = $0 })
         if let id = request {
             Task { @MainActor in
                 guard request == id else { return }
@@ -22,7 +28,9 @@ struct EpisodeList: UIViewControllerRepresentable {
         }
     }
 
-    final class Reel: UICollectionViewController {
+    final class Reel: UICollectionViewController, UICollectionViewDataSourcePrefetching {
+        private static let stillPixelWidth = 420
+
         var data: UICollectionViewDiffableDataSource<Int, String>!
         var lookup = [String: Film]()
         var anchor: String?
@@ -47,12 +55,14 @@ struct EpisodeList: UIViewControllerRepresentable {
             super.viewDidLoad()
             collectionView.backgroundColor = .clear
             collectionView.remembersLastFocusedIndexPath = true
+            collectionView.contentInsetAdjustmentBehavior = .never
             collectionView.clipsToBounds = false
+            collectionView.prefetchDataSource = self
 
             let cellReg = UICollectionView.CellRegistration<EpisodeCardCell, String> { [weak self] cell, _, id in
                 cell.accessibilityIdentifier = "episode." + id
                 guard let self, let movie = self.lookup[id], let jelly = self.room?.jelly else { return }
-                cell.configure(with: movie, jelly: jelly)
+                cell.configure(with: movie, jelly: jelly, pixelWidth: Self.stillPixelWidth)
             }
 
             data = UICollectionViewDiffableDataSource<Int, String>(collectionView: collectionView) { view, index, id in
@@ -75,7 +85,10 @@ struct EpisodeList: UIViewControllerRepresentable {
             var snapshot = NSDiffableDataSourceSnapshot<Int, String>()
             snapshot.appendSections([0])
             snapshot.appendItems(new)
-            snapshot.reconfigureItems(new.filter { lookup[$0] != nil && lookup[$0] != values[$0] })
+            let changed = new.filter { lookup[$0] != nil && lookup[$0] != values[$0] }
+            if !changed.isEmpty {
+                snapshot.reconfigureItems(changed)
+            }
             lookup = values
             generation += 1
             let update = generation
@@ -98,9 +111,11 @@ struct EpisodeList: UIViewControllerRepresentable {
             save?(id)
             collectionView.scrollToItem(at: idx, at: .centeredVertically, animated: false)
             collectionView.layoutIfNeeded()
-            if let cell = collectionView.cellForItem(at: idx) {
-                UIFocusSystem.focusSystem(for: collectionView)?.requestFocusUpdate(to: cell)
-                UIFocusSystem.focusSystem(for: collectionView)?.updateFocusIfNeeded()
+            if let system = UIFocusSystem.focusSystem(for: collectionView) {
+                system.requestFocusUpdate(to: collectionView)
+                system.updateFocusIfNeeded()
+            } else {
+                setNeedsFocusUpdate()
             }
         }
 
@@ -133,6 +148,33 @@ struct EpisodeList: UIViewControllerRepresentable {
             }
             super.pressesBegan(presses, with: event)
         }
+
+        // MARK: - Prefetching
+
+        private func artworkRequests(for indexPaths: [IndexPath]) -> [Artwork.Request] {
+            guard let jelly = room?.jelly else { return [] }
+            return indexPaths.compactMap { idx in
+                guard let id = data.itemIdentifier(for: idx),
+                      let film = lookup[id],
+                      let url = EpisodeCardCell.artworkURL(for: film, jelly: jelly, pixelWidth: Self.stillPixelWidth)
+                else { return nil }
+                return Artwork.Request(url: url, maxWidth: Self.stillPixelWidth)
+            }
+        }
+
+        func collectionView(_ collectionView: UICollectionView, prefetchItemsAt indexPaths: [IndexPath]) {
+            guard let profile = room?.jelly.profile else { return }
+            let requests = artworkRequests(for: indexPaths)
+            guard !requests.isEmpty else { return }
+            Task { await Artwork.shared.prefetch(requests, profile: profile) }
+        }
+
+        func collectionView(_ collectionView: UICollectionView, cancelPrefetchingForItemsAt indexPaths: [IndexPath]) {
+            guard let profile = room?.jelly.profile else { return }
+            let requests = artworkRequests(for: indexPaths)
+            guard !requests.isEmpty else { return }
+            Task { await Artwork.shared.cancelPrefetch(requests, profile: profile) }
+        }
     }
 }
 
@@ -154,7 +196,29 @@ private final class EpisodeCardCell: UICollectionViewCell {
     private let synopsisLabel = UILabel()
 
     private var currentItemID: String?
+    private var currentURL: URL?
     private var imageTask: Task<Void, Never>?
+
+    static func artworkURL(for film: Film, jelly: Jelly, pixelWidth: Int) -> URL? {
+        let artID = film.stillID ?? film.thumbID ?? film.backdropID ?? film.art
+        guard let artID else { return nil }
+        let artType: String
+        let tagKey: String
+        if film.stillID != nil {
+            artType = "Primary"
+            tagKey = "Still"
+        } else if film.thumbID != nil {
+            artType = "Thumb"
+            tagKey = "Thumb"
+        } else if film.backdropID != nil {
+            artType = "Backdrop"
+            tagKey = "Backdrop"
+        } else {
+            artType = film.poster ? "Primary" : "Backdrop"
+            tagKey = artType
+        }
+        return jelly.image(artID, type: artType, width: pixelWidth, tag: film.artTags[tagKey])
+    }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -169,15 +233,16 @@ private final class EpisodeCardCell: UICollectionViewCell {
         imageTask?.cancel()
         imageTask = nil
         currentItemID = nil
+        currentURL = nil
         stillView.image = nil
         episodeBadge.text = nil
         episodeBadge.isHidden = true
+        episodeNumber.isHidden = false
         watchedBadge.isHidden = true
         progressTrack.isHidden = true
     }
 
-    func configure(with film: Film, jelly: Jelly) {
-        currentItemID = film.id
+    func configure(with film: Film, jelly: Jelly, pixelWidth: Int) {
         titleLabel.text = film.name
         let duration = film.duration > 0 ? minutes(film.duration) : nil
         let remaining = film.progress == nil ? nil : minutes(film.duration - film.position) + " left"
@@ -185,13 +250,19 @@ private final class EpisodeCardCell: UICollectionViewCell {
         metaLabel.text = facts.joined(separator: "   ·   ")
         metaLabel.isHidden = facts.isEmpty
         episodeNumber.text = film.episode
-        episodeNumber.isHidden = false
         synopsisLabel.text = film.synopsis
         synopsisLabel.isHidden = film.synopsis.isEmpty
 
         episodeBadge.text = film.episode.map { "  " + $0 + "  " }
-        episodeBadge.isHidden = true
         watchedBadge.isHidden = !film.watched
+
+        accessibilityLabel = [
+            film.episode,
+            film.name,
+            remaining ?? duration,
+            film.watched ? "Watched" : nil
+        ].compactMap { $0 }.joined(separator: ", ")
+        accessibilityHint = "Select for details. Play Pause starts playback."
 
         if film.duration > 0, film.position > 0 {
             let ratio = CGFloat(min(1, max(0, film.position / film.duration)))
@@ -203,24 +274,45 @@ private final class EpisodeCardCell: UICollectionViewCell {
             progressTrack.isHidden = true
         }
 
+        let url = Self.artworkURL(for: film, jelly: jelly, pixelWidth: pixelWidth)
+        if currentItemID == film.id && currentURL == url && stillView.image != nil {
+            episodeNumber.isHidden = true
+            episodeBadge.isHidden = (film.episode == nil)
+            return
+        }
+
         imageTask?.cancel()
+        imageTask = nil
+        currentItemID = film.id
+        currentURL = url
+
+        guard let url else {
+            stillView.image = nil
+            episodeNumber.isHidden = false
+            episodeBadge.isHidden = true
+            return
+        }
+
+        if let cached = Artwork.shared.cached(url, profile: jelly.profile, maxWidth: pixelWidth) {
+            stillView.image = cached
+            episodeNumber.isHidden = true
+            episodeBadge.isHidden = (film.episode == nil)
+            return
+        }
+
         stillView.image = nil
-
-        let artID = film.stillID ?? film.thumbID ?? film.backdropID ?? film.art
-        let artType: String = if film.stillID != nil { "Primary" }
-        else if film.thumbID != nil { "Thumb" }
-        else if film.backdropID != nil { "Backdrop" }
-        else { film.poster ? "Primary" : "Backdrop" }
-
-        guard let artID else { return }
+        episodeNumber.isHidden = false
+        episodeBadge.isHidden = true
         let expectedID = film.id
-        let url = jelly.image(artID, type: artType, width: 420)
+        let profile = jelly.profile
+        let hasEpisodeTag = film.episode != nil
+
         imageTask = Task { @MainActor [weak self] in
-            let image = await Artwork.shared.fetch(url, profile: jelly.profile, maxWidth: 420)
-            guard let self, !Task.isCancelled, self.currentItemID == expectedID else { return }
+            let image = await Artwork.shared.fetch(url, profile: profile, maxWidth: pixelWidth)
+            guard let self, !Task.isCancelled, self.currentItemID == expectedID, self.currentURL == url else { return }
             self.stillView.image = image
             self.episodeNumber.isHidden = image != nil
-            self.episodeBadge.isHidden = image == nil || film.episode == nil
+            self.episodeBadge.isHidden = image == nil || !hasEpisodeTag
         }
     }
 
@@ -232,6 +324,7 @@ private final class EpisodeCardCell: UICollectionViewCell {
     }
 
     private func applyFocusAppearance(focused: Bool) {
+        let reduceMotion = UIAccessibility.isReduceMotionEnabled
         cardView.backgroundColor = focused
             ? UIColor(Color.linen)
             : UIColor(TheatreTheme.surface).withAlphaComponent(0.78)
@@ -239,7 +332,7 @@ private final class EpisodeCardCell: UICollectionViewCell {
             ? UIColor.clear.cgColor
             : UIColor.white.withAlphaComponent(0.10).cgColor
         cardView.layer.borderWidth = focused ? 0 : 1
-        cardView.transform = focused ? CGAffineTransform(scaleX: 1.022, y: 1.022) : .identity
+        cardView.transform = (!reduceMotion && focused) ? CGAffineTransform(scaleX: 1.022, y: 1.022) : .identity
         cardView.layer.shadowColor = UIColor.black.cgColor
         cardView.layer.shadowOpacity = focused ? 0.50 : 0.0
         cardView.layer.shadowRadius = focused ? 22 : 0

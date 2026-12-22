@@ -12,19 +12,39 @@ struct FoyerImage: View {
 
     var body: some View {
         let address = id.map { jelly.image($0, type: type, width: width, tag: tag) }
-        GeometryReader { geo in
-            if let bitmap, loaded == address {
-                Image(uiImage: bitmap).resizable().scaledToFill()
-                    .frame(width: geo.size.width, height: geo.size.height).clipped()
+        let cached = address.flatMap { Artwork.shared.cached($0, profile: jelly.profile, maxWidth: width) }
+        let displayed = (loaded == address ? bitmap : nil) ?? cached
+
+        Color.clear
+            .overlay {
+                if let displayed {
+                    Image(uiImage: displayed)
+                        .resizable()
+                        .scaledToFill()
+                }
             }
-        }.accessibilityHidden(true)
-        .task(id: address) {
-            guard let address else { loaded = nil; bitmap = nil; return }
-            let image = await Artwork.shared.fetch(address, profile: jelly.profile, maxWidth: width)
-            guard !Task.isCancelled else { return }
-            bitmap = image
-            loaded = address
-        }
+            .clipped()
+            .accessibilityHidden(true)
+            .task(id: address) {
+                guard let address else {
+                    if bitmap != nil || loaded != nil {
+                        loaded = nil
+                        bitmap = nil
+                    }
+                    return
+                }
+                if let hit = Artwork.shared.cached(address, profile: jelly.profile, maxWidth: width) {
+                    if loaded != address || bitmap !== hit {
+                        bitmap = hit
+                        loaded = address
+                    }
+                    return
+                }
+                let image = await Artwork.shared.fetch(address, profile: jelly.profile, maxWidth: width)
+                guard !Task.isCancelled else { return }
+                bitmap = image
+                loaded = address
+            }
     }
 }
 
@@ -38,9 +58,12 @@ struct FilmTitle: View {
     var body: some View {
         let pixels = Int(width * 1.6)
         let url = film.logoID.map { jelly.image($0, type: "Logo", width: pixels, tag: film.artTags["Logo"]) }
+        let cached = url.flatMap { Artwork.shared.cached($0, profile: jelly.profile, maxWidth: pixels) }
+        let displayed = (loaded == url ? logo : nil) ?? cached
+
         Group {
-            if let logo, loaded == url {
-                Image(uiImage: logo).resizable().scaledToFit()
+            if let displayed {
+                Image(uiImage: displayed).resizable().scaledToFit()
                     .shadow(color: .black.opacity(0.55), radius: 8, y: 3)
             } else {
                 Text(film.title)
@@ -51,7 +74,20 @@ struct FilmTitle: View {
         }.frame(width: width, height: height, alignment: .bottomLeading)
         .accessibilityElement(children: .ignore).accessibilityLabel(film.title)
         .task(id: url) {
-            guard let url else { logo = nil; loaded = nil; return }
+            guard let url else {
+                if logo != nil || loaded != nil {
+                    logo = nil
+                    loaded = nil
+                }
+                return
+            }
+            if let hit = Artwork.shared.cached(url, profile: jelly.profile, maxWidth: pixels) {
+                if loaded != url || logo !== hit {
+                    logo = hit
+                    loaded = url
+                }
+                return
+            }
             let image = await Artwork.shared.fetch(url, profile: jelly.profile, maxWidth: pixels)
             guard !Task.isCancelled else { return }
             logo = image
@@ -103,12 +139,16 @@ struct PosterCell: View {
 struct WatchLine: View {
     let progress: Double
     var body: some View {
-        GeometryReader { geo in
-            Capsule().fill(.white.opacity(0.28))
-                .overlay(alignment: .leading) {
-                    Capsule().fill(Color.amber).frame(width: geo.size.width * min(1, max(0, progress)))
-                }
-        }.frame(height: 6).accessibilityHidden(true)
+        let clamped = min(1, max(0, progress))
+        Capsule()
+            .fill(.white.opacity(0.28))
+            .overlay {
+                Color.amber
+                    .scaleEffect(x: clamped, y: 1, anchor: .leading)
+            }
+            .clipShape(Capsule())
+            .frame(height: 6)
+            .accessibilityHidden(true)
     }
 }
 

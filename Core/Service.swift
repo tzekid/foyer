@@ -1,6 +1,11 @@
 import Foundation
 import JellyfinAPI
 
+struct LibraryPage: Sendable {
+    let films: [Film]
+    let total: Int?
+}
+
 struct TonightLineup: Sendable {
     var films: [Film] = []
     var labels: [String:String] = [:]
@@ -82,7 +87,7 @@ actor Jelly {
         return list(try await client.send(Paths.getItems(parameters: q)).value)
     }
 
-    func library(
+    func libraryPage(
         _ shelf: Shelf,
         order: Ordering = .latest,
         query: String = "",
@@ -94,7 +99,7 @@ actor Jelly {
         rating: Double? = nil,
         grouped: Bool = false,
         person: String? = nil
-    ) async throws -> [Film] {
+    ) async throws -> LibraryPage {
         var q = Paths.GetItemsParameters()
         q.userID = profile.user
         q.isRecursive = true
@@ -118,7 +123,36 @@ actor Jelly {
             q.includeItemTypes = [.movie, .series] }
         if grouped && shelf == .movies { q.isCollapseBoxSetItems = true
             q.includeItemTypes = [.movie, .boxSet] }
-        return list(try await client.send(Paths.getItems(parameters: q)).value)
+        let response = try await client.send(Paths.getItems(parameters: q)).value
+        return LibraryPage(films: list(response), total: response.totalRecordCount)
+    }
+
+    func library(
+        _ shelf: Shelf,
+        order: Ordering = .latest,
+        query: String = "",
+        offset: Int = 0,
+        limit: Int = 80,
+        genre: String? = nil,
+        year: Int? = nil,
+        unwatched: Bool = false,
+        rating: Double? = nil,
+        grouped: Bool = false,
+        person: String? = nil
+    ) async throws -> [Film] {
+        try await libraryPage(
+            shelf,
+            order: order,
+            query: query,
+            offset: offset,
+            limit: limit,
+            genre: genre,
+            year: year,
+            unwatched: unwatched,
+            rating: rating,
+            grouped: grouped,
+            person: person
+        ).films
     }
 
     func genres(_ shelf: Shelf) async throws -> [String] {

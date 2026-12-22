@@ -1,5 +1,27 @@
 import SwiftUI
 
+@MainActor
+private final class ShelfCountCache {
+    static let shared = ShelfCountCache()
+    private var profileID: String?
+    private var revision: Int = -1
+    private var totals: [Shelf: Int] = [:]
+
+    func total(for shelf: Shelf, profileID: String, revision: Int) -> Int? {
+        guard self.profileID == profileID, self.revision == revision else { return nil }
+        return totals[shelf]
+    }
+
+    func store(_ total: Int, for shelf: Shelf, profileID: String, revision: Int) {
+        if self.profileID != profileID || self.revision != revision {
+            self.profileID = profileID
+            self.revision = revision
+            totals.removeAll()
+        }
+        totals[shelf] = total
+    }
+}
+
 struct LibraryShelves: View {
     @Environment(Room.self) private var room
     @Environment(\.sectionStep) private var step
@@ -8,12 +30,12 @@ struct LibraryShelves: View {
 
     var body: some View {
         ScrollView {
-            VStack(spacing: 26) {
+            VStack(spacing: 18) {
                 ForEach(Shelf.allCases) { shelf in
                     Button { room.path.append(shelf) } label: {
                         ShelfPreview(shelf: shelf)
                     }
-                    .buttonStyle(ArtFocus(radius: 24))
+                    .buttonStyle(ArtFocus(radius: 22))
                     .accessibilityLabel(shelf.rawValue)
                     .focused($selected, equals: shelf)
                     .onMoveCommand { heading in
@@ -21,7 +43,7 @@ struct LibraryShelves: View {
                         if heading == .right { step(1) }
                     }
                 }
-            }.padding(.horizontal, 48).padding(.vertical, 22)
+            }.padding(.horizontal, 48).padding(.vertical, 16)
         }
         .scrollIndicators(.hidden)
         .focusSection()
@@ -31,11 +53,24 @@ struct LibraryShelves: View {
 }
 
 private struct ShelfPreview: View {
+    private static let previewLimit = 9
+
     @Environment(Room.self) private var room
     let shelf: Shelf
     @State private var loaded = false
     @State private var failed = false
+    @State private var totalCount: Int?
+
+    private var cachedTotal: Int? {
+        totalCount ?? ShelfCountCache.shared.total(
+            for: shelf,
+            profileID: room.jelly.profile.id,
+            revision: room.revision
+        )
+    }
+
     private var films: [Film] { room.home.snapshots[shelf] ?? [] }
+    private var isCompactEmpty: Bool { films.isEmpty && (loaded || cachedTotal == 0) }
     private var symbol: String {
         switch shelf {
         case .movies: "film"
@@ -46,40 +81,119 @@ private struct ShelfPreview: View {
         }
     }
 
+    private var countLabel: String? {
+        guard let count = cachedTotal else { return nil }
+        if count == 0 { return "Empty" }
+        let unit: String = switch shelf {
+        case .movies: count == 1 ? "movie" : "movies"
+        case .shows: "series"
+        case .favorites: count == 1 ? "favorite" : "favorites"
+        case .collections: count == 1 ? "collection" : "collections"
+        case .playlists: count == 1 ? "playlist" : "playlists"
+        }
+        return "\(count) \(unit)"
+    }
+
     var body: some View {
-        HStack(spacing: 20) {
-            VStack(alignment: .leading, spacing: 16) {
-                Image(systemName: symbol).font(.system(size: 36)).foregroundStyle(Color.amber)
-                Text(shelf.rawValue).font(.system(size: 42, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.82)
-                if films.isEmpty && loaded {
-                    Text(failed ? "Try again" : "Empty").font(.caption).foregroundStyle(.secondary)
+        HStack(spacing: 18) {
+            if isCompactEmpty {
+                HStack(spacing: 16) {
+                    Image(systemName: symbol)
+                        .font(.system(size: 28, weight: .medium))
+                        .foregroundStyle(Color.amber.opacity(0.88))
+                        .frame(width: 36)
+                    Text(shelf.rawValue)
+                        .font(.system(size: 32, weight: .semibold))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.84)
                 }
-            }.frame(width: 280, alignment: .leading).padding(.leading, 32)
-            if films.isEmpty && !loaded { ProgressView() }
-            ForEach(films.prefix(8)) { film in
-                PosterTile(film: film, jelly: room.jelly, width: 130)
+                .frame(width: 268, alignment: .leading)
+                .padding(.leading, 32)
+
+                Text(failed ? "Try again" : "Empty")
+                    .font(.system(size: 23, weight: .medium))
+                    .foregroundStyle(failed ? Color.amber : TheatreTheme.secondaryText)
+            } else {
+                VStack(alignment: .leading, spacing: 10) {
+                    Image(systemName: symbol)
+                        .font(.system(size: 32))
+                        .foregroundStyle(Color.amber)
+                    Text(shelf.rawValue)
+                        .font(.system(size: 38, weight: .semibold))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.82)
+                    if let countLabel {
+                        Text(countLabel)
+                            .font(.system(size: 22, weight: .medium))
+                            .foregroundStyle(TheatreTheme.secondaryText)
+                            .monospacedDigit()
+                    } else if films.isEmpty && !loaded {
+                        Text("Loading…")
+                            .font(.system(size: 21))
+                            .foregroundStyle(TheatreTheme.mutedText)
+                    }
+                }
+                .frame(width: 268, alignment: .leading)
+                .padding(.leading, 32)
+
+                if films.isEmpty && !loaded {
+                    ProgressView()
+                } else {
+                    HStack(spacing: 16) {
+                        ForEach(films.prefix(Self.previewLimit)) { film in
+                            PosterTile(film: film, jelly: room.jelly, width: 106)
+                        }
+                    }
+                }
             }
             Spacer(minLength: 0)
-            Image(systemName: "chevron.right").font(.system(size: 26, weight: .semibold)).padding(.trailing, 28)
-        }.frame(maxWidth: .infinity, minHeight: 229, alignment: .leading)
-            .foregroundStyle(Color.linen)
-            .background(TheatreTheme.surface, in: RoundedRectangle(cornerRadius: 24))
-            .task(id: room.revision) {
-                do {
-                    try await Task.sleep(for: .milliseconds(210))
-                    let rows = try await room.jelly.library(shelf, limit: 8)
-                    try Task.checkCancellation()
-                    room.home.snapshots[shelf] = rows
-                    failed = false
-                } catch { if Task.isCancelled { return }; failed = true }
-                loaded = true
+            Image(systemName: "chevron.right")
+                .font(.system(size: 24, weight: .semibold))
+                .foregroundStyle(Color.linen.opacity(isCompactEmpty ? 0.62 : 0.85))
+                .padding(.trailing, 28)
+        }
+        .frame(maxWidth: .infinity, minHeight: isCompactEmpty ? 88 : 192, alignment: .leading)
+        .foregroundStyle(Color.linen)
+        .background(
+            isCompactEmpty ? TheatreTheme.surface.opacity(0.66) : TheatreTheme.surface,
+            in: RoundedRectangle(cornerRadius: 22, style: .continuous)
+        )
+        .accessibilityValue(countLabel ?? "")
+        .task(id: room.revision) {
+            if let cached = ShelfCountCache.shared.total(
+                for: shelf,
+                profileID: room.jelly.profile.id,
+                revision: room.revision
+            ) {
+                totalCount = cached
             }
+            do {
+                try await Task.sleep(for: .milliseconds(films.isEmpty ? 90 : 160))
+                let page = try await room.jelly.libraryPage(shelf, limit: Self.previewLimit)
+                try Task.checkCancellation()
+                room.home.snapshots[shelf] = page.films
+                let total = page.total ?? page.films.count
+                totalCount = total
+                ShelfCountCache.shared.store(
+                    total,
+                    for: shelf,
+                    profileID: room.jelly.profile.id,
+                    revision: room.revision
+                )
+                failed = false
+            } catch {
+                if Task.isCancelled { return }
+                failed = true
+            }
+            loaded = true
+        }
     }
 }
 
 struct LibraryGrid: View {
     @Environment(Room.self) private var room
     let shelf: Shelf
+
     @State private var order = Ordering.latest
     @State private var onlyNew = false
     @State private var grouped = false
@@ -88,17 +202,37 @@ struct LibraryGrid: View {
     @State private var decade: Int?
     @State private var minimum: Double?
     @State private var films: [Film] = []
+    @State private var totalCount: Int?
     @State private var failed: String?
     @State private var offset = 0
-    @State private var fetching = false
+    @State private var lastQueryKey = ""
+    @State private var fetching = true
+    @State private var hasLoadedOnce = false
     @State private var more = false
     @State private var reload = 0
-    @State private var lastSelection: String?
-    @FocusState private var selected: String?
-    private var filterCount: Int { [onlyNew, grouped, genre != nil, decade != nil, minimum != nil].filter { $0 }.count }
-    private var identity: String {
-        "\(shelf)-\(order)-\(onlyNew)-\(reload)-\(room.revision)-\(grouped)-\(genre ?? "")-\(decade ?? 0)-\(minimum ?? 0)"
+    @State private var focusModel = GridFocusModel()
+    @Namespace private var gridScope
+
+    private var filterCount: Int {
+        [onlyNew, grouped, genre != nil, decade != nil, minimum != nil].filter { $0 }.count
     }
+
+    private var queryKey: String {
+        "\(shelf)-\(order)-\(onlyNew)-\(grouped)-\(genre ?? "")-\(decade ?? 0)-\(minimum ?? 0)"
+    }
+
+    private var identity: String {
+        "\(queryKey)-\(reload)-\(room.revision)"
+    }
+
+    private var countText: String? {
+        if let total = totalCount {
+            return String(total)
+        }
+        guard !films.isEmpty else { return nil }
+        return more ? "\(films.count) loaded" : String(films.count)
+    }
+
     private func clearFilters() {
         onlyNew = false
         grouped = false
@@ -110,92 +244,170 @@ struct LibraryGrid: View {
     var body: some View {
         ZStack {
             TheatreTheme.obsidian.ignoresSafeArea()
-            VStack(alignment: .leading, spacing: 22) {
-                HStack(spacing: 24) {
-                    Text(shelf.rawValue).font(.system(size: 53, weight: .bold))
-                    if !films.isEmpty {
-                        Text(more ? "\(films.count) loaded" : String(films.count))
-                            .font(.system(size: 27, weight: .medium))
-                            .foregroundStyle(TheatreTheme.secondaryText)
-                    }
-                    Spacer()
-                    Menu(order.rawValue) { ForEach(Ordering.allCases) { v in Button(v.rawValue) { order = v } } }
-                    filterMenu
-                }.buttonStyle(FoyerButton()).padding(.horizontal, 28).focusSection()
+
+            VStack(alignment: .leading, spacing: 14) {
+                headerBar
+
                 if films.isEmpty && failed == nil {
-                    if fetching { ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity) }
-                    else {
+                    if fetching || !hasLoadedOnce {
+                        ProgressView()
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    } else {
                         ContentUnavailableView {
-                            Label(filterCount > 0 ? "Nothing matches these filters" : "No \(shelf.rawValue.lowercased()) yet",
-                                  systemImage: "rectangle.stack")
+                            Label(
+                                filterCount > 0 ? "Nothing matches these filters" : "No \(shelf.rawValue.lowercased()) yet",
+                                systemImage: "rectangle.stack"
+                            )
                         } actions: {
-                            if filterCount > 0 { Button("Clear filters") { clearFilters() }.buttonStyle(FoyerButton()) }
-                            else { Button("Refresh") { reload += 1 }.buttonStyle(FoyerButton()) }
-                        }
-                    }
-                }
-                ScrollViewReader { reader in
-                    ScrollView {
-                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 32), count: 6), spacing: 34) {
-                            ForEach(films) { film in
-                                Button { lastSelection = film.id; room.open(film) } label: {
-                                    PosterCell(film: film, jelly: room.jelly, width: 231)
-                                }.buttonStyle(ArtFocus(caption: true))
-                                .focused($selected, equals: film.id)
-                                .accessibilityIdentifier("film." + film.id)
-                                .onPlayPauseCommand { room.play(film) }
-                                .id(film.id)
+                            if filterCount > 0 {
+                                Button("Clear filters") { clearFilters() }
+                                    .buttonStyle(TheatreGlassButtonStyle())
+                            } else {
+                                Button("Refresh") { reload += 1 }
+                                    .buttonStyle(TheatreGlassButtonStyle())
                             }
-                        }.padding(.horizontal, 25).padding(.vertical, 24)
-                        if let failed {
-                            Text(failed)
-                            Button("Try again") { reload += 1 }.buttonStyle(FoyerButton())
-                        } else if more {
-                            Button(fetching ? "Loading…" : "Show more") { Task { await load(add: true) } }
-                                .buttonStyle(FoyerButton()).disabled(fetching)
                         }
-                    }.focusSection()
-                    .onAppear { if let lastSelection { reader.scrollTo(lastSelection, anchor: .center) } }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                } else if films.isEmpty, let failed {
+                    ContentUnavailableView {
+                        Label("Couldn’t load \(shelf.rawValue.lowercased())", systemImage: "wifi.exclamationmark")
+                    } description: {
+                        Text(failed)
+                    } actions: {
+                        Button("Try again") { reload += 1 }
+                            .buttonStyle(TheatreGlassButtonStyle())
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    PosterGrid(
+                        films: films,
+                        jelly: room.jelly,
+                        hasMore: more,
+                        fetchingMore: fetching,
+                        loadFailure: failed,
+                        focusModel: focusModel,
+                        onSelect: { room.open($0) },
+                        onPlay: { room.play($0) },
+                        onLoadMore: { Task { await load(add: true) } },
+                        onRetry: { Task { await load(add: true) } }
+                    )
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .focusSection()
+                    .prefersDefaultFocus(true, in: gridScope)
                 }
-                if let item = films.first(where: { $0.id == selected }) {
-                    Text([item.title, item.episode, item.metadata].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "   ·   "))
-                        .font(.system(size: 28, weight: .semibold)).lineLimit(1).padding(.leading, 28)
-                } else { Color.clear.frame(height: 34) }
             }
         }
+        .focusScope(gridScope)
         .task(id: identity) { await load(add: false) }
         .task { genres = (try? await room.jelly.genres(shelf)) ?? [] }
-        .onChange(of: selected) { _, id in if let id { lastSelection = id } }
+    }
+
+    private var headerBar: some View {
+        HStack(alignment: .center, spacing: 24) {
+            HStack(alignment: .firstTextBaseline, spacing: 14) {
+                Text(shelf.rawValue)
+                    .font(.system(size: 46, weight: .bold))
+                    .foregroundStyle(Color.linen)
+                if let countText {
+                    Text(countText)
+                        .font(.system(size: 25, weight: .medium))
+                        .foregroundStyle(Color.linen.opacity(0.68))
+                        .monospacedDigit()
+                }
+            }
+            .fixedSize(horizontal: true, vertical: false)
+
+            // Isolated observer so focus moves update the full-title readout without re-rendering LibraryGrid.
+            GridFocusHeader(focusModel: focusModel)
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+            HStack(spacing: 14) {
+                Menu(order.rawValue) {
+                    ForEach(Ordering.allCases) { value in
+                        Button {
+                            order = value
+                        } label: {
+                            if order == value {
+                                Label(value.rawValue, systemImage: "checkmark")
+                            } else {
+                                Text(value.rawValue)
+                            }
+                        }
+                    }
+                }
+                filterMenu
+            }
+            .buttonStyle(TheatreGlassButtonStyle(compact: true))
+            .disabled(!hasLoadedOnce)
+            .opacity(!hasLoadedOnce ? 0.55 : 1)
+            .fixedSize(horizontal: true, vertical: false)
+        }
+        .frame(height: 68)
+        .padding(.horizontal, 28)
+        .focusSection()
     }
 
     private func load(add: Bool) async {
         let requestID = identity
+        let currentQuery = queryKey
         if add && fetching { return }
+        if !add && lastQueryKey != currentQuery {
+            offset = 0
+            totalCount = nil
+            lastQueryKey = currentQuery
+        }
         fetching = true
         failed = nil
         let start = add ? offset : 0
         let count = add ? 78 : max(offset, 78)
-        defer { if requestID == identity { fetching = false } }
+        defer {
+            if requestID == identity {
+                fetching = false
+                hasLoadedOnce = true
+            }
+        }
         do {
-            let result = try await room.jelly.library(shelf, order: order, offset: start, limit: count, genre: genre,
-                                                      year: decade, unwatched: onlyNew, rating: minimum, grouped: grouped)
+            let page = try await room.jelly.libraryPage(
+                shelf,
+                order: order,
+                offset: start,
+                limit: count,
+                genre: genre,
+                year: decade,
+                unwatched: onlyNew,
+                rating: minimum,
+                grouped: grouped
+            )
             try Task.checkCancellation()
             guard requestID == identity else { return }
-            films = add ? (films + result).distinct : result
-            offset = start + result.count
-            more = result.count == count
+            films = add ? (films + page.films).distinct : page.films
+            offset = start + page.films.count
+            totalCount = page.total
+            if let total = page.total {
+                more = offset < total && !page.films.isEmpty
+            } else {
+                more = page.films.count == count
+            }
+            if films.isEmpty {
+                focusModel.focusedFilm = nil
+            }
             room.ambience.updateCatalog(films)
-        } catch { if !Task.isCancelled && requestID == identity { failed = explain(error) } }
+        } catch {
+            if !Task.isCancelled && requestID == identity {
+                failed = explain(error)
+            }
+        }
     }
 
-    var filterMenu: some View {
+    private var filterMenu: some View {
         Menu(filterCount == 0 ? "Filter" : "Filter (\(filterCount))") {
             Toggle("Unwatched", isOn: $onlyNew)
             if shelf == .movies { Toggle("Group collections", isOn: $grouped) }
             if !genres.isEmpty {
                 Menu(genre ?? "Genre") {
                     Button("All genres") { genre = nil }
-                    ForEach(genres, id: \.self) { name in Button(name) { genre = name }}
+                    ForEach(genres, id: \.self) { name in Button(name) { genre = name } }
                 }
             }
             Menu(decade.map { String($0) + "s" } ?? "Decade") {
@@ -203,13 +415,71 @@ struct LibraryGrid: View {
                 ForEach(
                     Array(stride(from: Calendar.current.component(.year, from: Date()) / 10 * 10, through: 1900, by: -10)),
                     id: \.self
-                ) { y in Button(String(y) + "s") { decade = y }}
+                ) { y in Button(String(y) + "s") { decade = y } }
             }
             Menu(minimum.map { "★ " + String(Int($0)) + "+" } ?? "Rating") {
                 Button("All ratings") { minimum = nil }
-                ForEach([9, 8, 7, 6, 5], id: \.self) { n in Button("★ \(n)+") { minimum = Double(n) }}
+                ForEach([9, 8, 7, 6, 5], id: \.self) { n in Button("★ \(n)+") { minimum = Double(n) } }
             }
             Button("Clear filters") { clearFilters() }
         }
+    }
+}
+
+/// Observes only `GridFocusModel` so moving through hundreds of posters never invalidates `LibraryGrid.body`.
+private struct GridFocusHeader: View {
+    let focusModel: GridFocusModel
+
+    var body: some View {
+        if let film = focusModel.focusedFilm {
+            HStack(spacing: 18) {
+                Rectangle()
+                    .fill(Color.white.opacity(0.24))
+                    .frame(width: 1.5, height: 40)
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(film.title)
+                        .font(.system(size: 26, weight: .semibold))
+                        .foregroundStyle(focusModel.isGridFocused ? Color.linen : Color.linen.opacity(0.72))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.84)
+
+                    let facts = baseFacts(for: film)
+                    let accent = accentFacts(for: film)
+                    if !facts.isEmpty || !accent.isEmpty {
+                        HStack(spacing: 14) {
+                            if !facts.isEmpty {
+                                Text(facts)
+                                    .foregroundStyle(focusModel.isGridFocused ? Color.linen.opacity(0.78) : TheatreTheme.mutedText)
+                            }
+                            if !accent.isEmpty {
+                                Text(accent)
+                                    .foregroundStyle(focusModel.isGridFocused ? Color.amber : Color.amber.opacity(0.68))
+                                    .monospacedDigit()
+                            }
+                        }
+                        .font(.system(size: 20, weight: .medium))
+                        .lineLimit(1)
+                    }
+                }
+            }
+            .accessibilityHidden(true)
+        }
+    }
+
+    private func baseFacts(for film: Film) -> String {
+        var parts = [String]()
+        if let ep = film.episode { parts.append(ep) }
+        if !film.metadata.isEmpty { parts.append(film.metadata) }
+        return parts.joined(separator: "   ·   ")
+    }
+
+    private func accentFacts(for film: Film) -> String {
+        var parts = [String]()
+        if let rating = film.rating, !rating.isEmpty { parts.append("★ " + rating) }
+        if let progress = film.progress, progress > 0, film.duration > film.position {
+            parts.append(minutes(film.duration - film.position) + " left")
+        }
+        return parts.joined(separator: "   ·   ")
     }
 }

@@ -12,6 +12,8 @@ struct TitlePage: View {
     @State private var selectedSeasonID: String?
     @State private var seasonEpisodes: [Film] = []
     @State private var loadingSeason = false
+    @State private var seasonFailed: String?
+    @State private var seasonRetry = 0
     @State private var versions: [MediaSourceInfo] = []
     @State private var matching = false
     @State private var analysisVersion: String?
@@ -22,7 +24,7 @@ struct TitlePage: View {
     @State private var reading = true
     @State private var firstEpisodeReady = false
     @State private var retry = 0
-    @State private var focusedEpisode: String?
+    @State private var episodeFocus = EpisodeFocusMemory()
     @State private var requestedEpisode: String?
     @State private var showFullPlot = false
     @State private var showVersionsSheet = false
@@ -152,7 +154,7 @@ struct TitlePage: View {
         .task(id: "\(retry)-\(room.revision)") {
             await loadTitleData()
         }
-        .task(id: selectedSeasonID) {
+        .task(id: "\(selectedSeasonID ?? "")-\(seasonRetry)") {
             guard let sid = selectedSeasonID, movie.type == .series else { return }
             await loadSeasonEpisodes(seriesID: movie.id, seasonID: sid)
         }
@@ -243,7 +245,6 @@ struct TitlePage: View {
             }
 
             heroActionBar
-                .disabled((movie.type == .series || movie.type == .season) && !firstEpisodeReady && (reading || loadingSeason))
                 .padding(.top, 8)
 
             if let markerResult {
@@ -339,7 +340,7 @@ struct TitlePage: View {
                     }
                     .buttonStyle(TheatreGlassButtonStyle())
                 }
-            } else if reading {
+            } else if reading || loadingSeason {
                 ProgressView()
                     .tint(Color.linen)
             }
@@ -489,6 +490,7 @@ struct TitlePage: View {
                                     PosterTile(film: rec, jelly: room.jelly, width: 236)
                                 }
                                 .buttonStyle(ArtFocus())
+                                .accessibilityIdentifier("film." + rec.id)
                                 .onPlayPauseCommand { room.play(rec) }
 
                                 Text(rec.title)
@@ -560,14 +562,28 @@ struct TitlePage: View {
                         .foregroundStyle(TheatreTheme.secondaryText)
                 }
                 .padding(.vertical, 40)
+            } else if let seasonFailed, activeEpisodes.isEmpty {
+                HStack(spacing: 20) {
+                    Text(seasonFailed)
+                        .font(.system(size: 24))
+                        .foregroundStyle(Color.amber)
+                    Button("Retry season") { seasonRetry += 1 }
+                        .buttonStyle(TheatreGlassButtonStyle(compact: true))
+                }
+                .padding(.vertical, 28)
+            } else if activeEpisodes.isEmpty {
+                Text("No episodes available in this season.")
+                    .font(.system(size: 24))
+                    .foregroundStyle(TheatreTheme.mutedText)
+                    .padding(.vertical, 24)
             } else if activeEpisodes.count > 20 {
                 EpisodeList(
                     rows: activeEpisodes,
                     room: room,
-                    focused: $focusedEpisode,
+                    memory: episodeFocus,
                     request: $requestedEpisode
                 )
-                .frame(height: 620)
+                .frame(height: 740)
             } else {
                 // Crisp 16:9 horizontal episode still cards for standard seasons.
                 ScrollView(.horizontal) {
@@ -592,7 +608,7 @@ struct TitlePage: View {
     }
 
     private var collectionItemsSection: some View {
-        let columns = Array(repeating: GridItem(.flexible(), spacing: 34), count: 6)
+        let columns = Array(repeating: GridItem(.fixed(250), spacing: 34), count: 6)
         return VStack(alignment: .leading, spacing: 26) {
             TheatreSectionHeader(
                 title: movie.type == .playlist ? "Playlist" : "Titles",
@@ -607,12 +623,14 @@ struct TitlePage: View {
                             PosterTile(film: child, jelly: room.jelly, width: 250)
                         }
                         .buttonStyle(ArtFocus())
+                        .accessibilityIdentifier("film." + child.id)
                         .onPlayPauseCommand { room.play(child) }
 
                         Text(child.title)
                             .font(.system(size: 22, weight: .medium))
                             .foregroundStyle(Color.linen.opacity(0.88))
                             .lineLimit(1)
+                            .frame(width: 250, alignment: .leading)
                     }
                 }
             }
@@ -657,7 +675,7 @@ struct TitlePage: View {
     }
 
     private var personFilmographySection: some View {
-        let columns = Array(repeating: GridItem(.flexible(), spacing: 34), count: 6)
+        let columns = Array(repeating: GridItem(.fixed(250), spacing: 34), count: 6)
         return VStack(alignment: .leading, spacing: 26) {
             TheatreSectionHeader(
                 title: "In Your Library",
@@ -679,12 +697,14 @@ struct TitlePage: View {
                                 PosterTile(film: title, jelly: room.jelly, width: 250)
                             }
                             .buttonStyle(ArtFocus())
+                            .accessibilityIdentifier("film." + title.id)
                             .onPlayPauseCommand { room.play(title) }
 
                             Text(title.title)
                                 .font(.system(size: 22, weight: .medium))
                                 .foregroundStyle(Color.linen.opacity(0.88))
                                 .lineLimit(1)
+                                .frame(width: 250, alignment: .leading)
                             if let year = title.year {
                                 Text(String(year))
                                     .font(.system(size: 19))
@@ -790,13 +810,18 @@ struct TitlePage: View {
 
     private func loadSeasonEpisodes(seriesID: String, seasonID: String) async {
         loadingSeason = true
+        seasonFailed = nil
         defer { loadingSeason = false }
         do {
             let eps = try await room.jelly.episodes(seriesID, season: seasonID)
             guard !Task.isCancelled, selectedSeasonID == seasonID else { return }
             seasonEpisodes = eps
+            seasonFailed = nil
         } catch {
-            if !Task.isCancelled { failed = explain(error) }
+            if !Task.isCancelled, selectedSeasonID == seasonID {
+                seasonEpisodes = []
+                seasonFailed = explain(error)
+            }
         }
     }
 
