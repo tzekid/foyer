@@ -61,7 +61,7 @@ struct Tonight: View {
                 ContentUnavailableView {
                     Label("Couldn’t load Tonight", systemImage: "wifi.exclamationmark")
                 } description: { Text(failure) } actions: {
-                    Button("Try again") { refresh += 1 }.buttonStyle(FoyerButton())
+                    Button("Try again") { refresh += 1 }.buttonStyle(TheatreGlassButtonStyle())
                 }
             } else if fetching || home.revision < 0 {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -69,7 +69,7 @@ struct Tonight: View {
                 ContentUnavailableView {
                     Label("No titles yet", systemImage: "film")
                 } description: { Text("Movies and shows you add to Jellyfin will appear here.") } actions: {
-                    Button("Find a title") { step(1) }.buttonStyle(FoyerButton())
+                    Button("Find a title") { step(1) }.buttonStyle(TheatreGlassButtonStyle())
                 }
             }
         }
@@ -85,42 +85,42 @@ struct Tonight: View {
             }
         }
 
-    private func hero(_ film: Film) -> some View {
-        VStack(alignment: .leading, spacing: 22) {
-            if let label = room.home.lineup.labels[film.id] {
-                Text(label).font(.system(size: 27, weight: .semibold)).foregroundStyle(Color.amber)
-            }
-            FilmTitle(film: film, jelly: room.jelly, width: 775, height: 172)
-            HStack(spacing: 24) {
-                if !film.metadata.isEmpty { Text(film.metadata).lineLimit(1) }
-                if let score = film.rating {
-                    Label(score, systemImage: "star.fill").labelStyle(.titleAndIcon)
+        private func hero(_ film: Film) -> some View {
+            VStack(alignment: .leading, spacing: 22) {
+                if let label = room.home.lineup.labels[film.id] {
+                    Text(label).font(.system(size: 27, weight: .semibold)).foregroundStyle(Color.amber)
                 }
-            }.font(.system(size: 27, weight: .medium)).foregroundStyle(Color.linen.opacity(0.91))
-            if let episode = film.episode {
-                Text(episode + "   " + film.name).font(.system(size: 36, weight: .semibold)).lineLimit(1)
-            }
-            if !film.synopsis.isEmpty {
-                Text(film.synopsis).lineLimit(3).lineSpacing(5)
-                    .font(.system(size: 31)).foregroundStyle(.white.opacity(0.89))
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: 820, alignment: .leading)
-            }
-            if film.progress != nil {
-                HStack(spacing: 22) {
-                    WatchLine(progress: film.progress ?? 0).frame(width: 350)
-                    Text(minutes(film.duration - film.position) + " left").monospacedDigit()
-                }.font(.system(size: 25, weight: .medium))
-            }
-            HStack(spacing: 32) {
-                if film.playable {
-                    Label(film.progress == nil ? "Play" : "Resume", systemImage: "playpause.circle")
+                FilmTitle(film: film, jelly: room.jelly, width: 775, height: 172)
+                HStack(spacing: 24) {
+                    if !film.metadata.isEmpty { Text(film.metadata).lineLimit(1) }
+                    if let score = film.rating {
+                        Label(score, systemImage: "star.fill").labelStyle(.titleAndIcon)
+                    }
+                }.font(.system(size: 27, weight: .medium)).foregroundStyle(Color.linen.opacity(0.91))
+                if let episode = film.episode {
+                    Text(episode + "   " + film.name).font(.system(size: 36, weight: .semibold)).lineLimit(1)
                 }
-                Label(film.type == .series ? "Episodes" : "Details", systemImage: "circle.inset.filled")
-            }.font(.system(size: 27, weight: .medium)).foregroundStyle(Color.linen).padding(.top, 12)
-            if let failure { Text(failure).font(.caption) }
-        }.frame(width: 840, alignment: .leading).shadow(color: .black.opacity(0.42), radius: 5, y: 1)
-    }
+                if !film.synopsis.isEmpty {
+                    Text(film.synopsis).lineLimit(3).lineSpacing(5)
+                        .font(.system(size: 31)).foregroundStyle(.white.opacity(0.89))
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: 820, alignment: .leading)
+                }
+                if film.progress != nil {
+                    HStack(spacing: 22) {
+                        WatchLine(progress: film.progress ?? 0).frame(width: 350)
+                        Text(minutes(film.duration - film.position) + " left").monospacedDigit()
+                    }.font(.system(size: 25, weight: .medium))
+                }
+                HStack(spacing: 32) {
+                    if film.playable {
+                        Label(film.progress == nil ? "Play" : "Resume", systemImage: "playpause.circle")
+                    }
+                    Label(film.type == .series ? "Episodes" : "Details", systemImage: "circle.inset.filled")
+                }.font(.system(size: 27, weight: .medium)).foregroundStyle(Color.linen).padding(.top, 12)
+                if let failure { Text(failure).font(.caption) }
+            }.frame(width: 840, alignment: .leading).shadow(color: .black.opacity(0.42), radius: 5, y: 1)
+        }
 
     }
 
@@ -167,6 +167,17 @@ struct TonightBackdrop: View {
     }
 }
 
+/// Preserve tvOS velocity and only adjust the stopping point to a complete row.
+struct RowStops: ScrollTargetBehavior {
+    let pitch: CGFloat
+    func updateTarget(_ target: inout ScrollTarget, context: TargetContext) {
+        guard pitch > 0 else { return }
+        let last = max(0, context.contentSize.height - context.containerSize.height)
+        let y = (target.rect.origin.y / pitch).rounded() * pitch
+        target.rect.origin.y = min(last, max(0, y))
+    }
+}
+
 private struct TonightQueue: View {
     @Environment(Room.self) var room
     @Environment(\.sectionStep) var step
@@ -199,6 +210,7 @@ private struct TonightQueue: View {
                     }.padding(15)
                 }
                 .scrollIndicators(.hidden)
+                .scrollTargetBehavior(RowStops(pitch: row + 12))
                 .focusSection()
                 .onAppear { if let id = home.selectedID { reader.scrollTo(id, anchor: .center) } }
                 .onChange(of: enter) { _, _ in
@@ -221,7 +233,7 @@ private struct TonightQueue: View {
                     cursor = id
                 }
             }
-        }.frame(width: 638)
+        }.frame(width: 570).clipped()
     }
 }
 
@@ -256,9 +268,9 @@ private struct QueueLine: View {
                         .padding(9)
                         .background(LinearGradient(colors: [.clear, .black.opacity(0.85)], startPoint: .top, endPoint: .bottom))
                 }
-            }.frame(width: 162, height: 91).clipShape(RoundedRectangle(cornerRadius: 10))
+            }.frame(width: 151, height: 85).clipShape(RoundedRectangle(cornerRadius: 10))
             VStack(alignment: .leading, spacing: 7) {
-                Text(film.title).font(.system(size: 29, weight: .semibold)).lineLimit(1)
+                Text(film.title).font(.system(size: 28, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.9)
                 Text(detail).font(.system(size: 23, weight: .medium)).lineLimit(1).opacity(0.78)
             }
             Spacer(minLength: 0)

@@ -81,7 +81,8 @@ final class DownloadsJourney: XCTestCase {
         remote.press(.down)
         expectFocus(app.buttons["Movies"])
         remote.press(.select)
-        XCTAssertTrue(app.buttons["film.film"].waitForExistence(timeout: 8), app.debugDescription)
+        let poster = app.cells["film.film"]
+        expectFocus(poster)
         remote.press(.menu)
         expectFocus(app.buttons["Movies"])
         remote.press(.left)
@@ -161,6 +162,97 @@ final class DownloadsJourney: XCTestCase {
         expectFocus(active)
         remote.press(.menu)
         expectFocus(app.buttons["Downloads"])
+    }
+
+    func testSearchLocalAndFileListWithoutLosingTheFocusedTitle() throws {
+        #if targetEnvironment(simulator)
+        continueAfterFailure = false
+        app.launchEnvironment = ["FOYER_FIXTURE": "1"]
+        app.launch()
+        expectFocus(app.buttons["Tonight"])
+        remote.press(.right)
+        expectFocus(app.buttons["Find"])
+        remote.press(.select)
+        expectFocus(app.textFields["find"])
+        remote.press(.select)
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        app.typeText("film")
+        remote.press(.menu)
+        expectFocus(app.textFields["find"])
+
+        let result = app.buttons["find.title.result"]
+        XCTAssertTrue(result.waitForExistence(timeout: 6))
+        let first = app.buttons["find.library.local0"]
+        let last = app.buttons["find.library.local5"]
+        XCTAssertTrue(first.waitForExistence(timeout: 3))
+        XCTAssertTrue(last.waitForExistence(timeout: 3))
+        XCTAssertGreaterThanOrEqual(first.frame.minY, app.textFields["find"].frame.maxY)
+        XCTAssertGreaterThan(last.frame.minY, first.frame.maxY)
+        XCTAssertGreaterThan(result.frame.minY, last.frame.maxY)
+        XCTAssertLessThanOrEqual(result.frame.maxY, app.frame.height - 44)
+        for i in 0..<6 {
+            remote.press(.down)
+            expectFocus(app.buttons["find.library.local\(i)"])
+        }
+        remote.press(.down)
+        expectFocus(result)
+        XCTAssertTrue(app.staticTexts["This overview arrived after the results."].waitForExistence(timeout: 6))
+        expectFocus(result)
+        capture("Combined search")
+        remote.press(.select)
+        expectFocus(app.buttons["Review storage"])
+        remote.press(.menu)
+        expectFocus(result)
+        remote.press(.menu)
+        expectFocus(app.buttons["Find"])
+        #else
+        throw XCTSkip("Local TV fixture only")
+        #endif
+    }
+
+    func testMovieGridStaysOnTheSameColumnAcrossPageBoundaries() throws {
+        #if targetEnvironment(simulator)
+        continueAfterFailure = false
+        app.launchEnvironment = ["FOYER_FIXTURE": "1"]
+        app.launch()
+        expectFocus(app.buttons["Tonight"])
+        remote.press(.right)
+        remote.press(.right)
+        expectFocus(app.buttons["Library"])
+        remote.press(.down)
+        expectFocus(app.buttons["Movies"])
+        remote.press(.select)
+        let first = app.cells["film.film"]
+        expectFocus(first)
+        let last = app.cells["film.grid11"]
+        XCTAssertTrue(last.waitForExistence(timeout: 4))
+        let top = first.frame.minY
+        XCTAssertGreaterThan(top, 65)
+        XCTAssertLessThanOrEqual(last.frame.maxY, app.frame.height - 44)
+        remote.press(.right)
+        for row in 1...14 {
+            remote.press(.down)
+            let poster = app.cells["film.grid\(6 * row + 1)"]
+            expectFocus(poster)
+            XCTAssertGreaterThanOrEqual(poster.frame.minY, top - 4)
+            XCTAssertLessThanOrEqual(poster.frame.maxY, app.frame.height - 44)
+        }
+        let current = app.cells["film.grid85"]
+        capture("Page two")
+        let priorRow = app.cells["film.grid79"].frame
+        XCTAssertGreaterThanOrEqual(priorRow.minY, top - 4, "Previous row was clipped above the usable area.")
+        XCTAssertLessThanOrEqual(priorRow.maxY, current.frame.minY)
+        remote.press(.select)
+        XCTAssertTrue(app.buttons["playTitle"].waitForExistence(timeout: 4), app.debugDescription)
+        remote.press(.menu)
+        expectFocus(current)
+        remote.press(.up)
+        expectFocus(app.cells["film.grid79"])
+        remote.press(.menu)
+        expectFocus(app.buttons["Movies"])
+        #else
+        throw XCTSkip("Local TV fixture only")
+        #endif
     }
 
     func testUpToControlsAndBackFromStorage() throws {

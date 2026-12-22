@@ -66,6 +66,7 @@ struct KidsPanel: View {
     @State private var errorText: String?
     @State private var busy = false
     @State private var attempts = 0
+    @State private var waiting = false
     var locking: Bool { house.lock == nil }
     var body: some View {
         VStack(alignment: .leading, spacing: 27) {
@@ -78,15 +79,25 @@ struct KidsPanel: View {
             SecureField("Six-digit PIN", text: $pin).keyboardType(.numberPad)
             if locking { SecureField("Repeat the PIN", text: $repeated).keyboardType(.numberPad) }
             if let errorText { Text(errorText).foregroundStyle(Color.amber) }
-            Button(locking ? "Stay on this profile" : "Unlock profiles") { submit() }.disabled(busy || pin.isEmpty)
-        }.frame(width: 900).buttonStyle(FoyerButton())
+            Button { submit() } label: {
+                HStack(spacing: 16) {
+                    if busy { ProgressView() }
+                    Text(busy ? (waiting ? "Wait before trying again…" : "Checking…")
+                         : locking ? "Stay on this profile" : "Unlock profiles")
+                }
+            }
+        }.frame(width: 900).buttonStyle(TheatreGlassButtonStyle())
+            .frame(maxWidth: .infinity, maxHeight: .infinity).background(EmptyStage())
     }
 
     func submit() {
         guard !busy else { return }
+        guard !pin.isEmpty else { errorText = "Enter the six-digit PIN."; return }
+        errorText = nil
         busy = true
         Task {
             defer { busy = false
+                waiting = false
                 pin = ""
                 repeated = "" }
             do {
@@ -105,6 +116,7 @@ struct KidsPanel: View {
             } catch {
                 errorText = explain(error)
                 if !locking { attempts += 1
+                    waiting = true
                     try? await Task.sleep(for: .seconds(min(30, attempts * 2))) }
             }
         }

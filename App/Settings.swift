@@ -258,12 +258,16 @@ struct Preferences: View {
                 .buttonStyle(TheatreRowButtonStyle(destructive: true))
             } else {
                 Button {
+                    guard room.party.online else {
+                        room.error = "Reconnect to Jellyfin to create a SyncPlay group."
+                        return
+                    }
                     Task { await room.party.join() }
                 } label: {
                     Label("Create SyncPlay group", systemImage: "plus.circle")
                 }
                 .buttonStyle(TheatreRowButtonStyle())
-                .disabled(!room.party.online)
+                .accessibilityHint(room.party.online ? "" : "Jellyfin is offline")
 
                 ForEach(room.party.groups, id: \.groupID) { group in
                     Button {

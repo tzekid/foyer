@@ -14,6 +14,11 @@ final class FindSession {
     fileprivate var selection: FindTarget?
     fileprivate var scope: SearchScope = .all
     var local = [Film]()
+    var localTotal: Int?
+    var localOffset = 0
+    var localMore = false
+    var localMoreFailure: String?
+    var hasMoreLocal: Bool { localTotal.map { $0 > localOffset } ?? false }
     var page: CatalogPage?
     var previews = [String: CatalogTitle]()
     var localFailure: String?
@@ -52,15 +57,42 @@ final class FindSession {
         localKey = nil
         localFailure = nil
         local = []
+        localTotal = nil
+        localOffset = 0
+        localMore = false
+        localMoreFailure = nil
         guard !key.isEmpty || !linked else { localKey = key; return }
         do {
             if !key.isEmpty { try await Task.sleep(for: .milliseconds(210)) }
-            let items = try await jelly.library(.movies, query: key, limit: 65)
+            let items = try await jelly.libraryPage(.movies, query: key, limit: 60)
             guard !Task.isCancelled, key == query else { return }
-            local = items
+            local = items.films
+            localOffset = items.films.count
+            localTotal = items.films.isEmpty ? 0 : items.total
             localKey = key
         } catch {
             if !Task.isCancelled, key == query { localFailure = explain(error) }
+        }
+    }
+
+    func loadMoreLocal(_ jelly: Jelly) async -> String? {
+        let key = query
+        guard !localMore, hasMoreLocal, localKey == key else { return nil }
+        let start = localOffset
+        localMore = true
+        localMoreFailure = nil
+        defer { if localKey == key { localMore = false } }
+        do {
+            let next = try await jelly.libraryPage(.movies, query: key, offset: start, limit: 60)
+            guard !Task.isCancelled, query == key, localKey == key, localOffset == start else { return nil }
+            let prior = local.count
+            local = (local + next.films).distinct
+            localOffset += next.films.count
+            localTotal = local.count == prior ? localOffset : next.total
+            return local.dropFirst(prior).first?.id
+        } catch {
+            if !Task.isCancelled && key == query { localMoreFailure = explain(error) }
+            return nil
         }
     }
 
@@ -125,7 +157,7 @@ final class FindSession {
 }
 
 private enum FindTarget: Hashable {
-    case search, library(String), title(String), more
+    case search, library(String), title(String), more, moreLocal
 }
 
 private enum SearchScope: String, CaseIterable {
@@ -188,7 +220,9 @@ struct Discover: View {
     private var controls: some View {
         @Bindable var model = find
         return HStack(spacing: 21) {
-            TextField(linked ? "Search Jellyfin and FileList" : "Search movies and series", text: $model.term)
+            TextField("Search", text: $model.term,
+                      prompt: Text(linked ? "Search Jellyfin and FileList" : "Search movies and series")
+                          .foregroundColor(focus == .search ? TheatreTheme.obsidian.opacity(0.7) : .white.opacity(0.7)))
                 .textInputAutocapitalization(.never).autocorrectionDisabled().submitLabel(.search)
                 .accessibilityIdentifier("find")
                 .focused($focus, equals: .search).onSubmit { remember() }
@@ -238,7 +272,7 @@ struct Discover: View {
     private func scopeName(_ source: SearchScope) -> String {
         switch source {
         case .all: return source.rawValue
-        case .library: return find.localKey == find.query ? "Library (\(find.local.count))" : source.rawValue
+        case .library: return find.localKey == find.query ? "Library (\(find.localTotal ?? find.local.count))" : source.rawValue
         case .fileList: return find.pageKey == find.criteria ? "FileList (\(find.results.count)\(find.page?.next_cursor == nil ? "" : "+"))" : source.rawValue
         }
     }
@@ -270,6 +304,7 @@ struct Discover: View {
                                     ForEach(find.local) { film in
                                         localRow(film).id(FindTarget.library(film.id))
                                     }
+                                    moreLocal(reader)
                                 } else { localStatus }
                             }
                             if showFiles {
@@ -312,6 +347,9 @@ struct Discover: View {
                         }.padding(.horizontal, 16).padding(.vertical, 11)
                     }
                     .scrollIndicators(.hidden)
+                    .scrollTargetBehavior(RowStops(pitch: 100))
+                    .frame(maxHeight: 713, alignment: .top)
+                    .clipped()
                     .focusSection()
                     .onAppear { restoreFocus(reader) }
                     .onMoveCommand { direction in
@@ -330,7 +368,7 @@ struct Discover: View {
         guard let target = restore else { return }
         restore = nil
         if find.needsRefresh { focus = .search; return }
-        reader.scrollTo(target, anchor: .center)
+        reader.scrollTo(target)
         focus = target
     }
 
@@ -358,6 +396,22 @@ struct Discover: View {
         }.buttonStyle(TheatreGlassButtonStyle()).padding(.top, 40)
     }
 
+    @ViewBuilder private func moreLocal(_ reader: ScrollViewProxy) -> some View {
+        if find.hasMoreLocal {
+            if let error = find.localMoreFailure { Text(error).font(.caption).foregroundStyle(Color.amber) }
+            Button(find.localMore ? "Loading…" : "More from your library") {
+                Task {
+                    if let id = await find.loadMoreLocal(room.jelly), focus == .moreLocal {
+                        let target = FindTarget.library(id)
+                        reader.scrollTo(target)
+                        await Task.yield()
+                        focus = target
+                    }
+                }
+            }.buttonStyle(TheatreRowButtonStyle()).focused($focus, equals: .moreLocal)
+        }
+    }
+
     private var libraryGrid: some View {
         ScrollViewReader { reader in
             ScrollView {
@@ -375,8 +429,9 @@ struct Discover: View {
                             .id(FindTarget.library(film.id))
                         }
                     }.padding(.horizontal, 16).padding(.vertical, 20)
+                    moreLocal(reader)
                 }
-            }.focusSection().onAppear { restoreFocus(reader) }
+            }.clipped().focusSection().onAppear { restoreFocus(reader) }
         }
     }
 
@@ -389,7 +444,7 @@ struct Discover: View {
     private func localRow(_ film: Film) -> some View {
         Button { open(film) } label: {
             FindLine(title: film.title, detail: film.episode.map { $0 + " · " + film.name } ?? film.metadata,
-                     trailing: "Library", symbol: film.playable ? "play.fill" : "rectangle.stack.fill")
+                     trailing: "Library", symbol: film.playable ? "play.fill" : film.type == .series ? "tv" : "rectangle.stack.fill")
         }
         .buttonStyle(FindLineStyle())
         .focused($focus, equals: .library(film.id))
@@ -611,7 +666,17 @@ struct Downloads: View {
             .buttonStyle(TheatreGlassButtonStyle())
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 35).focusSection()
-            if let error = q.failure { Text(error).font(.body).padding(.horizontal, 35) }
+            if let error = q.failure {
+                if q.state == nil {
+                    ContentUnavailableView {
+                        Label("Couldn’t load downloads", systemImage: "wifi.exclamationmark")
+                    } description: { Text(error) } actions: {
+                        Button("Try again") { refresh() }.buttonStyle(TheatreGlassButtonStyle())
+                    }
+                } else {
+                    Text(error).font(.body).foregroundStyle(Color.amber).padding(.horizontal, 35)
+                }
+            }
             if let state = q.state {
                 if state.jobs.isEmpty {
                     ContentUnavailableView {
@@ -790,13 +855,24 @@ struct StoragePage: View {
                     Text(required > space ? "Need another " + gigabytes(required - space) + detail : "This version fits now.")
                         .foregroundStyle(Color.amber).lineLimit(1).truncationMode(.tail)
                 }
-                if let message { Text(message) }
-                if working { ProgressView() }
+                if let message {
+                    if items == nil {
+                        ContentUnavailableView {
+                            Label("Storage unavailable", systemImage: "externaldrive.badge.exclamationmark")
+                        } description: { Text(message) } actions: {
+                            Button("Try again") { Task { await refresh() } }.buttonStyle(TheatreGlassButtonStyle())
+                        }
+                    } else { Text(message).foregroundStyle(Color.amber) }
+                }
+                if working && items == nil { ProgressView() }
                 if let items {
                     ScrollView {
                         LazyVStack(spacing: 15) {
                             ForEach(items.items) { entry in
-                                Button { chosen = entry } label: {
+                                Button {
+                                    guard !working && entry.deletable else { return }
+                                    chosen = entry
+                                } label: {
                                     HStack {
                                         VStack(alignment: .leading, spacing: 6) {
                                             Text(entry.title + " · " + entry.scope).lineLimit(1)
@@ -810,7 +886,7 @@ struct StoragePage: View {
                                             Text(gigabytes(entry.stored_bytes / 1e9) + " stored").font(.caption)
                                         }
                                     }
-                                }.buttonStyle(TheatreRowButtonStyle()).disabled(!entry.deletable || working)
+                                }.buttonStyle(TheatreRowButtonStyle()).disabled(!entry.deletable)
                                     .focused($selectedItem, equals: entry.id)
                                     .accessibilityIdentifier("storage." + entry.id)
                             }
@@ -860,10 +936,11 @@ struct RemovalView: View {
     @State private var confirm = false
     var body: some View {
         ZStack {
-            Color.theatre.ignoresSafeArea()
+            EmptyStage()
             VStack(alignment: .leading, spacing: 26) {
                 if let plan {
-                    Text(plan.title + "  ·  " + plan.scope).font(.title).lineLimit(2)
+                    Text(plan.title).font(.system(size: 59, weight: .semibold, design: .serif)).lineLimit(2)
+                    Text(plan.scope).font(.body).foregroundStyle(TheatreTheme.secondaryText)
                     Text((cancel ? "Cancel this download?" : "Remove this from the server?")).font(.title2)
                     Text("Estimated recovery " + gigabytes(plan.reclaimable_bytes / 1e9)).foregroundStyle(Color.amber)
                     if !plan.notes.isEmpty {
@@ -871,11 +948,13 @@ struct RemovalView: View {
                             Text(plan.notes.joined(separator: "\n")).frame(maxWidth: .infinity, alignment: .leading)
                         }.frame(maxHeight: min(250, 58 * CGFloat(plan.notes.count + 1)))
                     }
-                    Text("Removal is permanent. Any listed downloads will stop seeding.").font(.headline)
+                    Text(plan.notes.contains { $0.localizedCaseInsensitiveContains("seed") }
+                         ? "Removal is permanent." : "Removal is permanent. Any listed downloads will stop seeding.")
+                        .font(.headline)
                     HStack {
-                        Button(cancel ? "Keep downloading" : "Keep this title") { close(false) }.buttonStyle(FoyerButton())
+                        Button(cancel ? "Keep downloading" : "Keep this title") { close(false) }.buttonStyle(TheatreGlassButtonStyle())
                         Button(cancel ? "Stop and remove…" : "Remove permanently…") { confirm = true }
-                            .buttonStyle(FoyerButton(destructive: true))
+                            .buttonStyle(TheatreGlassButtonStyle(destructive: true))
                     }.disabled(sending)
                 } else if let failed {
                     Text(failed)

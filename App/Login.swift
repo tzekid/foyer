@@ -103,7 +103,7 @@ struct Login: View {
                                 Label("Username and password", systemImage: "person.crop.circle")
                             }
                             if discovered.isEmpty {
-                                Button(finding ? "Looking nearby…" : "Find nearby servers") { discover() }.disabled(finding)
+                                Button(finding ? "Looking nearby…" : "Find nearby servers") { discover() }
                             } else {
                                 Menu("Nearby servers") { ForEach(discovered) { s in
                                     Button(s.name) { address = s.url.absoluteString }}}

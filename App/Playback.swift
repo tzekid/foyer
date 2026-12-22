@@ -154,7 +154,7 @@ struct Screening: View {
                     Text("Try another version or verify your connection to Jellyfin.")
                         .font(.system(size: 24))
                         .foregroundStyle(TheatreTheme.secondaryText)
-                    Button("Return to title") { m.leave() }
+                    Button("Go back") { m.leave() }
                         .buttonStyle(TheatrePrimaryButtonStyle())
                 }
                 .padding(.horizontal, 64)

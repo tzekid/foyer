@@ -103,11 +103,25 @@ class Fixture(BaseHTTPRequestHandler):
         loc = urlsplit(self.path)
         if self.command == "GET" and auth.startswith("MediaBrowser ") and "Token=downloads" in auth:
             if loc.path == "/Users/Me":
-                return self.reply({"Id": "viewer", "Name": "Settings"})
+                return self.reply({"Id": "viewer", "Name": "Home"})
+            def film(index):
+                return dict(Id="film" if index == 0 else f"grid{index}",
+                            Name=f"Movie {index + 1}", Type="Movie", ProductionYear=2025)
+            if loc.path.startswith("/Items/grid") and loc.path[11:].isdigit():
+                return self.reply(film(int(loc.path[11:])))
+            if loc.path.endswith("/Similar"):
+                return self.reply({"Items": [], "TotalRecordCount": 0, "StartIndex": 0})
             if loc.path in {"/UserItems/Resume", "/Shows/NextUp", "/Items"}:
                 data = []
-                if loc.path == "/Items" and "Movie" in parse_qs(loc.query).get("includeItemTypes", []):
-                    data = [dict(Id="film", Name="Night Ferry", Type="Movie", ProductionYear=2025)]
+                request = parse_qs(loc.query)
+                if loc.path == "/Items" and request.get("searchTerm") == ["film"]:
+                    data = [dict(Id=f"local{i}", Name=f"Film {i+1}", Type="Movie", ProductionYear=2000+i) for i in range(6)]
+                    return self.reply({"Items": data, "TotalRecordCount": len(data), "StartIndex": 0})
+                if loc.path == "/Items" and "Movie" in request.get("includeItemTypes", []):
+                    start = int(request.get("startIndex", ["0"])[0])
+                    end = min(start + int(request.get("limit", ["78"])[0]), 180)
+                    return self.reply({"Items": [film(i) for i in range(start, end)],
+                                       "TotalRecordCount": 180, "StartIndex": start})
                 return self.reply({"Items": data, "TotalRecordCount": len(data), "StartIndex": 0})
             if loc.path == "/Items/Filters2":
                 return self.reply({"Genres": []})
@@ -152,6 +166,11 @@ class Fixture(BaseHTTPRequestHandler):
                 releases=[dict(selection=f"part-{n}", release=f"Season {n} · 1080p", size_gb=3.0*n,
                                season_group=str(n), scope=f"Season {n}", seeders=7,
                                profile=dict(label="1080p", codec="H.264")) for n in (1, 2)])
+            if endpoint == "catalog" and params.get("q") == ["film"]:
+                return self.reply({"movies": [self.title | {"id": "result", "title": "Film series"}]})
+            if endpoint == "movie" and params.get("id") == ["result"]:
+                return self.reply(self.title | {"id": "result", "title": "Film series",
+                                               "overview": "This overview arrived after the results."})
             if endpoint == "catalog":
                 return self.reply({"movies": [self.title, seasons]})
             if endpoint == "movie" and params.get("id") == ["seasons"]:

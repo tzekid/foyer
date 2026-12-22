@@ -219,8 +219,9 @@ struct SeerrLogin: View {
     @Environment(\.dismiss) var dismiss
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
-            Text("Connect Seerr").font(.title)
-            Text("Use the local account on your own Seerr server. Requests stay separate from FileList.")
+            Text("Connect Seerr").font(.system(size: 59, weight: .medium, design: .serif))
+            Text("Use your Seerr account to request movies and shows from Find.")
+                .foregroundStyle(TheatreTheme.secondaryText).font(.system(size: 29))
             TextField("https://", text: $address).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
             TextField("Email", text: $email).keyboardType(.emailAddress).textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
@@ -235,7 +236,9 @@ struct SeerrLogin: View {
                         dismiss() } catch { errorText = explain(error) }
                 }
             }.disabled(saving || password.isEmpty || address.isEmpty || email.isEmpty)
-        }.buttonStyle(FoyerButton()).frame(maxWidth: 980)
+        }.buttonStyle(TheatrePrimaryButtonStyle()).frame(maxWidth: 980)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(EmptyStage())
     }
 }
 
@@ -247,44 +250,70 @@ struct Requests: View {
     @State private var entries: [RequestTitle] = []
     @State private var failed: String?
     @State private var selected: RequestTitle?
+    @State private var retry = 0
+    @State private var completed: String?
+    private var query: String { term.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var key: String { shelf.rawValue + "|" + query + "|\(retry)" }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
-            HStack {
-                TextField("Search Seerr", text: $term)
-                Menu(shelf.rawValue) {
+            HStack(spacing: 24) {
+                Text("Seerr").font(.system(size: 46, weight: .bold))
+                TextField("Search movies and series", text: $term).autocorrectionDisabled()
+                if !query.isEmpty {
+                    Button("Clear") { term = "" }
+                }
+                Menu(query.isEmpty ? shelf.rawValue : "Browse") {
                     ForEach(DiscoverShelf.allCases) { choice in
                         Button(choice.rawValue) { term = ""; shelf = choice }
                     }
                 }
-            }.focusSection()
-            if loading { ProgressView() }
-            else if entries.isEmpty && failed == nil { Text("No results for this search.") }
-            if let failed { Text(failed) }
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 13) {
-                    ForEach(entries, id: \.self) { item in
-                        Button { selected = item } label: {
-                            HStack { Text(item.label)
-                                Text(item.year)
-                                Spacer()
-                                Text(item.mediaInfo?.state ?? "Request") }
-                        }.buttonStyle(FoyerButton())
-                    }
-                }.padding(17)
+            }.buttonStyle(TheatreGlassButtonStyle()).padding(.horizontal, 24).focusSection()
+            if let failed {
+                Text(failed).font(.body).foregroundStyle(Color.amber)
+                Button("Try again") { retry += 1 }.buttonStyle(TheatreGlassButtonStyle())
+            } else if loading || completed != key {
+                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if entries.isEmpty {
+                ContentUnavailableView("No titles found", systemImage: "magnifyingglass",
+                                       description: Text("Try a different title or browse another category."))
+            } else {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 12) {
+                        ForEach(entries, id: \.self) { item in
+                            Button { selected = item } label: {
+                                HStack(spacing: 22) {
+                                    Image(systemName: item.mediaType == "tv" ? "tv" : "film")
+                                    Text(item.label).lineLimit(1)
+                                    Text(item.year).font(.caption).opacity(0.75)
+                                    Spacer()
+                                    Text(item.mediaInfo?.state ?? "View details").font(.caption).fixedSize()
+                                    Image(systemName: "chevron.right").font(.caption)
+                                }
+                            }.buttonStyle(TheatreRowButtonStyle())
+                        }
+                    }.padding(24)
+                }.focusSection()
             }
-        }.frame(maxWidth: 1400)
-            .task(id: shelf.rawValue + "|" + term) {
+            Spacer(minLength: 0)
+        }.frame(maxWidth: 1420)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .background(TheatreTheme.obsidian.ignoresSafeArea())
+            .task(id: key) {
+                let request = key
+                guard completed != request else { return }
                 loading = true
+                failed = nil
                 defer { if !Task.isCancelled { loading = false } }
-                entries = []
-                try? await Task.sleep(for: .milliseconds(500))
-                guard !Task.isCancelled else { return }
                 do {
-                    let result = try await room.desk.search(term, shelf: shelf)
-                    if !Task.isCancelled { entries = result
-                        failed = nil }
-                } catch { if !Task.isCancelled { failed = explain(error) }}
-            }.navigationDestination(item: $selected) { item in RequestDetails(item: item, desk: room.desk) }
+                    if !query.isEmpty { try await Task.sleep(for: .milliseconds(300)) }
+                    let result = try await room.desk.search(query, shelf: shelf)
+                    guard !Task.isCancelled, key == request else { return }
+                    entries = result
+                    completed = request
+                } catch { if !Task.isCancelled && key == request { failed = explain(error) } }
+            }
+            .navigationDestination(item: $selected) { item in RequestDetails(item: item, desk: room.desk) }
     }
 }
 
@@ -297,11 +326,17 @@ struct RequestDetails: View {
     @State var detail: RequestTitle?
     @State var season: Int?
     @State var confirm = false
-    @State var sent = false
+    @State private var sending = false
+    @State private var submitted: Set<Int> = []
+    @State private var uncertain: Int?
     @State var message: String?
+    private var requestKey: Int { season ?? -1 }
+    @State private var refresh = 0
+    @State private var loadError: String?
     var body: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            Text(item.label).font(.title)
+        VStack(alignment: .leading, spacing: 23) {
+            Text("Seerr").font(.headline).foregroundStyle(Color.amber)
+            Text(item.label).font(.system(size: 57, weight: .semibold, design: .serif)).lineLimit(2)
             Text(detail?.overview ?? item.overview ?? "").lineLimit(5)
             if let detail {
                 Text(detail.mediaInfo?.state ?? "Not requested")
@@ -309,7 +344,7 @@ struct RequestDetails: View {
                     ProgressView(value: progress) { Text("Downloading · " + progress.formatted(.percent.precision(.fractionLength(0)))) }
                 }
                 if let id = detail.mediaInfo?.jellyfinID {
-                    Button("Open in Jellyfin library") { Task { await room.byID(id) } }.buttonStyle(FoyerButton())
+                    Button("Open in Jellyfin library") { Task { await room.byID(id) } }.buttonStyle(TheatrePrimaryButtonStyle())
                 }
                 if !related.isEmpty {
                     Menu("Recommended from Seerr") {
@@ -319,24 +354,60 @@ struct RequestDetails: View {
                     }
                 }
                 if item.mediaType == "tv" {
-                    Menu(season.map { "Season \($0)" } ?? "Choose season") {
-                        ForEach(detail.seasons ?? [], id: \.seasonNumber) { s in
-                            Button(s.name ?? "Season \(s.seasonNumber)") { season = s.seasonNumber }}
+                    let choices = detail.seasons ?? []
+                    if choices.count == 1, let first = choices.first {
+                        Text(first.name ?? "Season \(first.seasonNumber)").font(.headline)
+                    } else if choices.isEmpty {
+                        Text("No seasons are available to request.").font(.body)
+                    } else {
+                        Menu(season.map { "Season \($0)" } ?? "Choose season") {
+                            ForEach(choices, id: \.seasonNumber) { s in
+                                Button(s.name ?? "Season \(s.seasonNumber)") { season = s.seasonNumber }
+                            }
+                        }
                     }
                 }
-                if detail.mediaInfo?.canRequest(item.mediaType, season: season) != false {
-                    Button("Request on Seerr") { confirm = true }.buttonStyle(FoyerButton())
-                        .disabled(sent || (item.mediaType == "tv" && season == nil))
+                if uncertain == requestKey {
+                    Button("Check request status") { refresh += 1 }
+                } else if (item.mediaType != "tv" || season != nil),
+                          !submitted.contains(requestKey),
+                          detail.mediaInfo?.canRequest(item.mediaType, season: season) != false {
+                    Button(sending ? "Sending request…" : "Request on Seerr") {
+                        if !sending { confirm = true }
+                    }.buttonStyle(TheatrePrimaryButtonStyle())
                 }
-            } else if message == nil { ProgressView() }
+            } else if loadError == nil { ProgressView() }
+            if let loadError {
+                Text(loadError).foregroundStyle(Color.amber)
+                Button("Try again") { refresh += 1 }
+            }
             if let message { Text(message) }
-        }.frame(maxWidth: 1160)
+        }.buttonStyle(TheatreGlassButtonStyle()).frame(maxWidth: 1160)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(EmptyStage())
             .navigationDestination(item: $relatedChoice) { title in RequestDetails(item: title, desk: desk) }
             .task(id: item.id) { related = (try? await desk.recommendations(item)) ?? [] }
-            .task {
+            .onChange(of: season) { _, _ in message = nil }
+            .task(id: refresh) {
+                loadError = nil
                 while !Task.isCancelled {
-                    do { detail = try await desk.detail(item) } catch { message = explain(error)
-                        return }
+                    do {
+                        let current = try await desk.detail(item)
+                        try Task.checkCancellation()
+                        let options = current.seasons ?? []
+                        if item.mediaType == "tv" {
+                            if options.count == 1 { season = options.first?.seasonNumber }
+                            else if !options.contains(where: { $0.seasonNumber == season }) { season = nil }
+                        }
+                        detail = current
+                        if uncertain == requestKey && current.mediaInfo?.canRequest(item.mediaType, season: season) == false {
+                            uncertain = nil
+                            message = current.mediaInfo?.state
+                        }
+                    } catch {
+                        if !Task.isCancelled { loadError = explain(error) }
+                        return
+                    }
                     try? await Task.sleep(for: .seconds(detail?.mediaInfo?.progress != nil ? 6 : 30))
                 }
             }
@@ -346,13 +417,20 @@ struct RequestDetails: View {
                 titleVisibility: .visible
             ) {
                 Button("Confirm request") {
-                    guard !sent else { return }
-                    sent = true
+                    let key = requestKey, chosenSeason = season
+                    guard !sending, !submitted.contains(key), uncertain != key else { return }
+                    sending = true
                     Task {
-                        do { try await desk.request(item, season: season)
-                            message = "Request sent."
-                            detail = try await desk.detail(item) } catch {
-                            message = "Check Seerr before sending another request." }
+                        defer { sending = false }
+                        do {
+                            try await desk.request(item, season: chosenSeason)
+                            submitted.insert(key)
+                            if requestKey == key { message = "Request sent." }
+                            refresh += 1
+                        } catch {
+                            uncertain = key
+                            if requestKey == key { message = "Couldn’t confirm the request. Check Seerr before trying again." }
+                        }
                     }
                 }
                 Button("Cancel", role: .cancel) {}
