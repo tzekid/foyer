@@ -26,3 +26,7 @@ Names beside the links identify the contributors who published the artwork or fr
 [by4]: https://creativecommons.org/licenses/by/4.0/
 [by3]: https://creativecommons.org/licenses/by/3.0/
 [by25]: https://creativecommons.org/licenses/by/2.5/
+
+## Playback screenshot
+
+[Player.jpg](Player.jpg) shows Foyer playing an excerpt of [*Big Buck Bunny*](https://peach.blender.org/about/) (2008), © Blender Foundation / [www.bigbuckbunny.org](https://peach.blender.org/), under [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). The test used the [Blender download](https://download.blender.org/peach/bigbuckbunny_movies/), selected a short excerpt and replaced its soundtrack with silence. The player supplies the controls over the film. The repository includes this screenshot only.

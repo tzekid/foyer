@@ -1,55 +1,65 @@
 # Foyer · Jellyfin for Apple TV
 
-Press Play to pick up a film where you left off. Tonight keeps six choices beside the artwork, with the time left on each film you’ve started. If someone else has the remote, find the next episode on your iPhone and send it to the TV.
+Foyer is a native Apple TV player for your Jellyfin library, with an optional iPhone remote. **Tonight** keeps six choices beside the artwork. See how much time is left, then press Play to pick up where you stopped.
 
-![Tonight in Foyer, showing Charge, the time left and four films in progress](Docs/Screens/Home.jpg)
+![Tonight showing Charge and six films from the demo library](Docs/Screens/Home.jpg)
 
-**[Try it on a Mac](#try-it-on-a-mac)** · **[Install on Apple TV](Docs/Install.md)** · **[How it works](Docs/Engineering.md)**
+**[Try it on a Mac](#try-it-on-a-mac)** · **[Install on Apple TV](Docs/Install.md)** · **[Connect an iPhone](Docs/Install.md#use-the-iphone-remote)** · **[How it works](Docs/Engineering.md)**
 
-Foyer runs on tvOS 26 or later. You build it with Xcode and connect it to your own Jellyfin server over HTTPS. There’s no App Store download or bundled video service.
-
-## Try it on a Mac
-
-1. [Download the source](https://github.com/tzekid/foyer/archive/refs/heads/main.zip), unzip it and open **Foyer.xcodeproj** in Xcode. Give the first download of the playback libraries time to finish.
-2. Choose **Foyer** next to the Run button. Pick an **Apple TV simulator**, then click **Run**. For a physical TV, follow the [pairing and signing guide](Docs/Install.md) first.
-3. Enter your Jellyfin server address. Choose **Quick Connect**, then go to **Profile → Quick Connect** in a Jellyfin app where you’re signed in and enter the TV code. A username and password also work.
-
-If you use a coding assistant, open the repository with it and ask *“Read Docs/Install.md, check my Xcode setup and run Foyer in the Apple TV simulator. Leave sign-in to me.”*
+You build Foyer in Xcode. You’ll need a Mac, tvOS 26 or later and your own Jellyfin server with an HTTPS address. For a physical TV, check [signing and app capabilities](Docs/Install.md#prepare-a-copy-for-your-devices) first.
 
 ## With the remote in hand
 
-| To… | Press… |
+| Resume or start over | Browse your library |
 | --- | --- |
-| See what’s next on Tonight | Down to enter the list, then Up or Down to browse |
-| Start or resume the highlighted film | Play/Pause |
-| Read about it or pick an episode | The centre button |
-| Jump from Tonight to Find | Right, even halfway down the list |
-| Browse all your movies | Open Library → Movies. Use all four directions to move between posters |
-| Go back to the same poster | Back from the movie’s details |
-| Change audio, subtitles or playback speed | Down during playback |
-| Return to the top tabs | Back from a section’s main screen |
+| [![Charge with Resume and Start Over controls](Docs/Screens/Title.jpg)](Docs/Screens/Title.jpg) | [![Seven Blender films in the Movies grid](Docs/Screens/Library.jpg)](Docs/Screens/Library.jpg) |
 
-| Resume or start over | Browse the library |
-| --- | --- |
-| [![Charge with resume and start-over controls](Docs/Screens/Title.jpg)](Docs/Screens/Title.jpg) | [![Foyer’s Movies screen with seven films and sorting controls](Docs/Screens/Library.jpg)](Docs/Screens/Library.jpg) |
+- **Find a title.** Press Right anywhere in Tonight to search. Choose **Episodes** when you remember an episode name. Movie and series matches get their own list.
+- **Keep your place.** Open a movie and press Back to return to the same poster. Long seasons open at the episode you can resume.
+- **Adjust playback.** Press Down to switch tracks, change subtitles or choose a streaming quality. On servers with Trickplay images, the preview follows the time you’re seeking to.
 
-These are tvOS simulator captures of the running client. The demo library uses [Blender Open Movies](Docs/Screens/CREDITS.md) with sample watch progress.
+![The playback menu open during Big Buck Bunny](Docs/Screens/Player.jpg)
 
-## Bring your iPhone
+These TV screenshots come from the tvOS simulator running Foyer with [Blender Open Movies](Docs/Screens/CREDITS.md) and sample watch progress.
 
-Build **FoyerRemote** on an iPhone running iOS 26 or later. Sign into the same server, open Foyer on the TV, then select that TV on the phone. You can search, start playback, scrub, pause and change tracks while the film stays on screen. Tap skip several times to send the combined jump. [Set up the phone and pair a TV](Docs/Install.md#use-the-iphone-remote).
+## Try it on a Mac
+
+1. [Download the source](https://github.com/tzekid/foyer/archive/refs/heads/main.zip), unzip it and open **Foyer.xcodeproj**. Let Xcode finish downloading the playback libraries.
+2. Choose **Foyer** next to the Run button. Pick an **Apple TV simulator** and click **Run**.
+3. Enter your server address. Choose **Quick Connect**, then enter the TV code under **Profile → Quick Connect** in a Jellyfin app where you’re already signed in. Your username and password also work.
+
+For a real TV, follow the [pairing and installation guide](Docs/Install.md). The project has been tested with Xcode 27.3 and Jellyfin 12.3.0.
 
 <details>
-<summary>See the iPhone remote during playback</summary>
+<summary>Using Git or a coding assistant?</summary>
 
-<img src="Docs/Screens/Remote.jpg" alt="Foyer Remote paused 21 seconds into the test video, with audio and subtitle choices under the playback controls" width="290">
+```sh
+git clone https://github.com/tzekid/foyer.git
+cd foyer
+open Foyer.xcodeproj
+```
 
-Captured during the [two-device test](Docs/Engineering.md#run-the-workflows). The test generates its own video and cover art.
+You can ask a coding assistant to *“Read Docs/Install.md, check my Xcode setup and run Foyer in the Apple TV simulator. Leave sign-in to me.”*
 
 </details>
 
-## Inside the project
+## Bring your iPhone
 
-The TV and phone are native Swift apps. Jellyfin handles sessions, permissions and watch history. [Engineering notes](Docs/Engineering.md) trace a remote press through the player, explain the C23 experiments, and show how to reproduce a two-device test with a disposable Jellyfin server.
+[Install Foyer Remote](Docs/Install.md#use-the-iphone-remote) on an iPhone running iOS 26 or later. You can scan the TV’s Quick Connect code to approve sign-in. Choose the TV on the phone to search, start the next episode, pause or change tracks. Several quick taps on skip send one combined jump.
 
-A standard Jellyfin server supports browsing and playback. FileList, Downloads and Storage appear only on installations with the additional server integration. That service and its credentials are outside this repository.
+<details>
+<summary>See the phone during playback</summary>
+
+<img src="Docs/Screens/Remote.jpg" alt="Foyer Remote paused 21 seconds into the test video, with audio and subtitle choices below the playback controls" width="290">
+
+Captured during the [two-device test](Docs/Engineering.md#run-the-workflows), which generates its own video and cover art.
+
+</details>
+
+## How it works
+
+The Swift 6 apps use SwiftUI for most screens. UIKit keeps a stable selection as long lists grow. The TV uses mpv to play formats including MKV, MP4 and AVI. Jellyfin manages profiles, permissions and watch history.
+
+A standard Jellyfin server is enough to watch your library. Requests require Seerr. FileList, Downloads and Storage depend on a private server integration that isn’t included here.
+
+[Engineering notes](Docs/Engineering.md) trace a seek from the remote to the server, explain the C23 experiments and show how to run the silent test suite with a disposable Jellyfin server.

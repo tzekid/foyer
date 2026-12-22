@@ -10,6 +10,8 @@ Two more failures were visible only after scrolling. A permanent information bar
 
 Search exposed a different problem. A result can arrive before its poster and synopsis. Comparing only the title ID prevented the preview from updating. [Find](../App/Discovery.swift) keeps the ID for navigation and compares the content for display. The test enters a query on the TV keyboard and checks that late details appear without moving focus.
 
+The server can return so many matching episodes that the first page contains no movies. Foyer searches [titles and episodes separately](../Core/Service.swift). Jellyfin’s [search provider request](https://github.com/jellyfin/jellyfin/blob/248e0dbfa8125a092f998a0a8abcf3837a030e9e/Jellyfin.Api/Controllers/ItemsController.cs#L353-L394) limits the candidate set before ranking it. If that limit is reached, Foyer marks the count with a plus sign. As the viewer asks for more results, it widens the search and merges unseen IDs without moving the earlier rows.
+
 ## Where the code runs
 
 | Component | Choice | What it owns |
@@ -32,6 +34,12 @@ SwiftUI handles most layout and focus. The poster grid and episode list use UIKi
 4. [Playback reporting](../Core/Service.swift) serialises updates for a session, so an older progress report can’t overtake a stop.
 
 The production player uses an existing decoder stack to cover heterogeneous libraries. The [C23 pilot](../Pilot/RESULTS.md) investigates a narrower question. Can a decoder seek across partial data and resume both video and audio in sync? A regression delivered a picture after a backward seek while dropping audio. The repaired test checks timestamps and continued delivery on both tracks. Its timings describe the simulator fixture. HDMI output and performance on a real TV require separate measurements.
+
+## Measuring scrolling
+
+A display callback can arrive on time while focus lands on the wrong item. To check both, record the requested and selected item IDs in order, the time of each focus change and the intervals between display callbacks. Run the same route forward and back several times, then leave the section and return. A stable average can hide a pause on the first press.
+
+The [remote tests](../UITests/DownloadsJourney.swift) also exercise a failed page load, a large mixed search and a return from Settings or Storage. They run in a simulator. A repeatable focus sequence on the Apple TV can check layout and timing, but only a real remote can establish how a swipe or a sustained press feels.
 
 ## Run the workflows
 
