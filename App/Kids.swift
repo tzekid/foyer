@@ -65,8 +65,7 @@ struct KidsPanel: View {
     @State private var repeated = ""
     @State private var errorText: String?
     @State private var busy = false
-    @State private var attempts = 0
-    @State private var waiting = false
+    private var waiting: Bool { house.unlockDelayed && !locking }
     var locking: Bool { house.lock == nil }
     var body: some View {
         VStack(alignment: .leading, spacing: 27) {
@@ -81,8 +80,8 @@ struct KidsPanel: View {
             if let errorText { Text(errorText).foregroundStyle(Color.amber) }
             Button { submit() } label: {
                 HStack(spacing: 16) {
-                    if busy { ProgressView() }
-                    Text(busy ? (waiting ? "Wait before trying again…" : "Checking…")
+                    if busy || waiting { ProgressView() }
+                    Text(busy || waiting ? (waiting ? "Wait before trying again…" : "Checking…")
                          : locking ? "Stay on this profile" : "Unlock profiles")
                 }
             }
@@ -91,13 +90,12 @@ struct KidsPanel: View {
     }
 
     func submit() {
-        guard !busy else { return }
+        guard !busy, !waiting else { return }
         guard !pin.isEmpty else { errorText = "Enter the six-digit PIN."; return }
         errorText = nil
         busy = true
         Task {
             defer { busy = false
-                waiting = false
                 pin = ""
                 repeated = "" }
             do {
@@ -105,6 +103,7 @@ struct KidsPanel: View {
                     try lock.remove(pin: pin)
                     house.current = nil
                     house.lock = nil
+                    house.failedUnlocks = 0
                 } else if let account = house.current {
                     guard repeated == pin else { throw Failure("These PINs don’t match.") }
                     let lock = try await KidsLock.enable(account, pin: pin)
@@ -115,9 +114,13 @@ struct KidsPanel: View {
                 }
             } catch {
                 errorText = explain(error)
-                if !locking { attempts += 1
-                    waiting = true
-                    try? await Task.sleep(for: .seconds(min(30, attempts * 2))) }
+                if !locking {
+                    // Navigating away and back should not shorten the delay.
+                    house.failedUnlocks += 1
+                    house.unlockDelayed = true
+                    try? await Task.sleep(for: .seconds(min(30, house.failedUnlocks * 2)))
+                    house.unlockDelayed = false
+                }
             }
         }
     }

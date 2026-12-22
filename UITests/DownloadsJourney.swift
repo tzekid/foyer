@@ -164,6 +164,59 @@ final class DownloadsJourney: XCTestCase {
         expectFocus(app.buttons["Downloads"])
     }
 
+    func testProfileSelectorAndBackKeepTheSignedInAccount() throws {
+        #if targetEnvironment(simulator)
+        continueAfterFailure = false
+        app.launchEnvironment = ["FOYER_FIXTURE": "1"]
+        app.launch()
+        expectFocus(app.buttons["Tonight"])
+        for _ in 0..<5 { remote.press(.right) }
+        expectFocus(app.buttons["profiles"])
+        remote.press(.select)
+        let picker = app.staticTexts["Who’s watching?"]
+        XCTAssertTrue(picker.waitForExistence(timeout: 5), app.debugDescription)
+        capture("Choose profile")
+        remote.press(.menu)
+        expectFocus(app.buttons["Tonight"])
+        XCTAssertTrue(app.buttons["profiles"].exists)
+        XCTAssertFalse(picker.exists)
+        #else
+        throw XCTSkip("Local TV fixture only")
+        #endif
+    }
+
+    func testBackLeavesSignInStepsWithoutExiting() throws {
+        #if targetEnvironment(simulator)
+        continueAfterFailure = false
+        app.launchEnvironment = ["FOYER_LOCAL": "http://127.0.0.1:18887"]
+        app.launch()
+        let server = app.textFields["server"]
+        XCTAssertTrue(server.waitForExistence(timeout: 8))
+        expectFocus(server)
+        remote.press(.down)
+        let quick = app.buttons["quickConnect"]
+        expectFocus(quick)
+        remote.press(.select)
+        XCTAssertTrue(app.staticTexts["654321"].waitForExistence(timeout: 6), app.debugDescription)
+        XCTAssertTrue(app.staticTexts["127.0.0.1"].exists)
+        capture("Quick Connect")
+        remote.press(.menu)
+        expectFocus(quick)
+        remote.press(.down)
+        let manual = app.buttons["credentials"]
+        expectFocus(manual)
+        remote.press(.select)
+        expectFocus(app.textFields["username"])
+        capture("Manual sign in")
+        remote.press(.menu)
+        expectFocus(manual)
+        XCTAssertTrue(server.exists)
+        XCTAssertFalse(app.textFields["username"].exists)
+        #else
+        throw XCTSkip("Local TV fixture only")
+        #endif
+    }
+
     func testSearchLocalAndFileListWithoutLosingTheFocusedTitle() throws {
         #if targetEnvironment(simulator)
         continueAfterFailure = false
@@ -247,9 +300,9 @@ final class DownloadsJourney: XCTestCase {
         XCTAssertTrue(menu.hasFocus || menu.descendants(matching: .any)
             .matching(NSPredicate(format: "hasFocus == YES")).firstMatch.exists)
         remote.press(.select)
-        capture("Sources")
         let episodes = app.cells.containing(.any, identifier: "Episodes (132)").firstMatch
         XCTAssertTrue(episodes.waitForExistence(timeout: 4), app.debugDescription)
+        capture("Sources")
         for _ in 0..<2 {
             if episodes.hasFocus { break }
             remote.press(.down)
@@ -260,6 +313,9 @@ final class DownloadsJourney: XCTestCase {
         XCTAssertTrue(firstEpisode.waitForExistence(timeout: 5))
         remote.press(.down)
         expectFocus(firstEpisode)
+        XCTAssertTrue(firstEpisode.label.hasPrefix("Episode 1"), firstEpisode.label)
+        XCTAssertTrue(firstEpisode.label.contains("Film club"))
+        XCTAssertTrue(firstEpisode.label.contains("S1 E1"))
         capture("Episode matches")
         remote.press(.menu)
         expectFocus(app.buttons["Find"])
@@ -293,6 +349,41 @@ final class DownloadsJourney: XCTestCase {
         remote.press(.select)
         expectFocus(search)
         XCTAssertTrue(app.buttons["find.title.sample"].waitForExistence(timeout: 6))
+        #else
+        throw XCTSkip("Local TV fixture only")
+        #endif
+    }
+
+    func testBulkHistoryChangesRequireConfirmation() throws {
+        #if targetEnvironment(simulator)
+        continueAfterFailure = false
+        app.launchEnvironment = ["FOYER_FIXTURE": "1"]
+        app.launch()
+        expectFocus(app.buttons["Tonight"])
+        remote.press(.right)
+        remote.press(.right)
+        expectFocus(app.buttons["Library"])
+        remote.press(.down)
+        remote.press(.down)
+        expectFocus(app.buttons["Shows"])
+        remote.press(.select)
+        expectFocus(app.cells["film.series0"])
+        remote.press(.select)
+        expectFocus(app.buttons["playTitle"])
+        let watched = app.buttons["title.watched"]
+        for _ in 0..<5 {
+            if watched.hasFocus { break }
+            remote.press(.right)
+        }
+        expectFocus(watched)
+        remote.press(.select)
+        let apply = app.buttons["Mark all watched"]
+        XCTAssertTrue(apply.waitForExistence(timeout: 4))
+        capture("Confirm all episodes")
+        remote.press(.menu)
+        XCTAssertTrue(apply.waitForNonExistence(timeout: 4))
+        expectFocus(watched)
+        XCTAssertEqual(watched.label, "Mark watched")
         #else
         throw XCTSkip("Local TV fixture only")
         #endif

@@ -89,6 +89,10 @@ class Fixture(BaseHTTPRequestHandler):
         pass
 
     def serve(self):
+        if self.command == "POST" and urlsplit(self.path).path == "/QuickConnect/Initiate":
+            return self.reply({"Secret": "test-session", "Code": "654321", "Authenticated": False})
+        if self.command == "GET" and urlsplit(self.path).path == "/QuickConnect/Connect":
+            return self.reply({"Authenticated": False})
         if self.path == "/pair" and os.environ.get("FOYER_HANDOFF") == "1":
             if self.command == "POST":
                 n=int(self.headers.get("Content-Length",0))

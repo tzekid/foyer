@@ -131,7 +131,7 @@ struct Preferences: View {
             Spacer(minLength: 12)
 
             Button {
-                house.current = nil
+                house.chooseProfile()
             } label: {
                 HStack(spacing: 14) {
                     Image(systemName: "person.2.circle")

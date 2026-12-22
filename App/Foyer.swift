@@ -7,7 +7,15 @@ struct FoyerApp: App {
     var body: some Scene {
         WindowGroup {
             Group {
-                if house.needsKeychain { Button("Try reading profiles again") { house.restore() }}
+                if house.needsKeychain {
+                    ContentUnavailableView {
+                        Label("Can’t open saved profiles", systemImage: "lock")
+                    } description: {
+                        Text("Foyer couldn’t read the saved sign-in or profile restrictions.")
+                    } actions: {
+                        Button("Try again") { house.restore() }.buttonStyle(TheatrePrimaryButtonStyle())
+                    }.background(EmptyStage())
+                }
                 else if let profile = house.current {
                     if let lock = house.lock {
                         RestrictedEntrance(profile: profile, lock: lock).id(profile.id)
@@ -35,19 +43,25 @@ private struct RestrictedEntrance: View {
     @State private var allowed = false
     @State private var blocked = false
     @State private var retry = 0
+    @State private var unlock = false
 
     var body: some View {
         Group {
             if allowed { Library(profile: profile, restricted: true) }
-            else if blocked {
-                VStack(spacing: 28) {
-                    Text("Couldn’t confirm the restrictions on this profile.")
-                    Button("Check again") { retry += 1 }
-                    KidsPanel()
-                }
+            else if blocked && unlock {
+                KidsPanel().onExitCommand { unlock = false }
+            } else if blocked {
+                ContentUnavailableView {
+                    Label("Kids mode is locked", systemImage: "lock")
+                } description: {
+                    Text("Jellyfin couldn’t confirm which titles this profile can watch.")
+                } actions: {
+                    Button("Check again") { retry += 1 }.buttonStyle(TheatrePrimaryButtonStyle())
+                    Button("Leave Kids mode with PIN") { unlock = true }.buttonStyle(TheatreGlassButtonStyle())
+                }.background(EmptyStage())
             } else { ProgressView("Checking Kids mode…") }
         }
-        .onChange(of: phase) { _, value in if value == .background { allowed = false } }
+        .onChange(of: phase) { _, value in if value == .background { allowed = false; unlock = false } }
         .task(id: "\(phase == .active)-\(retry)") {
             guard phase == .active else { return }
             blocked = false
@@ -66,7 +80,29 @@ final class House {
     var profiles: [Account] = []
     var needsKeychain = false
     var lock: KidsLock?
-    var current: Account? { didSet { if let oldValue, oldValue.id != current?.id { TopShelf.clear() }}}
+    var failedUnlocks = 0
+    var unlockDelayed = false
+    var current: Account? {
+        didSet {
+            if current != nil { previousProfile = nil }
+            if let oldValue, oldValue.id != current?.id { TopShelf.clear() }
+        }
+    }
+    private var previousProfile: String?
+    var canReturnToProfile: Bool { previousProfile != nil && lock == nil && !needsKeychain }
+
+    func chooseProfile() {
+        guard lock == nil, !needsKeychain else { return }
+        previousProfile = current?.id
+        pending = nil
+        current = nil
+    }
+
+    func returnToProfile() {
+        guard canReturnToProfile, let previousProfile else { return }
+        self.previousProfile = nil
+        current = profiles.first { $0.id == previousProfile }
+    }
     var message: String?
     var pending: URL?
     func handle(_ url: URL) {

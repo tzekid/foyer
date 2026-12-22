@@ -236,7 +236,7 @@ struct Discover: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 15) {
             controls
-            if !linked {
+            if !linked && find.query.isEmpty {
                 libraryGrid
             } else {
                 results
@@ -255,6 +255,7 @@ struct Discover: View {
             find.selection = nil
             if find.query.isEmpty { find.scope = .all }
         }
+        .onChange(of: find.scope) { _, _ in find.selection = nil }
         .onChange(of: find.filters) { _, _ in
             find.selection = nil
             if !showFiles { find.scope = .all }
@@ -297,16 +298,11 @@ struct Discover: View {
             }
             if !find.query.isEmpty {
                 Menu {
-                    ForEach(linked ? SearchScope.allCases : [.all, .episodes], id: \.self) { source in
-                        Button {
-                            find.scope = source
-                            find.selection = nil
-                            focus = .search
-                        } label: {
-                            if source == find.scope { Label(scopeName(source), systemImage: "checkmark") }
-                            else { Text(scopeName(source)) }
+                    Picker("Search in", selection: $model.scope) {
+                        ForEach(linked ? SearchScope.allCases : [.all, .episodes], id: \.self) { source in
+                            Text(scopeName(source)).tag(source)
                         }
-                    }
+                    }.pickerStyle(.inline)
                 } label: {
                     Label(find.scope.rawValue, systemImage: "chevron.up.chevron.down")
                 }.buttonStyle(TheatreGlassButtonStyle()).accessibilityIdentifier("find.source")
@@ -459,8 +455,8 @@ struct Discover: View {
                 .font(.title2).lineLimit(2)
             if showFiles && !find.filters.isEmpty {
                 Button("Clear FileList filters") { find.filters = [:]; focus = .search }
-            } else if linked && find.scope != .all {
-                Button("Search both sources") { find.scope = .all; focus = .search }
+            } else if find.scope != .all {
+                Button(linked ? "Search both sources" : "Search all titles") { find.scope = .all; focus = .search }
             } else if !find.term.isEmpty {
                 Button("Clear search") { find.term = ""; focus = .search }
             } else {
@@ -539,13 +535,14 @@ struct Discover: View {
 
     private func localRow(_ film: Film) -> some View {
         Button { open(film) } label: {
-            FindLine(title: film.title, detail: film.episode.map { $0 + " · " + film.name } ?? film.metadata,
+            FindLine(title: film.searchTitle, detail: film.searchDetail,
                      trailing: "Library", symbol: film.playable ? "play.fill" : film.type == .series ? "tv" : "rectangle.stack.fill")
         }
         .buttonStyle(FindLineStyle())
         .focused($focus, equals: .library(film.id))
         .onPlayPauseCommand { remember(); room.play(film) }
         .accessibilityIdentifier("find.library." + film.id)
+        .accessibilityHint(film.playable ? "Select for details. Play Pause starts playback." : "Select to browse.")
     }
 
     private func fileRow(_ item: CatalogTitle) -> some View {
@@ -570,6 +567,16 @@ struct Discover: View {
         guard !room.restricted, !query.isEmpty, query.count <= 120 else { return }
         find.history = Array(([query] + find.history.filter { $0.caseInsensitiveCompare(query) != .orderedSame }).prefix(4))
         UserDefaults.standard.set(find.history, forKey: historyKey)
+    }
+}
+
+private extension Film {
+    // Episode names distinguish consecutive hits from the same series.
+    var searchTitle: String { type == .episode ? name : title }
+    var searchDetail: String {
+        guard type == .episode else { return metadata }
+        let remaining = progress.map { _ in minutes(duration - position) + " left" }
+        return [series, episode, remaining].compactMap { $0 }.joined(separator: " · ")
     }
 }
 
@@ -599,7 +606,7 @@ private struct FindLine: View {
     }
 }
 
-private struct FindLineStyle: ButtonStyle {
+struct FindLineStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         Face(content: configuration.label, pressed: configuration.isPressed)
     }
@@ -644,9 +651,10 @@ private struct FindInspector: View {
                     HStack(alignment: .center, spacing: 32) {
                         PosterTile(film: film, jelly: room.jelly, width: 214)
                         VStack(alignment: .leading, spacing: 20) {
-                            Text(film.title).font(.system(size: 46, weight: .semibold, design: .serif))
+                            Text(film.searchTitle).font(.system(size: 46, weight: .semibold, design: .serif))
                                 .lineLimit(4).minimumScaleFactor(0.68)
-                            Text(film.summary).font(.system(size: 26)).lineLimit(3).foregroundStyle(TheatreTheme.secondaryText)
+                            Text(film.type == .episode ? film.searchDetail : film.summary)
+                                .font(.system(size: 26)).lineLimit(3).foregroundStyle(TheatreTheme.secondaryText)
                             if film.playable {
                                 Label(film.progress == nil ? "Play" : "Resume", systemImage: "playpause.circle")
                                     .font(.system(size: 25, weight: .medium))

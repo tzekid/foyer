@@ -153,10 +153,20 @@ struct Library: View {
             .fixedSize(horizontal: true, vertical: false).layoutPriority(2)
             .padding(6).background(.black.opacity(0.39), in: Capsule())
             .overlay(Capsule().stroke(.white.opacity(0.12), lineWidth: 1))
-            HStack(spacing: 12) {
-                Image(systemName: room.restricted ? "lock.fill" : "person.crop.circle")
-                Text(room.jelly.profile.name).lineLimit(1)
-            }.font(.system(size: 26, weight: .medium)).foregroundStyle(.white.opacity(0.84))
+            Group {
+                if room.restricted {
+                    Label(room.jelly.profile.name, systemImage: "lock.fill")
+                        .font(.system(size: 26, weight: .medium)).foregroundStyle(.white.opacity(0.84))
+                } else {
+                    Button { house.chooseProfile() } label: {
+                        Label(room.jelly.profile.name, systemImage: "person.crop.circle")
+                    }
+                    .buttonStyle(TopTab(active: false))
+                    .accessibilityLabel("Change profile, " + room.jelly.profile.name)
+                    .accessibilityIdentifier("profiles")
+                }
+            }
+            .lineLimit(1)
             .frame(maxWidth: .infinity, alignment: .trailing)
         }.frame(maxWidth: .infinity, minHeight: 86)
             .focusSection()

@@ -29,6 +29,8 @@ struct TitlePage: View {
     @State private var requestedEpisode: String?
     @State private var showFullPlot = false
     @State private var showVersionsSheet = false
+    @State private var pendingHistoryChange: Film?
+    @State private var savingMark = false
 
     @FocusState private var heroFocus: HeroAction?
 
@@ -37,6 +39,12 @@ struct TitlePage: View {
         case favorite
         case watched
         case sharePlay
+    }
+
+    private var historyQuestion: String {
+        let series = movie.type == .series || movie.type == .season
+        let scope = series ? "every episode" : "every title"
+        return "Mark " + scope + (movie.watched ? " unwatched?" : " watched?")
     }
 
     private var focusedIconCaption: String? {
@@ -372,13 +380,31 @@ struct TitlePage: View {
 
             if movie.type != .person {
                 Button {
-                    mark(false)
+                    if [.series, .season, .boxSet, .playlist].contains(movie.type) { pendingHistoryChange = movie }
+                    else { mark(false) }
                 } label: {
                     Image(systemName: movie.watched ? "checkmark.circle.fill" : "checkmark.circle")
                 }
                 .buttonStyle(TheatreIconPillStyle(active: movie.watched, accent: .sea))
                 .focused($heroFocus, equals: .watched)
                 .accessibilityLabel(movie.watched ? "Mark unwatched" : "Mark watched")
+                .accessibilityIdentifier("title.watched")
+                .confirmationDialog(
+                    historyQuestion,
+                    isPresented: Binding(get: { pendingHistoryChange != nil },
+                                         set: { if !$0 { pendingHistoryChange = nil } }),
+                    titleVisibility: .visible,
+                    presenting: pendingHistoryChange
+                ) { snapshot in
+                    Button(snapshot.watched ? "Mark all unwatched" : "Mark all watched", role: .destructive) {
+                        guard movie.id == snapshot.id, movie.watched == snapshot.watched else { return }
+                        mark(false)
+                    }
+                    Button("Cancel", role: .cancel) {}
+                } message: { snapshot in
+                    let prefix = snapshot.type == .season ? snapshot.series.map { $0 + " · " } ?? "" : ""
+                    Text(prefix + snapshot.name + "\nThis changes watch history for " + room.jelly.profile.name + ".")
+                }
             }
 
             if movie.playable && !room.restricted && !room.party.joined {
@@ -829,9 +855,13 @@ struct TitlePage: View {
     }
 
     private func mark(_ favorite: Bool) {
+        guard !savingMark else { return }
+        savingMark = true
+        let target = movie
         Task {
+            defer { savingMark = false }
             do {
-                full = try await room.jelly.mark(movie, favorite: favorite)
+                full = try await room.jelly.mark(target, favorite: favorite)
                 room.revision += 1
             } catch {
                 room.error = explain(error)
