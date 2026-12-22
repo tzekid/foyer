@@ -88,9 +88,9 @@ struct FindTitleInfo: View {
     }
 
     var body: some View {
-        let width: CGFloat = compact ? 148 : 212
+        let width: CGFloat = compact ? 215 : 225
         VStack(alignment: .leading, spacing: compact ? 16 : 26) {
-            HStack(alignment: .top, spacing: 26) {
+            HStack(alignment: compact ? .center : .top, spacing: 26) {
                 if let id = film?.posterID {
                     FoyerImage(id: id, type: "Primary", width: 580, jelly: room.jelly, tag: film?.artTags["Primary"])
                         .frame(width: width, height: width * 1.5)
@@ -116,8 +116,8 @@ struct FindTitleInfo: View {
                 }
             }
             if let synopsis {
-                Text(synopsis).font(.system(size: compact ? 25 : 29))
-                    .lineSpacing(4).lineLimit(compact ? 4 : 6)
+                Text(synopsis).font(.system(size: compact ? 27 : 29))
+                    .lineSpacing(4).lineLimit(compact ? 5 : 6)
                     .foregroundStyle(Color.linen.opacity(0.9))
             } else if compact {
                 if movie.releases.count == 1, let release = movie.releases.first {

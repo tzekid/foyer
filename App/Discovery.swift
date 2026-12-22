@@ -11,7 +11,8 @@ final class FindSession {
     var term = ""
     var filters = [String: String]()
     var history = [String]()
-    var currentID: String?
+    fileprivate var selection: FindTarget?
+    fileprivate var scope: SearchScope = .all
     var local = [Film]()
     var page: CatalogPage?
     var previews = [String: CatalogTitle]()
@@ -25,10 +26,14 @@ final class FindSession {
     var query: String { term.trimmingCharacters(in: .whitespacesAndNewlines) }
     var criteria: FindCriteria { FindCriteria(query: query, filters: filters) }
 
-    var results: [CatalogTitle] {
-        let values = page?.movies ?? []
-        guard filters["sort"] == "year" else { return values }
-        return values.sorted { ($0.year ?? 0) > ($1.year ?? 0) }
+    private(set) var results: [CatalogTitle] = []
+
+    private func replacePage(_ value: CatalogPage?) {
+        page = value
+        let movies = value?.movies ?? []
+        results = filters["sort"] == "year"
+            ? movies.sorted { ($0.year ?? 0) > ($1.year ?? 0) }
+            : movies
     }
 
     func libraryMatch(_ title: CatalogTitle) -> Film? {
@@ -64,9 +69,9 @@ final class FindSession {
         guard key != pageKey || needsRefresh else { return }
         needsRefresh = false
         pageKey = nil
-        page = nil
+        replacePage(nil)
         previews.removeAll()
-        currentID = nil
+        if case .title = selection { selection = nil }
         catalogFailure = nil
         pageFailure = nil
         more = false
@@ -74,7 +79,7 @@ final class FindSession {
             if !key.query.isEmpty { try await Task.sleep(for: .milliseconds(390)) }
             let result = try await api.catalog(key.query, filters: key.filters)
             guard !Task.isCancelled, key == criteria else { return }
-            page = result
+            replacePage(result)
             pageKey = key
         } catch {
             if !Task.isCancelled, key == criteria { catalogFailure = explain(error) }
@@ -91,8 +96,13 @@ final class FindSession {
             let next = try await api.catalog("", cursor: cursor)
             guard key == criteria, key == pageKey, cursor == page?.next_cursor else { return nil }
             let updated = old.appending(next)
-            page = updated
-            previews.removeAll()
+            // The server can append a release to a card we already saw.
+            // Retain every other preview when advancing to the next page.
+            let prior = Dictionary(old.movies.map { ($0.id, $0.releases) }, uniquingKeysWith: { first, _ in first })
+            for movie in next.movies where prior[movie.id] != movie.releases {
+                previews[movie.id] = nil
+            }
+            replacePage(updated)
             return updated.movies.dropFirst(old.movies.count).first?.id
         } catch {
             if key == criteria, cursor == page?.next_cursor { pageFailure = explain(error) }
@@ -101,11 +111,12 @@ final class FindSession {
     }
 
     func preview(_ item: CatalogTitle, api: FileList) async {
-        guard previews[item.id] == nil else { return }
+        let request = criteria
+        guard previews[item.id] == nil, pageKey == request else { return }
         do {
-            try await Task.sleep(for: .milliseconds(350))
+            try await Task.sleep(for: .milliseconds(175))
             let value = try await api.details(item.id)
-            guard !Task.isCancelled, item.id == value.id, pageKey == criteria else { return }
+            guard !Task.isCancelled, item.id == value.id, pageKey == request, request == criteria else { return }
             previews[item.id] = value
         } catch {
             // A missing synopsis or poster must leave the catalog row actionable.
@@ -113,45 +124,62 @@ final class FindSession {
     }
 }
 
-struct Discover: View {
-    private enum Target: Hashable {
-        case search, library(String), title(String), more
-    }
+private enum FindTarget: Hashable {
+    case search, library(String), title(String), more
+}
 
+private enum SearchScope: String, CaseIterable {
+    case all = "All results"
+    case library = "Library"
+    case fileList = "FileList"
+}
+
+struct Discover: View {
     @Environment(Room.self) private var room
     @Environment(\.sectionStep) private var sectionStep
     @Environment(\.sectionEntry) private var sectionEntry
-    @FocusState private var focus: Target?
-    @State private var restore: Target?
+    @FocusState private var focus: FindTarget?
+    @State private var restore: FindTarget?
     @State private var requests = false
     @State private var chosen: CatalogTitle?
     private var find: FindSession { room.find }
     private var linked: Bool { room.privateTools }
     private var historyKey: String { "recent.search." + room.jelly.profile.id }
+    private var showLocal: Bool { !linked || (!find.query.isEmpty && find.scope != .fileList) }
+    private var showFiles: Bool { linked && (find.scope != .library || find.query.isEmpty) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: 15) {
             controls
-            if find.query.isEmpty, !find.history.isEmpty, !room.restricted { recent }
-            if !linked || !find.query.isEmpty { library }
-            if linked { catalog }
+            if !linked {
+                libraryGrid
+            } else {
+                results
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .padding(.horizontal, 22)
+        .padding(.horizontal, 18)
         .onAppear {
             if !room.restricted {
                 find.history = UserDefaults.standard.stringArray(forKey: historyKey) ?? []
             }
-            if let restore {
-                focus = find.needsRefresh ? .search : restore
-                self.restore = nil
-            }
         }
         .task(id: find.query) { await find.loadLibrary(room.jelly, linked: linked) }
         .task(id: find.criteria) { if linked { await find.loadCatalog(room.downloads.api) } }
+        .onChange(of: find.query) { _, _ in
+            find.selection = nil
+            if find.query.isEmpty { find.scope = .all }
+        }
+        .onChange(of: find.filters) { _, _ in
+            find.selection = nil
+            if find.scope == .library { find.scope = .all }
+        }
         .onChange(of: sectionEntry) { _, _ in focus = .search }
         .onChange(of: focus) { _, target in
-            if case let .title(id) = target { find.currentID = id }
+            switch target {
+            case .title, .library: find.selection = target
+            default: break
+            }
         }
         .navigationDestination(isPresented: $requests) { Requests(term: find.query) }
         .navigationDestination(item: $chosen) { Versions(initial: $0) }
@@ -159,203 +187,230 @@ struct Discover: View {
 
     private var controls: some View {
         @Bindable var model = find
-        return HStack(spacing: 24) {
-            HStack(spacing: 8) {
-                Image(systemName: "magnifyingglass").foregroundStyle(TheatreTheme.secondaryText)
-                    .padding(.leading, 24).accessibilityHidden(true)
-                TextField(linked ? "Search your library and FileList" : "Search movies and series", text: $model.term)
-                    .accessibilityIdentifier("find").autocorrectionDisabled().submitLabel(.search)
-                    .focused($focus, equals: .search).onSubmit { remember() }
-            }
-            .frame(maxWidth: linked ? .infinity : 1040)
-            .background(TheatreTheme.surface, in: Capsule())
-            .overlay(Capsule().strokeBorder(TheatreTheme.hairline, lineWidth: 1).allowsHitTesting(false))
+        return HStack(spacing: 21) {
+            TextField(linked ? "Search Jellyfin and FileList" : "Search movies and series", text: $model.term)
+                .textInputAutocapitalization(.never).autocorrectionDisabled().submitLabel(.search)
+                .accessibilityIdentifier("find")
+                .focused($focus, equals: .search).onSubmit { remember() }
+                .overlay(Capsule().strokeBorder(.white.opacity(0.25), lineWidth: 1.5).allowsHitTesting(false))
             if !find.term.isEmpty {
-                Button("Clear") { find.term = ""; focus = .search }
-                    .buttonStyle(TheatreGlassButtonStyle())
+                Button { find.term = ""; focus = .search } label: { Image(systemName: "xmark") }
+                    .accessibilityLabel("Clear search").buttonStyle(TheatreGlassButtonStyle())
+            } else if !find.history.isEmpty && !room.restricted {
+                Menu("Recent") {
+                    ForEach(find.history.prefix(4), id: \.self) { value in
+                        Button(value) { find.term = value; focus = .search }
+                    }
+                    Button("Clear history") {
+                        find.history = []
+                        UserDefaults.standard.removeObject(forKey: historyKey)
+                        focus = .search
+                    }
+                }.buttonStyle(TheatreGlassButtonStyle())
             }
-            if linked { FindFilters(filters: $model.filters) }
+            if linked {
+                if !find.query.isEmpty {
+                    Menu {
+                        ForEach(SearchScope.allCases, id: \.self) { source in
+                            Button {
+                                find.scope = source
+                                find.selection = nil
+                                focus = .search
+                            } label: {
+                                if source == find.scope { Label(scopeName(source), systemImage: "checkmark") }
+                                else { Text(scopeName(source)) }
+                            }
+                        }
+                    } label: {
+                        Label(find.scope.rawValue, systemImage: "chevron.up.chevron.down")
+                    }.buttonStyle(TheatreGlassButtonStyle()).accessibilityIdentifier("find.source")
+                }
+                FindFilters(filters: $model.filters)
+            }
             if !room.restricted && room.desk.connected {
                 Button("Request via Seerr") { remember(); requests = true }
                     .buttonStyle(TheatreGlassButtonStyle())
             }
-        }.frame(maxWidth: .infinity, alignment: .leading).focusSection()
+        }
+        .frame(maxWidth: .infinity, minHeight: 81, alignment: .leading).padding(.horizontal, 15).focusSection()
     }
 
-    private var recent: some View {
-        HStack(spacing: 18) {
-            Text("Recent searches").font(.caption).foregroundStyle(TheatreTheme.secondaryText)
-            ForEach(find.history.prefix(4), id: \.self) { value in
-                Button { find.term = value; focus = .search } label: {
-                    Text(value).lineLimit(1).frame(maxWidth: 232)
-                }
-            }
-            Button("Clear history") {
-                find.history = []
-                UserDefaults.standard.removeObject(forKey: historyKey)
-                focus = .search
-            }
-        }.buttonStyle(TheatreGlassButtonStyle(compact: true)).focusSection()
-    }
-
-    @ViewBuilder private var library: some View {
-        if let message = find.localFailure {
-            HStack {
-                Text(message).font(.caption)
-                Button("Retry library") { Task { await find.loadLibrary(room.jelly, linked: linked) } }
-                    .buttonStyle(TheatreGlassButtonStyle(compact: true))
-            }
-        } else if find.localKey != find.query {
-            ProgressView("Searching library…").font(.caption)
-        } else if find.local.isEmpty {
-            Text(find.query.isEmpty ? "Search by movie or series title." : "No matches in your library.")
-                .font(.caption).foregroundStyle(TheatreTheme.secondaryText)
-        } else {
-            VStack(alignment: .leading, spacing: 4) {
-                TheatreSectionHeader(title: find.query.isEmpty ? "Movies in your library" : "In your library")
-                if linked {
-                    ScrollView(.horizontal) {
-                        LazyHStack(spacing: 28) {
-                            ForEach(find.local) { item in libraryTile(item) }
-                        }.padding(.horizontal, 16).padding(.vertical, 12)
-                    }.frame(height: 168).scrollIndicators(.hidden).focusSection()
-                } else {
-                    ScrollView {
-                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 30), count: 6), spacing: 38) {
-                            ForEach(find.local) { item in libraryTile(item) }
-                        }.padding(18)
-                    }.focusSection()
-                }
-            }
+    private func scopeName(_ source: SearchScope) -> String {
+        switch source {
+        case .all: return source.rawValue
+        case .library: return find.localKey == find.query ? "Library (\(find.local.count))" : source.rawValue
+        case .fileList: return find.pageKey == find.criteria ? "FileList (\(find.results.count)\(find.page?.next_cursor == nil ? "" : "+"))" : source.rawValue
         }
     }
 
-    private func libraryTile(_ item: Film) -> some View {
-        Button {
-            remember()
-            restore = .library(item.id)
-            room.open(item)
-        } label: {
-            if linked {
-                HStack(spacing: 20) {
-                    PosterTile(film: item, jelly: room.jelly, width: 96)
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(item.title).font(.system(size: 28, weight: .semibold)).lineLimit(2)
-                        Text(item.summary).font(.system(size: 23)).foregroundStyle(TheatreTheme.secondaryText).lineLimit(2)
-                    }.frame(width: 335, alignment: .leading)
-                }.padding(.trailing, 20).background(TheatreTheme.surface, in: RoundedRectangle(cornerRadius: 16))
-            } else {
-                PosterCell(film: item, jelly: room.jelly, width: 231)
-            }
-        }
-        .buttonStyle(ArtFocus(caption: !linked)).focused($focus, equals: .library(item.id))
-        .onPlayPauseCommand { remember(); room.play(item) }
-        .accessibilityIdentifier("find.library." + item.id)
-    }
-
-    private var catalog: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            HStack {
-                TheatreSectionHeader(title: find.query.isEmpty && find.filters["sort"] == nil
-                                     ? "New on FileList" : "Download from FileList")
-                if !find.filters.isEmpty {
-                    Text(FindFilters.summary(find.filters)).font(.caption).lineLimit(1)
-                        .foregroundStyle(Color.amber).layoutPriority(1)
-                }
-            }
-            if let message = find.catalogFailure {
-                HStack(spacing: 30) {
-                    Text(message).font(.body)
-                    Button("Retry FileList") { Task { await find.loadCatalog(room.downloads.api) } }
-                        .buttonStyle(TheatreGlassButtonStyle())
-                }
-            } else if find.pageKey != find.criteria {
-                ProgressView("Loading FileList…").padding(.top, 28)
-            } else if find.page?.movies.isEmpty == true && find.page?.next_cursor == nil {
-                HStack(spacing: 30) {
-                    Text("No matching downloads.").font(.body).foregroundStyle(TheatreTheme.secondaryText)
-                    if !find.filters.isEmpty {
-                        Button("Clear filters") { find.filters = [:] }.buttonStyle(TheatreGlassButtonStyle())
+    private var results: some View {
+        HStack(alignment: .top, spacing: 44) {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 18) {
+                    if find.query.isEmpty {
+                        Text(find.filters.isEmpty ? "New on FileList" : "FileList").font(.system(size: 31, weight: .semibold))
+                    } else {
+                        if showLocal { Text(scopeName(.library)) }
+                        if showFiles { Text(scopeName(.fileList)) }
+                    }
+                    if !find.filters.isEmpty && showFiles {
+                        Text(FindFilters.summary(find.filters)).foregroundStyle(Color.amber)
                     }
                 }
-            } else {
-                catalogResults
-            }
-        }
-    }
+                .font(.system(size: 25, weight: .semibold)).lineLimit(1)
+                .frame(height: 37, alignment: .leading).padding(.horizontal, 16)
 
-    private var catalogResults: some View {
-        let rows = find.results
-        let highlighted = rows.first(where: { $0.id == find.currentID }) ?? rows.first
-        return HStack(alignment: .top, spacing: 52) {
-            ScrollViewReader { reader in
-                ScrollView {
-                    LazyVStack(spacing: 14) {
-                        ForEach(rows) { item in
-                            result(item).id(item.id)
-                        }
-                        if let failure = find.pageFailure {
-                            Text(failure).font(.caption).foregroundStyle(Color.amber)
-                            Button("Refresh results") {
-                                find.pageKey = nil
-                                Task { await find.loadCatalog(room.downloads.api) }
-                            }.buttonStyle(TheatreRowButtonStyle())
-                        }
-                        if let cursor = find.page?.next_cursor {
-                            Button(find.more ? "Loading…" : "More titles") {
-                                Task {
-                                    if let id = await find.loadMore(room.downloads.api, cursor: cursor), focus == .more {
-                                        reader.scrollTo(id, anchor: .center)
-                                        focus = .title(id)
+                // Library and catalog share one scroll viewport. The inspector
+                // occupies a separate column and never participates in row layout.
+                ScrollViewReader { reader in
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 9) {
+                            if showLocal {
+                                if find.localKey == find.query {
+                                    ForEach(find.local) { film in
+                                        localRow(film).id(FindTarget.library(film.id))
                                     }
-                                }
-                            }.buttonStyle(TheatreRowButtonStyle()).focused($focus, equals: .more)
-                        }
-                    }.padding(.vertical, 14).padding(.horizontal, 18)
-                }.focusSection()
-                .onAppear {
-                    if let id = find.currentID { reader.scrollTo(id, anchor: .center) }
+                                } else { localStatus }
+                            }
+                            if showFiles {
+                                if find.pageKey == find.criteria {
+                                    ForEach(find.results) { item in
+                                        fileRow(item).id(FindTarget.title(item.id))
+                                    }
+                                    if let failure = find.pageFailure {
+                                        Text(failure).font(.caption).foregroundStyle(Color.amber)
+                                        Button("Refresh results") {
+                                            find.needsRefresh = true
+                                            focus = .search
+                                            Task { await find.loadCatalog(room.downloads.api) }
+                                        }.buttonStyle(TheatreRowButtonStyle())
+                                    } else if let cursor = find.page?.next_cursor {
+                                        Button(find.more ? "Loading…" : "More titles") {
+                                            Task {
+                                                if let id = await find.loadMore(room.downloads.api, cursor: cursor), focus == .more {
+                                                    let target = FindTarget.title(id)
+                                                    reader.scrollTo(target, anchor: .center)
+                                                    await Task.yield()
+                                                    focus = target
+                                                }
+                                            }
+                                        }.buttonStyle(TheatreRowButtonStyle()).focused($focus, equals: .more)
+                                    }
+                                } else if let message = find.catalogFailure {
+                                    Text(message).font(.caption)
+                                    Button("Retry FileList") { Task { await find.loadCatalog(room.downloads.api) } }
+                                        .buttonStyle(TheatreGlassButtonStyle())
+                                } else { ProgressView("Searching FileList…").font(.caption) }
+                            }
+                            if (!showLocal || (find.localKey == find.query && find.local.isEmpty)) &&
+                                (!showFiles || (find.pageKey == find.criteria && find.results.isEmpty && find.page?.next_cursor == nil)) {
+                                noResults
+                            } else if showFiles && find.pageKey == find.criteria && find.results.isEmpty && !find.filters.isEmpty {
+                                Button("Clear FileList filters") { find.filters = [:]; focus = .search }
+                                    .buttonStyle(TheatreGlassButtonStyle())
+                            }
+                        }.padding(.horizontal, 16).padding(.vertical, 11)
+                    }
+                    .scrollIndicators(.hidden)
+                    .focusSection()
+                    .onAppear { restoreFocus(reader) }
+                    .onMoveCommand { direction in
+                        if direction == .left { sectionStep(-1) }
+                        if direction == .right { sectionStep(1) }
+                    }
                 }
-            }
-            .onMoveCommand { direction in
-                if direction == .left { sectionStep(-1) }
-                if direction == .right { sectionStep(1) }
-            }
-
-            if let item = highlighted {
-                let title = find.previews[item.id] ?? item
-                FindTitleInfo(movie: title, film: find.libraryMatch(title), compact: true)
-                    .padding(.top, 16)
-                    .frame(width: 696, alignment: .leading)
-                    .task(id: item.id) { await find.preview(item, api: room.downloads.api) }
-            }
+            }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            FindInspector(session: find, local: showLocal, files: showFiles)
+                .frame(width: 710, alignment: .leading)
+                .frame(maxHeight: .infinity, alignment: .center)
         }
     }
 
-    private func result(_ item: CatalogTitle) -> some View {
+    private func restoreFocus(_ reader: ScrollViewProxy) {
+        guard let target = restore else { return }
+        restore = nil
+        if find.needsRefresh { focus = .search; return }
+        reader.scrollTo(target, anchor: .center)
+        focus = target
+    }
+
+    @ViewBuilder private var localStatus: some View {
+        if let message = find.localFailure {
+            Text(message).font(.caption)
+            Button("Retry library") { Task { await find.loadLibrary(room.jelly, linked: linked) } }
+                .buttonStyle(TheatreGlassButtonStyle())
+        } else { ProgressView("Searching library…").font(.caption) }
+    }
+
+    private var noResults: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            Text(find.query.isEmpty ? "No titles here yet" : "No results for “\(find.query)”")
+                .font(.title2).lineLimit(2)
+            if showFiles && !find.filters.isEmpty {
+                Button("Clear FileList filters") { find.filters = [:]; focus = .search }
+            } else if linked && find.scope != .all {
+                Button("Search both sources") { find.scope = .all; focus = .search }
+            } else if !find.term.isEmpty {
+                Button("Clear search") { find.term = ""; focus = .search }
+            } else {
+                Button("Search by title") { focus = .search }
+            }
+        }.buttonStyle(TheatreGlassButtonStyle()).padding(.top, 40)
+    }
+
+    private var libraryGrid: some View {
+        ScrollViewReader { reader in
+            ScrollView {
+                if find.localKey != find.query { localStatus }
+                else if find.local.isEmpty { noResults }
+                else {
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 22), count: 6), spacing: 30) {
+                        ForEach(find.local) { film in
+                            Button { open(film) } label: {
+                                PosterCell(film: film, jelly: room.jelly, width: 191)
+                            }
+                            .buttonStyle(ArtFocus(caption: true)).focused($focus, equals: .library(film.id))
+                            .onPlayPauseCommand { remember(); room.play(film) }
+                            .accessibilityIdentifier("find.library." + film.id)
+                            .id(FindTarget.library(film.id))
+                        }
+                    }.padding(.horizontal, 16).padding(.vertical, 20)
+                }
+            }.focusSection().onAppear { restoreFocus(reader) }
+        }
+    }
+
+    private func open(_ item: Film) {
+        remember()
+        restore = .library(item.id)
+        room.open(item)
+    }
+
+    private func localRow(_ film: Film) -> some View {
+        Button { open(film) } label: {
+            FindLine(title: film.title, detail: film.episode.map { $0 + " · " + film.name } ?? film.metadata,
+                     trailing: "Library", symbol: film.playable ? "play.fill" : "rectangle.stack.fill")
+        }
+        .buttonStyle(FindLineStyle())
+        .focused($focus, equals: .library(film.id))
+        .onPlayPauseCommand { remember(); room.play(film) }
+        .accessibilityIdentifier("find.library." + film.id)
+    }
+
+    private func fileRow(_ item: CatalogTitle) -> some View {
         let title = find.previews[item.id] ?? item
-        let match = title.available != nil || find.libraryMatch(title) != nil
         let quality = title.releases.count == 1 ? title.releases.first?.profile?.label : nil
+        let detail = [title.year.map(String.init), title.kind, title.releaseLabel,
+                      title.available == nil ? quality : "In library"]
+            .compactMap { $0 }.joined(separator: " · ")
         return Button {
             remember()
             restore = .title(item.id)
             chosen = title
         } label: {
-            HStack(spacing: 22) {
-                VStack(alignment: .leading, spacing: 7) {
-                    Text(title.title).font(.system(size: 30, weight: .semibold)).lineLimit(1)
-                    Text([title.year.map(String.init), title.kind, title.releaseLabel,
-                          match ? "In library" : quality]
-                        .compactMap { $0 }.joined(separator: " · "))
-                        .font(.system(size: 23)).lineLimit(1).opacity(0.82)
-                }
-                Spacer(minLength: 4)
-                Text(title.sizeLabel).font(.system(size: 24, weight: .medium)).fixedSize()
-                Image(systemName: "chevron.right").font(.system(size: 21, weight: .semibold))
-            }
+            FindLine(title: title.title, detail: detail, trailing: title.sizeLabel, symbol: "arrow.down.circle")
         }
-        .buttonStyle(TheatreRowButtonStyle(selected: find.currentID == item.id))
-        .focused($focus, equals: .title(item.id))
+        .buttonStyle(FindLineStyle()).focused($focus, equals: .title(item.id))
         .accessibilityIdentifier("find.title." + item.id)
     }
 
@@ -366,6 +421,108 @@ struct Discover: View {
         UserDefaults.standard.set(find.history, forKey: historyKey)
     }
 }
+
+private struct FindLine: View {
+    let title: String
+    let detail: String
+    let trailing: String
+    let symbol: String
+    var body: some View {
+        HStack(spacing: 19) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title).font(.system(size: 30, weight: .semibold)).lineLimit(1)
+                if !detail.isEmpty {
+                    Text(detail).font(.system(size: 23, weight: .regular)).opacity(0.80).lineLimit(1)
+                }
+            }
+            Spacer(minLength: 0)
+            Label(trailing, systemImage: symbol).font(.system(size: 23, weight: .medium))
+                .monospacedDigit().fixedSize()
+        }
+        .padding(.horizontal, 24)
+        .frame(maxWidth: .infinity, minHeight: 91, maxHeight: 91, alignment: .leading)
+        .contentShape(Rectangle())
+    }
+}
+
+private struct FindLineStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        Face(content: configuration.label, pressed: configuration.isPressed)
+    }
+    private struct Face<Content: View>: View {
+        @Environment(\.isFocused) var focused
+        @Environment(\.accessibilityReduceMotion) var reduceMotion
+        let content: Content
+        let pressed: Bool
+        var body: some View {
+            content.foregroundStyle(focused ? TheatreTheme.obsidian : Color.linen)
+                .background(focused ? Color.linen : TheatreTheme.surface.opacity(0.76), in: RoundedRectangle(cornerRadius: 16))
+                .scaleEffect(reduceMotion ? 1 : pressed ? 0.985 : focused ? 1.018 : 1)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.13), value: focused)
+        }
+    }
+}
+
+private struct FindInspector: View {
+    @Environment(Room.self) private var room
+    let session: FindSession
+    let local: Bool
+    let files: Bool
+
+    private var target: FindTarget? {
+        let chosen = session.selection
+        switch chosen {
+        case .library(let id) where local && session.local.contains(where: { $0.id == id }): return chosen
+        case .title(let id) where files && session.results.contains(where: { $0.id == id }): return chosen
+        default:
+            if local, session.localKey == session.query, let film = session.local.first { return .library(film.id) }
+            if files, session.pageKey == session.criteria, let item = session.results.first { return .title(item.id) }
+            return nil
+        }
+    }
+
+    @ViewBuilder var body: some View {
+        switch target {
+        case .library(let id):
+            if let film = session.local.first(where: { $0.id == id }) {
+                VStack(alignment: .leading, spacing: 20) {
+                    Text("In your library").foregroundStyle(Color.amber).font(.system(size: 26, weight: .semibold))
+                    HStack(alignment: .center, spacing: 32) {
+                        PosterTile(film: film, jelly: room.jelly, width: 214)
+                        VStack(alignment: .leading, spacing: 20) {
+                            Text(film.title).font(.system(size: 46, weight: .semibold, design: .serif))
+                                .lineLimit(4).minimumScaleFactor(0.68)
+                            Text(film.summary).font(.system(size: 26)).lineLimit(3).foregroundStyle(TheatreTheme.secondaryText)
+                            if film.playable {
+                                Label(film.progress == nil ? "Play" : "Resume", systemImage: "playpause.circle")
+                                    .font(.system(size: 25, weight: .medium))
+                            }
+                        }
+                    }
+                    if !film.synopsis.isEmpty {
+                        Text(film.synopsis).lineLimit(5).lineSpacing(5).font(.system(size: 27))
+                            .foregroundStyle(Color.linen.opacity(0.90))
+                    }
+                }.frame(maxWidth: .infinity, alignment: .leading)
+            }
+        case .title(let id):
+            if let item = session.results.first(where: { $0.id == id }) {
+                let info = session.previews[id] ?? item
+                VStack(alignment: .leading, spacing: 20) {
+                    Text("FileList").foregroundStyle(Color.amber).font(.system(size: 26, weight: .semibold))
+                    FindTitleInfo(movie: info, film: session.libraryMatch(info), compact: true)
+                    if !info.releases.isEmpty {
+                        Label(info.releases.count == 1 ? "Review download" : "Compare versions", systemImage: "circle.inset.filled")
+                            .font(.system(size: 25, weight: .medium))
+                    }
+                }
+                .task(id: item.id) { await session.preview(item, api: room.downloads.api) }
+            }
+        default: Color.clear
+        }
+    }
+}
+
 
 private struct FindFilters: View {
     @Binding var filters: [String: String]
