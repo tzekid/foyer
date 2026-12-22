@@ -7,13 +7,13 @@ const captions = [
   description.textContent,
   'Choose Resume to continue at 1:34, or Start Over to watch from the beginning.',
   'On servers with Trickplay, the preview follows the time on the bar. Press Back to cancel the jump.',
-  'Press Down during playback to change tracks, adjust subtitle timing or set a sleep timer.'
+  'Press Down and choose Quality. Keep the original stream or set a lower bitrate for a slower connection.'
 ];
 const descriptions = [
   screenImage.alt,
   'Charge with Resume at 1:34 and Start Over next to each other.',
   'Big Buck Bunny with three preview frames, the selected time and the playhead aligned.',
-  'The audio panel below Big Buck Bunny with playback controls in a single row.'
+  'The Quality menu in Big Buck Bunny with Original, Automatic and several bitrate options.'
 ];
 let current = 0;
 function choose(index) {
@@ -48,6 +48,7 @@ document.querySelector('.tour').addEventListener('keydown', event => {
   if (choices.includes(event.target)) choices[current].focus({preventScroll:true});
 });
 let start;
+let ignoreTapUntil = 0;
 screenLink.addEventListener('touchstart', event => {
   start = event.touches.length === 1 ? event.touches[0] : null;
 }, {passive:true});
@@ -56,22 +57,53 @@ screenLink.addEventListener('touchend', event => {
   const end = event.changedTouches[0];
   const dx = end.clientX - start.clientX;
   if (Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(end.clientY - start.clientY) * 1.8) {
+    ignoreTapUntil = Date.now() + 400;
     choose(current + (dx < 0 ? 1 : -1));
   }
   start = null;
 }, {passive:true});
 if (typeof dialog.showModal === 'function') {
+  const image = dialog.querySelector('img');
+  const viewer = dialog.querySelector('.viewer');
+  const scale = dialog.querySelector('.scale');
+  const hint = document.getElementById('hint');
+  screenLink.setAttribute('aria-haspopup', 'dialog');
+
+  function zoom(enabled) {
+    viewer.classList.toggle('magnified', enabled);
+    scale.textContent = enabled ? 'Fit screen' : 'Zoom in';
+    hint.textContent = enabled ? 'Scroll to explore' : (current + 1) + ' of ' + choices.length;
+    viewer.scrollLeft = (viewer.scrollWidth - viewer.clientWidth) / 2;
+    viewer.scrollTop = (viewer.scrollHeight - viewer.clientHeight) / 2;
+  }
+  function show(step) {
+    if (step) choose(current + step);
+    document.getElementById('screen-name').textContent = choices[current].textContent;
+    image.src = screenImage.src;
+    image.alt = screenImage.alt;
+    zoom(false);
+  }
   screenLink.addEventListener('click', event => {
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
-    const image = dialog.querySelector('img');
-    image.src = screenImage.src;
-    image.alt = screenImage.alt;
+    if (event.detail && Date.now() < ignoreTapUntil) return;
+    show(0);
     dialog.showModal();
-    const viewer = image.parentNode;
-    viewer.scrollLeft = (viewer.scrollWidth - viewer.clientWidth) / 2;
   });
-  dialog.querySelector('button').addEventListener('click', () => dialog.close());
+  scale.addEventListener('click', () => {
+    zoom(!viewer.classList.contains('magnified'));
+    if (viewer.classList.contains('magnified')) viewer.focus({preventScroll:true});
+  });
+  dialog.querySelector('.earlier').addEventListener('click', () => show(-1));
+  dialog.querySelector('.later').addEventListener('click', () => show(1));
+  dialog.addEventListener('keydown', event => {
+    if (viewer.classList.contains('magnified') || event.metaKey || event.altKey || event.ctrlKey) return;
+    if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+      event.preventDefault();
+      show(event.key === 'ArrowLeft' ? -1 : 1);
+    }
+  });
+  dialog.querySelector('.close').addEventListener('click', () => dialog.close());
   dialog.addEventListener('click', event => {
     if (event.target === dialog) dialog.close();
   });
@@ -85,6 +117,11 @@ copy.addEventListener('click', async () => {
     await navigator.clipboard.writeText(url);
     notice.textContent = 'Setup link copied. Open it on your Mac.';
   } catch {
-    notice.textContent = url;
+    const link = document.createElement('a');
+    link.href = url;
+    link.textContent = url;
+    notice.replaceChildren('Copy this link for your Mac', document.createElement('br'), link);
+    const selection = window.getSelection();
+    selection?.selectAllChildren(link);
   }
 });

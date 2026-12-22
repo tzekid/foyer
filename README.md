@@ -1,17 +1,17 @@
 # Foyer · Jellyfin for Apple TV
 
-Foyer is a native tvOS player for your Jellyfin library. Press Play to resume a film. Open a movie and go Back to the same poster. Search for an episode by name, even if you’ve forgotten the season.
+Foyer is a native Apple TV player for your Jellyfin library. Press Play to resume a film, or search for an episode by name when you’ve forgotten the season.
 
-[**See the TV screens**](https://foyer.plosca.ru/)　·　[Try it on a Mac](#try-it-on-a-mac)　·　[Install on Apple TV](Docs/Install.md)　·　[Engineering notes](Docs/Engineering.md)
+[**See the TV screens**](https://foyer.plosca.ru/) · [Try it on a Mac](#try-it-on-a-mac) · [Install on Apple TV](Docs/Install.md) · [Engineering notes](Docs/Engineering.md)
 
-[![Tonight shows six films and the time left in Charge](Docs/Screens/Home.jpg)](https://foyer.plosca.ru/)
+![Tonight shows six films and the time left in Charge](Docs/Screens/Home.jpg)
 
 You build Foyer from source in Xcode. You’ll need a Mac and a Jellyfin account on a server you can reach over HTTPS.
 
-| Where you want to run it | What you need |
+| Device | What you need |
 | --- | --- |
-| [Apple TV simulator](#try-it-on-a-mac) | Xcode with a tvOS 26 or newer simulator. No physical TV required. |
-| [Apple TV](Docs/Install.md#prepare-a-copy-for-your-devices) | tvOS 26 or later and an Apple development team that supports the app’s capabilities. Sign both Foyer and FoyerShelf. |
+| [Apple TV simulator](#try-it-on-a-mac) | Xcode with the tvOS 26 simulator or later. No physical TV required. |
+| [Apple TV](Docs/Install.md#prepare-a-copy-for-your-devices) | tvOS 26 or later and an Apple development team with App Groups, HomeKit, Group Activities and user management. Sign Foyer and FoyerShelf. |
 | [Optional iPhone remote](Docs/Install.md#use-the-iphone-remote) | iOS 26 or later. Build the **FoyerRemote** scheme and sign in to the same server. |
 
 ## Try it on a Mac
@@ -47,19 +47,15 @@ When your server provides Trickplay images, the preview and time move together. 
 
 ## Use your iPhone as a remote
 
-<img align="right" width="172" src="Docs/Screens/Remote.jpg" alt="Foyer Remote paused during the two-device test, with audio and subtitle choices beneath the playback controls">
+[Set up Foyer Remote](Docs/Install.md#use-the-iphone-remote) to search your library, pause a film or change tracks while the picture stays on the TV. Scan the Quick Connect code to approve a new TV sign-in. Choose the Apple TV in the phone app. Jellyfin controls which sessions your profile can operate.
 
-[Set up Foyer Remote](Docs/Install.md#use-the-iphone-remote) to search for the next episode, pause or change tracks without covering the picture on the TV. Select your Apple TV in the phone app. Jellyfin controls which sessions your profile can operate.
-
-The phone can also scan the Quick Connect code to approve a new TV sign-in.
+<img width="218" src="Docs/Screens/Remote.jpg" alt="Foyer Remote paused during the two-device test, with audio and subtitle choices beneath the playback controls">
 
 The TV screenshots use [Blender Open Movies](Docs/Screens/CREDITS.md). The phone shows the sample video from the [two-device test](Docs/Engineering.md#run-the-workflows).
 
-<br clear="right">
-
 ## How it works
 
-The TV and phone apps use Swift 6. The TV uses SwiftUI for most screens and UIKit for long lists. The production player uses libmpv. The [C23 and FFmpeg player experiment](Pilot/RESULTS.md) runs separately.
+The TV and phone apps use Swift 6. The TV uses SwiftUI for most screens and UIKit for long lists. Foyer uses libmpv to play formats including MKV, MP4 and AVI. The [C23 and FFmpeg player experiment](Pilot/RESULTS.md) runs separately.
 
 | What to look for | Where to start |
 | --- | --- |
