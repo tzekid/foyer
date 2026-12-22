@@ -1,6 +1,6 @@
 # Foyer · Jellyfin for Apple TV
 
-Pick up a film with one press of Play. Browse the next few titles without losing the one you’re looking at. If someone else has the remote, find the next episode on your iPhone and send it to the TV.
+Press Play to pick up a film where you left off. Tonight keeps six choices beside the artwork, with the time left on each film you’ve started. If someone else has the remote, find the next episode on your iPhone and send it to the TV.
 
 ![Tonight in Foyer, showing Charge, the time left and four films in progress](Docs/Screens/Home.jpg)
 
@@ -24,6 +24,8 @@ If you use a coding assistant, open the repository with it and ask *“Read Docs
 | Start or resume the highlighted film | Play/Pause |
 | Read about it or pick an episode | The centre button |
 | Jump from Tonight to Find | Right, even halfway down the list |
+| Browse all your movies | Open Library → Movies. Use all four directions to move between posters |
+| Go back to the same poster | Back from the movie’s details |
 | Change audio, subtitles or playback speed | Down during playback |
 | Return to the top tabs | Back from a section’s main screen |
 
@@ -35,7 +37,7 @@ These are tvOS simulator captures of the running client. The demo library uses [
 
 ## Bring your iPhone
 
-Build **FoyerRemote** on an iPhone running iOS 26 or later. Sign into the same server, open Foyer on the TV, then select that TV on the phone. You can search, start playback, scrub, pause and change tracks while the film stays on screen. [Set up the phone and pair a TV](Docs/Install.md#use-the-iphone-remote).
+Build **FoyerRemote** on an iPhone running iOS 26 or later. Sign into the same server, open Foyer on the TV, then select that TV on the phone. You can search, start playback, scrub, pause and change tracks while the film stays on screen. Tap skip several times to send the combined jump. [Set up the phone and pair a TV](Docs/Install.md#use-the-iphone-remote).
 
 <details>
 <summary>See the iPhone remote during playback</summary>

@@ -6,18 +6,23 @@ On a TV, a control can be on screen and still be unreachable. An early Downloads
 
 The row now acts as one wide target. The toolbar spans the screen. Back goes to the active tab and returns from Storage to its own button. [The remote tests](../UITests/DownloadsJourney.swift) press the buttons and check which element has focus at each step. A test of the download API alone missed this failure.
 
+Two more failures were visible only after scrolling. A permanent information bar took space from the second row of movies. Moving the details into the header made room for the posters, but the grid could still stop halfway through both rows. [The grid](../App/PosterGrid.swift) adjusts the destination of the native scroll animation. The test moves down through 180 titles, checks the bounds of both rows after loading the next page, opens Movie 86 and returns to it.
+
+Search exposed a different problem. A result can arrive before its poster and synopsis. Comparing only the title ID prevented the preview from updating. [Find](../App/Discovery.swift) keeps the ID for navigation and compares the content for display. The test enters a query on the TV keyboard and checks that late details appear without moving focus.
+
 ## Where the code runs
 
 | Component | Choice | What it owns |
 | --- | --- | --- |
 | [Apple TV](../App/Library.swift) | Swift 6, SwiftUI, Observation | Active profile, top-level sections, navigation and playback presentation |
+| [Movies and shows](../App/PosterGrid.swift) | UIKit, diffable data source | Reuse cells, keep two poster rows visible and preserve the selected title as another page arrives |
 | [Long seasons](../App/Episodes.swift) | UIKit, diffable data source | Incremental episode updates and focus restoration by episode ID |
 | [Playback](../Core/Session.swift) | MPVUI, libmpv, Jellyfin Swift SDK | Source selection, seeking, track changes, quality and progress reports |
 | [iPhone](../Companion/RemoteModel.swift) | SwiftUI, Swift concurrency | Browse and control a selected Jellyfin session, then reconcile its reported state |
 | [Intro detection](../Markers) | Swift and C23 | Compare audio fingerprints for recurring segments |
 | [Experimental player](../Pilot) | C23, Clang bounds safety, FFmpeg and Apple sample buffers | Test byte-range access, decoder cancellation and timestamp behaviour separately from the shipping player |
 
-SwiftUI handles most layout and focus. A long episode list needs stable item identity while metadata arrives. The player also needs a single owner of remote input while control panels appear and disappear. Those two boundaries use UIKit. A [pure state transition](../App/TheatrePlayerState.swift) decides what a remote event means, and the [responder](../App/Remote.swift) applies the resulting action.
+SwiftUI handles most layout and focus. The poster grid and episode list use UIKit to keep stable item identities as data arrives. The player also uses UIKit so one responder owns the remote while control panels appear and disappear. A [pure state transition](../App/TheatrePlayerState.swift) decides what a remote event means, and the [responder](../App/Remote.swift) applies the resulting action.
 
 ## Following a seek
 
