@@ -62,10 +62,19 @@ final class LibraryMatches {
         do {
             // Widening changes the ranking, even on page one. Re-read the
             // prefix and append unseen IDs without moving existing results.
-            let start = capped ? 0 : offset
-            let size = capped ? limit + 60 : limit
-            let page = try await jelly.libraryPage(.movies, query: term, offset: start, limit: size, matching: kind)
+            var start = capped ? 0 : offset
+            var size = capped ? limit + 60 : limit
+            var page = try await jelly.libraryPage(.movies, query: term, offset: start, limit: size, matching: kind)
             guard !Task.isCancelled, request == generation else { return nil }
+            if !term.isEmpty, start > 0, films.count == start,
+               !Set(films.map(\.id)).isDisjoint(with: page.films.map(\.id)) {
+                // A changing result order can repeat part of an earlier page.
+                // Reconcile the entire prefix so a skipped row stays reachable.
+                size += start
+                start = 0
+                page = try await jelly.libraryPage(.movies, query: term, limit: size, matching: kind)
+                guard !Task.isCancelled, request == generation else { return nil }
+            }
             let prior = films.count
             films = (films + page.films).distinct
             limit = size
@@ -196,7 +205,7 @@ final class FindSession {
 }
 
 private enum FindTarget: Hashable {
-    case search, library(String), title(String), more, moreLocal, showAll
+    case search, library(String), title(String), more, moreLocal, showAll, retryLibrary, retryFiles, recovery
 }
 
 private enum SearchScope: String, CaseIterable {
@@ -314,8 +323,14 @@ struct Discover: View {
             // Controls over the non-interactive preview need a route into the list.
             if showLocal, find.localKey == find.query, let first = find.local.first {
                 focus = .library(first.id)
+            } else if showLocal, find.matches.failure != nil {
+                focus = .retryLibrary
             } else if showFiles, find.pageKey == find.criteria, let first = find.results.first {
                 focus = .title(first.id)
+            } else if showFiles, find.catalogFailure != nil {
+                focus = .retryFiles
+            } else if (!showLocal || find.localKey == find.query) && (!showFiles || find.pageKey == find.criteria) {
+                focus = .recovery
             }
         }
     }
@@ -392,7 +407,7 @@ struct Discover: View {
                                 } else if let message = find.catalogFailure {
                                     Text(message).font(.caption)
                                     Button("Retry FileList") { Task { await find.loadCatalog(room.downloads.api) } }
-                                        .buttonStyle(TheatreGlassButtonStyle())
+                                        .buttonStyle(TheatreGlassButtonStyle()).focused($focus, equals: .retryFiles)
                                 } else { ProgressView("Searching FileList…").font(.caption) }
                             }
                             if (!showLocal || (find.localKey == find.query && find.local.isEmpty)) &&
@@ -434,7 +449,7 @@ struct Discover: View {
         if let message = find.matches.failure {
             Text(message).font(.caption)
             Button("Retry library") { Task { await find.matches.load(room.jelly, term: find.query, browse: !linked) } }
-                .buttonStyle(TheatreGlassButtonStyle())
+                .buttonStyle(TheatreGlassButtonStyle()).focused($focus, equals: .retryLibrary)
         } else { ProgressView("Searching library…").font(.caption) }
     }
 
@@ -452,6 +467,7 @@ struct Discover: View {
                 Button("Search by title") { focus = .search }
             }
         }.buttonStyle(TheatreGlassButtonStyle()).padding(.top, 40)
+            .focused($focus, equals: .recovery)
     }
 
     private func expandLibrary(_ reader: ScrollViewProxy) -> some View {
@@ -480,12 +496,13 @@ struct Discover: View {
             Button(find.matches.loadingMore ? "Loading…" : "More from your library") {
                 let group = find.matches
                 Task {
-                    if let id = await group.next(room.jelly), find.matches === group, focus == .moreLocal {
-                        let target = FindTarget.library(id)
-                        reader.scrollTo(target)
-                        await Task.yield()
-                        focus = target
-                    }
+                    let loaded = await group.next(room.jelly)
+                    guard find.matches === group, focus == .moreLocal,
+                          let id = loaded ?? (group.hasMore ? nil : group.films.last?.id) else { return }
+                    let target = FindTarget.library(id)
+                    reader.scrollTo(target)
+                    await Task.yield()
+                    focus = target
                 }
             }.buttonStyle(TheatreRowButtonStyle()).focused($focus, equals: .moreLocal)
         }

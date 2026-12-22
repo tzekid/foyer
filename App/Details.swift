@@ -11,6 +11,7 @@ struct TitlePage: View {
     @State private var seasons: [Film] = []
     @State private var selectedSeasonID: String?
     @State private var seasonEpisodes: [Film] = []
+    @State private var loadedSeasonID: String?
     @State private var loadingSeason = false
     @State private var seasonFailed: String?
     @State private var seasonRetry = 0
@@ -54,7 +55,7 @@ struct TitlePage: View {
     var movie: Film { full ?? item }
 
     private var activeEpisodes: [Film] {
-        if !seasons.isEmpty { return seasonEpisodes }
+        if !seasons.isEmpty { return loadedSeasonID == selectedSeasonID ? seasonEpisodes : [] }
         if members.first?.type == .episode { return members }
         return []
     }
@@ -154,7 +155,7 @@ struct TitlePage: View {
         .task(id: "\(retry)-\(room.revision)") {
             await loadTitleData()
         }
-        .task(id: "\(selectedSeasonID ?? "")-\(seasonRetry)") {
+        .task(id: "\(selectedSeasonID ?? "")-\(seasonRetry)-\(room.revision)") {
             guard let sid = selectedSeasonID, movie.type == .series else { return }
             await loadSeasonEpisodes(seriesID: movie.id, seasonID: sid)
         }
@@ -330,6 +331,20 @@ struct TitlePage: View {
                 .buttonStyle(TheatrePrimaryButtonStyle())
                 .focused($heroFocus, equals: .primary)
                 .accessibilityIdentifier("playTitle")
+
+                if activeEpisodes.count > 25 {
+                    Menu("Jump to episode") {
+                        ForEach(Array(stride(from: 0, to: activeEpisodes.count, by: 25)), id: \.self) { start in
+                            let end = min(start + 25, activeEpisodes.count)
+                            let first = activeEpisodes[start]
+                            let last = activeEpisodes[end - 1]
+                            Button((first.episode ?? "E\(start + 1)") + " – " + (last.episode ?? "E\(end)")) {
+                                requestedEpisode = first.id
+                            }
+                        }
+                    }.buttonStyle(TheatreGlassButtonStyle())
+                        .accessibilityIdentifier("episode.jumps")
+                }
 
                 let unwatched = activeEpisodes.filter { !$0.watched && $0.playable }
                 if unwatched.count > 1 {
@@ -517,24 +532,10 @@ struct TitlePage: View {
 
     private var episodesSection: some View {
         VStack(alignment: .leading, spacing: 26) {
-            HStack(alignment: .center, spacing: 24) {
-                TheatreSectionHeader(
-                    title: "Episodes",
-                    detail: activeEpisodes.isEmpty ? nil : String(activeEpisodes.count)
-                )
-                if activeEpisodes.count > 25 {
-                    Menu("Jump to episode") {
-                        ForEach(Array(stride(from: 0, to: activeEpisodes.count, by: 25)), id: \.self) { start in
-                            let end = min(start + 25, activeEpisodes.count)
-                            let first = activeEpisodes[start]
-                            let last = activeEpisodes[end - 1]
-                            Button((first.episode ?? "E\(start + 1)") + " – " + (last.episode ?? "E\(end)")) {
-                                requestedEpisode = first.id
-                            }
-                        }
-                    }.buttonStyle(TheatreGlassButtonStyle(compact: true))
-                }
-            }
+            TheatreSectionHeader(
+                title: "Episodes",
+                detail: activeEpisodes.isEmpty ? nil : String(activeEpisodes.count)
+            )
 
             // Inline Season Selector Pills for multi-season series
             if seasons.count > 1 {
@@ -554,7 +555,7 @@ struct TitlePage: View {
                 .focusSection()
             }
 
-            if loadingSeason {
+            if loadingSeason && activeEpisodes.isEmpty {
                 HStack(spacing: 16) {
                     ProgressView().tint(Color.linen)
                     Text("Loading episodes…")
@@ -812,10 +813,11 @@ struct TitlePage: View {
     private func loadSeasonEpisodes(seriesID: String, seasonID: String) async {
         loadingSeason = true
         seasonFailed = nil
-        defer { loadingSeason = false }
+        defer { if !Task.isCancelled { loadingSeason = false } }
         do {
             let eps = try await room.jelly.episodes(seriesID, season: seasonID)
             guard !Task.isCancelled, selectedSeasonID == seasonID else { return }
+            loadedSeasonID = seasonID
             seasonEpisodes = eps
             seasonFailed = nil
         } catch {

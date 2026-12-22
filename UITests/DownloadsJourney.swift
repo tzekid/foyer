@@ -268,6 +268,84 @@ final class DownloadsJourney: XCTestCase {
         #endif
     }
 
+    func testNoResultsLetsTheRemoteClearAndRecover() throws {
+        #if targetEnvironment(simulator)
+        continueAfterFailure = false
+        app.launchEnvironment = ["FOYER_FIXTURE": "1"]
+        app.launch()
+        expectFocus(app.buttons["Tonight"])
+        remote.press(.right)
+        expectFocus(app.buttons["Find"])
+        remote.press(.select)
+        let search = app.textFields["find"]
+        expectFocus(search)
+        remote.press(.select)
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        app.typeText("none")
+        remote.press(.menu)
+        expectFocus(search)
+        let empty = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'No results'")).firstMatch
+        XCTAssertTrue(empty.waitForExistence(timeout: 6))
+        remote.press(.down)
+        let clear = app.buttons.matching(NSPredicate(format: "label == 'Clear search' AND hasFocus == YES")).firstMatch
+        XCTAssertTrue(clear.waitForExistence(timeout: 4), app.debugDescription)
+        XCTAssertGreaterThan(clear.frame.minY, search.frame.maxY)
+        remote.press(.select)
+        expectFocus(search)
+        XCTAssertTrue(app.buttons["find.title.sample"].waitForExistence(timeout: 6))
+        #else
+        throw XCTSkip("Local TV fixture only")
+        #endif
+    }
+
+    func testSeasonOpensAtResumeAndJumpsToAnotherRange() throws {
+        #if targetEnvironment(simulator)
+        continueAfterFailure = false
+        app.launchEnvironment = ["FOYER_FIXTURE": "1"]
+        app.launch()
+        expectFocus(app.buttons["Tonight"])
+        remote.press(.right)
+        remote.press(.right)
+        expectFocus(app.buttons["Library"])
+        remote.press(.down)
+        expectFocus(app.buttons["Movies"])
+        remote.press(.down)
+        expectFocus(app.buttons["Shows"])
+        remote.press(.select)
+        expectFocus(app.cells["film.series0"])
+        remote.press(.select)
+        let current = app.cells["episode.part171"]
+        XCTAssertTrue(current.waitForExistence(timeout: 8), app.debugDescription)
+        capture("Resume in a long season")
+        XCTAssertLessThan(current.frame.midY, app.frame.height)
+        expectFocus(app.buttons["playTitle"])
+        let menu = app.buttons["episode.jumps"]
+        remote.press(.right)
+        capture("Menu entry")
+        XCTAssertTrue(menu.hasFocus || menu.descendants(matching: .any)
+            .matching(NSPredicate(format: "hasFocus == YES")).firstMatch.exists, app.debugDescription)
+        remote.press(.select)
+        let second = app.cells.containing(.any, identifier: "S1 E26 – S1 E50").firstMatch
+        XCTAssertTrue(second.waitForExistence(timeout: 5), app.debugDescription)
+        remote.press(.down)
+        expectFocus(second)
+        remote.press(.select)
+        let target = app.cells["episode.part26"]
+        XCTAssertTrue(target.waitForExistence(timeout: 5))
+        XCTAssertLessThan(target.frame.midY, app.frame.height)
+        capture("Range selected")
+        remote.press(.down)
+        expectFocus(target)
+        capture("Jump to 26")
+        remote.press(.down)
+        expectFocus(app.cells["episode.part27"])
+        remote.press(.menu)
+        expectFocus(app.cells["film.series0"])
+        #else
+        throw XCTSkip("Local TV fixture only")
+        #endif
+    }
+
     func testRetryAfterPageFailureIsVisibleAndEntersTheNewRow() throws {
         #if targetEnvironment(simulator)
         continueAfterFailure = false
@@ -302,6 +380,41 @@ final class DownloadsJourney: XCTestCase {
         expectFocus(app.cells["film.series6"])
         remote.press(.menu)
         expectFocus(app.buttons["Shows"])
+        #else
+        throw XCTSkip("Local TV fixture only")
+        #endif
+    }
+
+    func testTonightKeepsSixWholeRowsAcrossSectionChanges() throws {
+        #if targetEnvironment(simulator)
+        continueAfterFailure = false
+        app.launchEnvironment = ["FOYER_FIXTURE": "1"]
+        app.launch()
+        expectFocus(app.buttons["Tonight"])
+        let first = app.buttons["film.film"]
+        XCTAssertTrue(first.waitForExistence(timeout: 6))
+        let top = first.frame.minY
+        let bottom = app.buttons["film.grid5"].frame.maxY
+        for _ in 0..<10 { remote.press(.down) }
+        let current = app.buttons["film.grid9"]
+        expectFocus(current)
+        let selectedY = current.frame.midY
+        capture("Leaving Tonight")
+        remote.press(.right)
+        expectFocus(app.buttons["Find"])
+        remote.press(.left)
+        expectFocus(app.buttons["Tonight"])
+        XCTAssertTrue(current.waitForExistence(timeout: 4))
+        capture("Return to Tonight")
+        XCTAssertEqual(current.frame.midY, selectedY, accuracy: 5)
+        let visible = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'film.'"))
+            .allElementsBoundByIndex.map(\.frame).filter {
+                $0.height > 0 && $0.minY >= top - 4 && $0.maxY <= bottom + 4
+            }
+        XCTAssertEqual(visible.count, 6)
+        remote.press(.down)
+        expectFocus(current)
+        XCTAssertEqual(current.frame.midY, selectedY, accuracy: 5)
         #else
         throw XCTSkip("Local TV fixture only")
         #endif

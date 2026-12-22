@@ -38,13 +38,13 @@ struct EpisodeList: UIViewControllerRepresentable {
         var anchor: String?
         var save: ((String) -> Void)?
         weak var room: Room?
-        var generation = 0
+        private var pendingAnchor: String?
 
         init() {
             let layout = UICollectionViewCompositionalLayout { _, _ in
                 let size = NSCollectionLayoutSize(widthDimension: .fractionalWidth(1), heightDimension: .absolute(184))
                 let item = NSCollectionLayoutItem(layoutSize: size)
-                item.contentInsets = NSDirectionalEdgeInsets(top: 9, leading: 16, bottom: 9, trailing: 16)
+                item.contentInsets = NSDirectionalEdgeInsets(top: 9, leading: 24, bottom: 9, trailing: 24)
                 let group = NSCollectionLayoutGroup.vertical(layoutSize: size, subitems: [item])
                 return NSCollectionLayoutSection(group: group)
             }
@@ -56,9 +56,10 @@ struct EpisodeList: UIViewControllerRepresentable {
         override func viewDidLoad() {
             super.viewDidLoad()
             collectionView.backgroundColor = .clear
-            collectionView.remembersLastFocusedIndexPath = true
+            // The remembered episode ID takes precedence over an old season's row.
+            collectionView.remembersLastFocusedIndexPath = false
             collectionView.contentInsetAdjustmentBehavior = .never
-            collectionView.clipsToBounds = false
+            collectionView.clipsToBounds = true
             collectionView.prefetchDataSource = self
 
             let cellReg = UICollectionView.CellRegistration<EpisodeCardCell, String> { [weak self] cell, _, id in
@@ -92,23 +93,35 @@ struct EpisodeList: UIViewControllerRepresentable {
                 snapshot.reconfigureItems(changed)
             }
             lookup = values
-            generation += 1
-            let update = generation
+            if old.first != new.first || preferred == nil { pendingAnchor = self.anchor }
             data.apply(snapshot, animatingDifferences: false) { [weak self] in
-                guard
-                    let self, update == self.generation, let id = self.anchor,
-                    let idx = self.data.indexPath(for: id)
-                else { return }
-                if old.isEmpty || preferred == nil {
-                    self.collectionView.scrollToItem(at: idx, at: .top, animated: false)
-                    self.setNeedsFocusUpdate()
-                }
+                self?.view.setNeedsLayout()
             }
+        }
+
+        override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            if pendingAnchor != nil { view.setNeedsLayout() }
+        }
+
+        override func viewDidLayoutSubviews() {
+            super.viewDidLayoutSubviews()
+            // SwiftUI can deliver the first snapshot before the collection has
+            // a viewport. A scroll issued then silently lands on episode one.
+            guard let id = pendingAnchor, let idx = data.indexPath(for: id),
+                  collectionView.bounds.height > 0, collectionView.bounds.width > 0,
+                  collectionView.window != nil,
+                  let row = collectionView.layoutAttributesForItem(at: idx),
+                  collectionView.contentSize.height >= row.frame.maxY else { return }
+            pendingAnchor = nil
+            let end = max(0, collectionView.contentSize.height - collectionView.bounds.height)
+            let y = max(0, row.frame.minY - 9)
+            collectionView.setContentOffset(CGPoint(x: 0, y: min(end, y)), animated: false)
         }
 
         func jump(_ id: String) {
             guard let idx = data.indexPath(for: id) else { return }
-            generation += 1
+            pendingAnchor = nil
             anchor = id
             save?(id)
             collectionView.scrollToItem(at: idx, at: .top, animated: false)
@@ -131,8 +144,8 @@ struct EpisodeList: UIViewControllerRepresentable {
             with coordinator: UIFocusAnimationCoordinator
         ) {
             if let idx = context.nextFocusedIndexPath, let id = data.itemIdentifier(for: idx) {
+                pendingAnchor = nil
                 anchor = id
-                generation += 1
                 save?(id)
             }
         }

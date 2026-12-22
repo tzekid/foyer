@@ -239,10 +239,33 @@ final class Connection: XCTestCase {
         XCTAssertNil(end.next)
         let room = Room(jelly.profile)
         let reel = EpisodeList.Reel()
-        reel.loadViewIfNeeded()
-        reel.view.frame = CGRect(x: 0,y: 0,width: 700,height: 800)
-        var anchor:String?
-        reel.update(episodes, anchor:nil, room:room) { anchor=$0 }
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let listWindow = UIWindow(windowScene: scene)
+        let parent = UIViewController()
+        let resume = UIButton(type: .system)
+        resume.setTitle("Resume S1 E171", for: .normal)
+        resume.frame = CGRect(x: 120, y: 100, width: 360, height: 80)
+        parent.view.addSubview(resume)
+        var anchor: String?
+        // The real controller gets its snapshot before it has a window.
+        reel.update(episodes, anchor: episodes[170].id, room: room) { anchor = $0 }
+        listWindow.rootViewController = parent
+        listWindow.makeKeyAndVisible()
+        defer { listWindow.isHidden = true }
+        try await awaitValue { resume.isFocused }
+        parent.addChild(reel)
+        reel.view.frame = CGRect(x: 120, y: 220, width: 1680, height: 740)
+        parent.view.addSubview(reel.view)
+        reel.didMove(toParent: parent)
+        try await awaitValue { reel.collectionView.indexPathsForVisibleItems.map(\.item).min() == 170 }
+        XCTAssertTrue(resume.isFocused)
+        XCTAssertEqual(reel.anchor, episodes[170].id)
+        Link.record(listWindow, as: "Long season", in: self)
+        let current = IndexPath(item: 170, section: 0)
+        let card = try XCTUnwrap(reel.collectionView.cellForItem(at: current))
+        XCTAssertTrue(reel.collectionView.bounds.contains(card.frame))
+        // Menu-to-list focus transfer is exercised through the real SwiftUI
+        // parent in testSeasonOpensAtResumeAndJumpsToAnotherRange.
         reel.jump(last.id)
         XCTAssertEqual(anchor,last.id)
         let updated = try await jelly.mark(last,favorite:true)
@@ -550,6 +573,10 @@ final class Connection: XCTestCase {
         XCTAssertEqual(matches.films.count, 324)
         XCTAssertEqual(Set(matches.films.map(\.id)), Set((0..<324).map { "ep\($0)" }))
         XCTAssertEqual(matches.countLabel, "324")
+        await matches.load(api, term: "overlap")
+        for _ in 0..<3 where matches.hasMore { _ = await matches.next(api) }
+        XCTAssertFalse(matches.hasMore)
+        XCTAssertEqual(matches.films.map(\.id), (0..<126).map { "ep\($0)" })
         #else
         throw XCTSkip("Local search fixture only")
         #endif
