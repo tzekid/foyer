@@ -45,18 +45,16 @@ struct TheatrePrimaryButtonStyle: ButtonStyle {
         var body: some View {
             label
                 .font(.system(size: 30, weight: .semibold))
-                .foregroundStyle(Color.theatre)
+                .foregroundStyle(focused ? Color.theatre : Color.linen)
                 .padding(.horizontal, 38)
                 .padding(.vertical, 21)
                 .background(
-                    focused ? Color.linen : Color.linen.opacity(0.88),
+                    focused ? Color.linen : TheatreTheme.elevated.opacity(0.95),
                     in: Capsule()
                 )
                 .overlay {
-                    if focused {
-                        Capsule()
-                            .strokeBorder(Color.white.opacity(0.85), lineWidth: 2)
-                    }
+                    Capsule().strokeBorder(focused ? Color.white.opacity(0.85) : Color.linen.opacity(0.32),
+                                           lineWidth: focused ? 2 : 1)
                 }
                 .shadow(
                     color: Color.black.opacity(focused ? 0.58 : 0.35),

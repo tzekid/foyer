@@ -227,7 +227,9 @@ private struct TonightQueue: View {
             .onScrollGeometryChange(for: Int.self) { geometry in
                 Int((geometry.contentOffset.y / max(1, pitch)).rounded())
             } action: { _, first in
-                home.firstVisibleRow = max(0, first)
+                // The new scroll view reports zero before restoring its content.
+                // Only a viewer moving through the queue should replace this value.
+                if cursor != nil { home.firstVisibleRow = max(0, first) }
             }
             .focusSection()
             .onAppear { if let id = home.selectedID { reveal(id, pitch: pitch) } }
@@ -236,7 +238,17 @@ private struct TonightQueue: View {
                 reveal(id, pitch: pitch)
                 cursor = id
             }
-            .onChange(of: cursor) { _, id in if let id { home.selectedID = id } }
+            .onChange(of: cursor) { previous, id in
+                guard let id else { return }
+                // tvOS may enter through the nearest visible row, even when
+                // the viewer left this section on a different title.
+                if previous == nil, let saved = home.selectedID, id != saved,
+                   home.lineup.films.contains(where: { $0.id == saved }) {
+                    cursor = saved
+                    return
+                }
+                home.selectedID = id
+            }
             .task(id: home.revision) {
                 // When a movie moves to Continue Watching its old cell can disappear.
                 guard room.playing == nil, home.revision == room.revision,
