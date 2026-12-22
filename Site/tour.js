@@ -1,0 +1,90 @@
+const screenLink = document.querySelector('.screen');
+const screenImage = screenLink.querySelector('img');
+const choices = Array.from(document.querySelectorAll('.choices a'));
+const description = document.getElementById('caption');
+const dialog = document.querySelector('dialog');
+const captions = [
+  description.textContent,
+  'Choose Resume to continue at 1:34, or Start Over to watch from the beginning.',
+  'On servers with Trickplay, the preview follows the time on the bar. Press Back to cancel the jump.',
+  'Press Down during playback to change tracks, adjust subtitle timing or set a sleep timer.'
+];
+const descriptions = [
+  screenImage.alt,
+  'Charge with Resume at 1:34 and Start Over next to each other.',
+  'Big Buck Bunny with three preview frames, the selected time and the playhead aligned.',
+  'The audio panel below Big Buck Bunny with playback controls in a single row.'
+];
+let current = 0;
+function choose(index) {
+  current = (index + choices.length) % choices.length;
+  const item = choices[current];
+  for (const link of choices) {
+    if (link === item) link.setAttribute('aria-current', 'true');
+    else link.removeAttribute('aria-current');
+  }
+  screenLink.href = item.href;
+  screenLink.setAttribute('aria-label', 'Enlarge ' + item.textContent + ' screenshot');
+  screenImage.src = item.href;
+  screenImage.alt = descriptions[current];
+  description.textContent = captions[current];
+}
+choices.forEach((item, index) => {
+  item.addEventListener('click', event => {
+    if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    choose(index);
+  });
+});
+for (const arrow of document.querySelectorAll('.arrow')) {
+  arrow.hidden = false;
+  arrow.addEventListener('click', () => choose(current + (arrow.classList.contains('next') ? 1 : -1)));
+}
+document.querySelector('.tour').addEventListener('keydown', event => {
+  if (event.metaKey || event.ctrlKey || event.altKey) return;
+  if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+  event.preventDefault();
+  choose(current + (event.key === 'ArrowRight' ? 1 : -1));
+  if (choices.includes(event.target)) choices[current].focus({preventScroll:true});
+});
+let start;
+screenLink.addEventListener('touchstart', event => {
+  start = event.touches.length === 1 ? event.touches[0] : null;
+}, {passive:true});
+screenLink.addEventListener('touchend', event => {
+  if (!start || event.touches.length) return;
+  const end = event.changedTouches[0];
+  const dx = end.clientX - start.clientX;
+  if (Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(end.clientY - start.clientY) * 1.8) {
+    choose(current + (dx < 0 ? 1 : -1));
+  }
+  start = null;
+}, {passive:true});
+if (typeof dialog.showModal === 'function') {
+  screenLink.addEventListener('click', event => {
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    const image = dialog.querySelector('img');
+    image.src = screenImage.src;
+    image.alt = screenImage.alt;
+    dialog.showModal();
+    const viewer = image.parentNode;
+    viewer.scrollLeft = (viewer.scrollWidth - viewer.clientWidth) / 2;
+  });
+  dialog.querySelector('button').addEventListener('click', () => dialog.close());
+  dialog.addEventListener('click', event => {
+    if (event.target === dialog) dialog.close();
+  });
+}
+const copy = document.getElementById('copy');
+copy.hidden = false;
+copy.addEventListener('click', async () => {
+  const url = 'https://foyer.plosca.ru/#setup';
+  const notice = document.getElementById('status');
+  try {
+    await navigator.clipboard.writeText(url);
+    notice.textContent = 'Setup link copied. Open it on your Mac.';
+  } catch {
+    notice.textContent = url;
+  }
+});
