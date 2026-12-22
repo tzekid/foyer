@@ -23,7 +23,7 @@ settings:
     CODE_SIGN_STYLE: Automatic
     EXCLUDED_ARCHS[sdk=appletvsimulator*]: x86_64
     MARKETING_VERSION: '0.4.1'
-    CURRENT_PROJECT_VERSION: '16'
+    CURRENT_PROJECT_VERSION: '17'
     GENERATE_INFOPLIST_FILE: YES
 schemes:
   FoyerDownloads:

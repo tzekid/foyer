@@ -114,7 +114,8 @@ final class Party {
         case .playPause: s.toggle()
         case .seek: if let t = cmd.seekPositionTicks { s.jump(Double(t) / 1e7) }
         case .stop: s.leave()
-        case .nextTrack: if let next = s.video.next { s.leave(next) }
+        case .nextTrack: if let next = s.nextTitle { s.leave(next) }
+        case .previousTrack: if let previous = s.previousTitle { s.leave(previous) }
         case .rewind: s.nudge(-10)
         case .fastForward: s.nudge(10)
         default: return

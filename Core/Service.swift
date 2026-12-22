@@ -108,7 +108,7 @@ actor Jelly {
         q.isRecursive = true
         q.limit = limit
         q.startIndex = offset
-        q.fields = [.overview, .providerIDs, .genres]
+        q.fields = [.overview, .providerIDs, .genres, .tags]
         q.enableUserData = true
         q.sortBy = [order.field]
         q.sortOrder = [order == .name ? .ascending : .descending]
@@ -197,12 +197,12 @@ actor Jelly {
         if item.type == .season, let sid = item.seriesID { return try await episodes(sid, season: item.id) }
         if item.type == .playlist {
             return list(try await client
-                .send(Paths.getPlaylistItems(playlistID: item.id, parameters: .init(userID: profile.user))).value)
+                .send(Paths.getPlaylistItems(playlistID: item.id, parameters: .init(userID: profile.user, fields: [.tags, .overview]))).value)
         }
         var q = Paths.GetItemsParameters()
         q.parentID = item.id
         q.userID = profile.user
-        q.fields = [.overview, .genres]
+        q.fields = [.overview, .genres, .tags]
         q.limit = 500
         return list(try await client.send(Paths.getItems(parameters: q)).value)
     }
@@ -212,7 +212,7 @@ actor Jelly {
         q.userID = profile.user
         q.seasonID = season
         q.isMissing = false
-        q.fields = [.overview, .genres]
+        q.fields = [.overview, .genres, .tags]
         return list(try await client.send(Paths.getEpisodes(seriesID: sid, parameters: q)).value)
     }
 

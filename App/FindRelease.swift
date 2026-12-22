@@ -215,6 +215,7 @@ private struct ReleasePage: View {
     @State private var review = false
     @State private var watch = false
     @State private var storage = false
+    @State private var makeRoom = false
     @State private var jobID: String?
     @State private var failed: String?
     @State private var uncertain = false
@@ -274,7 +275,9 @@ private struct ReleasePage: View {
         .padding(.horizontal, 34).padding(.vertical, 24)
         .background(EmptyStage())
         .task {
+            checking = true
             await q.refresh()
+            if !Task.isCancelled && room.archive.canCheck { await room.archive.refresh() }
             if !Task.isCancelled { checking = false }
         }
         .task(id: retry) {
@@ -289,6 +292,7 @@ private struct ReleasePage: View {
         .onChange(of: phase) { _, value in if value == .background { watch = false } }
         .onChange(of: room.playing?.id) { _, id in if id != nil { watch = false } }
         .onDisappear { watch = false }
+        .navigationDestination(isPresented: $makeRoom) { MakeSpace(target: .download(movie, release)) }
         .navigationDestination(isPresented: $storage) { StoragePage(required: release.size_gb, releaseTitle: movie.title) }
         .navigationDestination(isPresented: $episodes) {
             IncludedEpisodes(title: movie.title, items: summary?.episodes ?? [])
@@ -346,7 +350,10 @@ private struct ReleasePage: View {
         } else if checking || q.busy {
             ProgressView("Checking the server…")
         } else if let snapshot = q.state, q.failure == nil {
-            let space = snapshot.downloadable_gb
+            let space = min(snapshot.downloadable_gb, room.archive.downloadBudget ?? snapshot.downloadable_gb)
+            if let request = room.archive.listing?.room, request.status == "waiting" {
+                SpaceRequestRow(request: request)
+            }
             if release.size_gb > space {
                 VStack(alignment: .leading, spacing: 12) {
                     ProgressView(value: max(0, space / release.size_gb)).tint(Color.amber)
@@ -354,8 +361,16 @@ private struct ReleasePage: View {
                         .font(.system(size: 27, weight: .medium)).foregroundStyle(Color.amber)
                 }
                 HStack(spacing: 22) {
+                    if snapshot.can_manage_storage && room.archive.canMakeSpace {
+                        Button("Make room…") { makeRoom = true }
+                            .buttonStyle(TheatrePrimaryButtonStyle()).accessibilityIdentifier("release.makeRoom")
+                    }
                     if snapshot.can_manage_storage {
-                        Button("Review storage") { storage = true }.buttonStyle(TheatrePrimaryButtonStyle())
+                        if room.archive.canMakeSpace {
+                            Button("Review storage") { storage = true }.buttonStyle(TheatreGlassButtonStyle())
+                        } else {
+                            Button("Review storage") { storage = true }.buttonStyle(TheatrePrimaryButtonStyle())
+                        }
                     }
                     Button(direct ? "Back to Find" : "Choose another version") { dismiss() }
                 }.focusSection()

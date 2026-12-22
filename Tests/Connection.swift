@@ -260,6 +260,88 @@ final class Connection: XCTestCase {
         #endif
     }
 
+    func testShuffleRespectsErasAlternateTagsAndPlaybackOrder() async throws {
+        #if targetEnvironment(simulator)
+        let jelly = try await localSession()
+        let shows = try await jelly.library(.shows)
+        let show = try XCTUnwrap(shows.first { $0.name.contains("Quiet Season") })
+        let rows = try await jelly.episodes(show.id)
+        let first = try XCTUnwrap(rows.first)
+        let queue = WatchQueue()
+        var dto = BaseItemDto()
+        dto.id = "alternate"
+        dto.type = .episode
+        dto.seriesID = first.seriesID
+        dto.indexNumber = 900
+        dto.parentIndexNumber = 1
+        dto.tags = ["Era · Early years", "Alternate of S01E01"]
+        let alternate = try XCTUnwrap(Film(dto))
+        XCTAssertEqual(alternate.era, "Early years")
+        XCTAssertEqual(WatchQueue.candidates([first, alternate, first]), [first])
+        XCTAssertEqual(WatchQueue.candidates([alternate]), [alternate])
+        dto.id = "blocked"
+        dto.playAccess = PlayAccess.none
+        XCTAssertTrue(WatchQueue.candidates([try XCTUnwrap(Film(dto))]).isEmpty)
+
+        try queue.start(rows + [alternate], profile: jelly.profile, avoiding: first.id)
+        XCTAssertEqual(Set(queue.order.map(\.id)).count, 389)
+        XCTAssertNotEqual(queue.order.first?.id, first.id)
+        let head = try XCTUnwrap(queue.order.first)
+        let second = try XCTUnwrap(queue.relative(to: head.id, by: 1))
+        XCTAssertEqual(queue.relative(to: second.id, by: -1)?.id, head.id)
+        let last = try XCTUnwrap(queue.order.last)
+        XCTAssertNil(queue.relative(to: last.id, by: 1))
+        try await queue.toggle(current: head, jelly: jelly)
+        XCTAssertFalse(queue.shuffled)
+        let stream = try await jelly.resolve(first, fromStart: true)
+        // Exercise the widest drawer even when this test server has no chapter metadata.
+        let video = Viewing(film: stream.film, source: stream.source, session: stream.session, url: stream.url,
+                            delivery: stream.delivery, start: stream.start,
+                            chapters: [ChapterInfo(name: "Opening", startPositionTicks: 0)],
+                            segments: stream.segments, preview: stream.preview, next: stream.next, queue: queue)
+        let model = ScreenModel(video, jelly: jelly) { _ in }
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = UIHostingController(rootView: MPVVideoPlayer(player: model.player))
+        window.makeKeyAndVisible()
+        let observation = Task { await model.observe() }
+        defer { observation.cancel(); model.leave(); window.isHidden = true }
+        try await awaitValue { model.ready && model.confirmed > 0.6 }
+        model.toggle()
+        try await awaitValue { model.player.isPaused }
+        let at = model.confirmed
+        try await queue.toggle(current: first, jelly: jelly)
+        XCTAssertEqual(queue.order.first?.id, first.id)
+        XCTAssertEqual(model.nextTitle?.id, queue.order[1].id)
+        XCTAssertTrue(model.player.isPaused)
+        XCTAssertEqual(model.confirmed, at, accuracy: 0.5)
+        let panel = UIWindow(windowScene: scene)
+        panel.windowLevel = .alert
+        model.tray = .audio
+        panel.rootViewController = UIHostingController(rootView:
+            PlayerPanel(m: model, onClose: {}).preferredColorScheme(.dark))
+        panel.makeKeyAndVisible()
+        defer { panel.isHidden = true }
+        try await Task.sleep(for: .milliseconds(650))
+        model.tray = .queue
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertEqual(model.tray, .queue)
+        Link.record(panel, as: "Up Next", in: self)
+        panel.isHidden = true
+        model.tray = nil
+        try await queue.toggle(current: first, jelly: jelly)
+        XCTAssertEqual(model.nextTitle?.id, rows[1].id)
+        XCTAssertTrue(model.player.isPaused)
+        XCTAssertEqual(model.video.session, video.session)
+        observation.cancel()
+        model.player.stop()
+        await model.reports.stop(model.confirmed)
+        try await jelly.client.signOut()
+        #else
+        throw XCTSkip("Local library only")
+        #endif
+    }
+
     func testLongSeason() async throws {
         #if targetEnvironment(simulator)
         let jelly = try await localSession()
@@ -720,6 +802,7 @@ final class Connection: XCTestCase {
         let archive = room.archive
         await archive.refresh()
         XCTAssertTrue(archive.canManage)
+        XCTAssertFalse(archive.canMakeSpace)
         let movie = try XCTUnwrap(archive.item(String(repeating: "a", count: 32)))
         let show = try XCTUnwrap(archive.item(String(repeating: "b", count: 32)))
         XCTAssertFalse(show.canRestore)
@@ -774,6 +857,72 @@ final class Connection: XCTestCase {
         XCTAssertEqual(archive.item(movie.id)?.status, "archived")
         #else
         throw XCTSkip("Synthetic archive only")
+        #endif
+    }
+
+    func testMakeRoomUsesFreshPlanAndTracksServerAcceptance() async throws {
+        #if targetEnvironment(simulator)
+        let account = Account(server: URL(string: "http://127.0.0.1:18887")!, serverID: "test",
+                              user: "viewer", name: "Test", token: "fixture-space", device: "silent")
+        let room = Room(account)
+        let archive = room.archive
+        await archive.refresh()
+        XCTAssertTrue(archive.canManage)
+        XCTAssertTrue(archive.canMakeSpace)
+        XCTAssertFalse(archive.active)
+        XCTAssertEqual(archive.downloadBudget, 9)
+        let saved = try XCTUnwrap(archive.item(String(repeating: "d", count: 32)))
+        XCTAssertEqual(ArchivePresentation.phase(for: saved), .restored)
+        XCTAssertFalse(saved.busy)
+        XCTAssertEqual(ArchivePresentation.availableFilters(for: archive.items), [.archived, .backups])
+        XCTAssertEqual(ArchivePresentation.libraryItems(in: archive.items, filter: .backups).map(\.id), [saved.id])
+        let offDevice = ArchivePresentation.libraryItems(in: archive.items, filter: .archived)
+        XCTAssertFalse(offDevice.contains { $0.id == saved.id })
+        XCTAssertEqual(archive.summary, "2 archived · 1 backed up")
+        XCTAssertEqual(archive.listing?.libraryState.count, 2)
+        try await archive.configureBackup(true)
+        XCTAssertEqual(archive.listing?.backup?.enabled, true)
+        let item = try XCTUnwrap(archive.item(String(repeating: "b", count: 32)))
+        let target = SpaceTarget.restore(item)
+        let estimate = try await archive.estimate(target)
+        XCTAssertEqual(estimate.plan.first?.name, "Watched film")
+        XCTAssertTrue(estimate.remaining >= estimate.floor)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.windowLevel = .alert
+        defer { window.isHidden = true }
+        func review<V: View>(_ screen: V, as name: String) async throws {
+            window.rootViewController = UIHostingController(rootView: NavigationStack {
+                screen.environment(room)
+            }.preferredColorScheme(.dark))
+            window.makeKeyAndVisible()
+            try await Task.sleep(for: .milliseconds(650))
+            Link.record(window, as: name, in: self)
+        }
+        try await review(Archived(), as: "Backups and archived titles")
+        try await review(CloudSettings(), as: "Background backup")
+        try await review(CloudMove(target: .title(String(repeating: "1", count: 32))), as: "Move a pinned show")
+        try await review(ArchiveDetail(id: item.id), as: "Make room entry")
+        try await review(MakeSpace(target: target), as: "Review before making room")
+        let stale = SpacePlan(plan: [], shortfall: estimate.shortfall, need: estimate.need,
+                              free: estimate.free, floor: estimate.floor, remaining: estimate.remaining)
+        do {
+            try await archive.approve(target, plan: stale)
+            XCTFail("Accepted a changed selection")
+        } catch { XCTAssertTrue(explain(error).contains("changed")) }
+        XCTAssertNil(archive.listing?.room)
+        try await archive.approve(target, plan: estimate)
+        let pending = try XCTUnwrap(archive.listing?.room)
+        XCTAssertEqual(pending.archive, item.id)
+        try await review(ArchiveDetail(id: item.id), as: "Waiting for storage")
+        window.isHidden = true
+        XCTAssertTrue(archive.active)
+        XCTAssertFalse(archive.canMakeSpace)
+        try await archive.stop(pending)
+        XCTAssertNil(archive.listing?.room)
+        XCTAssertFalse(archive.active)
+        #else
+        throw XCTSkip("Local test service only")
         #endif
     }
 

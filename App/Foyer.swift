@@ -125,7 +125,7 @@ final class House {
 
     init() {
         #if DEBUG && targetEnvironment(simulator)
-            if let mode = ProcessInfo.processInfo.environment["FOYER_FIXTURE"], ["1", "queue", "cloud"].contains(mode) {
+            if let mode = ProcessInfo.processInfo.environment["FOYER_FIXTURE"], ["1", "queue", "cloud", "space"].contains(mode) {
                 let fixture = Account(
                     server: URL(string: "http://127.0.0.1:18887")!, serverID: "test", user: "viewer",
                     name: "Home", token: mode == "1" ? "downloads" : "downloads-" + mode, device: "simulator"
@@ -167,6 +167,7 @@ final class House {
     }
 
     func forget(_ p: Account) async {
+        UserDefaults.standard.removeObject(forKey: "recent.shuffle." + p.id)
         let c = Account.connect(p.server, device: p.device, token: p.token)
         do { try await c.signOut() } catch {
             message = "Unable to revoke this login on the server. You can remove the device in Jellyfin." }

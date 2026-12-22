@@ -54,6 +54,8 @@ struct Film: Identifiable, Hashable, Sendable {
     let age: String?
     let seasonIndex: Int?
     let episodeIndex: Int?
+    let era, alternateTag: String?
+    let canQueue: Bool
     var cloud: CloudEpisode?
     var playable: Bool { cloud == nil && (type == .movie || type == .episode || type == .video || type == .musicVideo) }
     var title: String { series ?? name }
@@ -100,6 +102,11 @@ struct Film: Identifiable, Hashable, Sendable {
         seriesID = dto.seriesID
         seasonIndex = t == .season ? dto.indexNumber : dto.parentIndexNumber
         episodeIndex = dto.indexNumber
+        let eraPrefix = "Era · "
+        era = dto.tags?.first { $0.hasPrefix(eraPrefix) }.map { String($0.dropFirst(eraPrefix.count)) }
+        alternateTag = dto.tags?.first { $0.hasPrefix("Alternate of S") }
+        canQueue = dto.isPlaceHolder != true && dto.locationType != .virtual &&
+            dto.locationType != .offline && dto.playAccess != PlayAccess.none
         if
             let number = dto.indexNumber,
             t == .episode { episode = "S\(dto.parentIndexNumber ?? 1) E\(number)" } else { episode = nil }
@@ -163,5 +170,6 @@ struct Viewing: Identifiable, Sendable {
     var segments: [MediaSegmentDto]
     let preview: TrickplayInfoDto?
     let next: Film?
+    var queue: WatchQueue?
     var length: Double { source.runTimeTicks.map { Double($0) / 10_000_000 } ?? film.duration }
 }

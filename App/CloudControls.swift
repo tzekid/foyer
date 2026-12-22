@@ -73,7 +73,9 @@ struct CloudMove: View {
                         if !preview.providers.google && !preview.providers.icloud {
                             Text("Connect a storage provider on the server first.").foregroundStyle(Color.amber)
                         } else {
-                            Text(provider == "google" ? "Your server uploads directly to Google Drive."
+                            Text(provider == "google" ? (preview.backed == true
+                                 ? "A backup already exists on Google Drive. Removing the local copy can begin immediately."
+                                 : "Your server uploads directly to Google Drive.")
                                  : preview.providers.awake ? "Keep your Mac awake until the transfer finishes."
                                  : "This transfer will wait for your Mac to connect to iCloud Drive.")
                             Text("After verification, this leaves the playable library and frees about " +
@@ -165,6 +167,7 @@ struct CloudMove: View {
 struct CloudSettings: View {
     @Environment(Room.self) private var room
     @State private var change: Change?
+    @State private var backupChange: Bool?
     @State private var failure: String?
     private struct Change {
         let target: ArchiveTarget?
@@ -195,6 +198,18 @@ struct CloudSettings: View {
                     if room.archive.providers?.google != true {
                         Text("Automatic moves require Google Drive.").foregroundStyle(Color.amber)
                     }
+                    if let backup = room.archive.listing?.backup {
+                        Button { backupChange = !backup.enabled } label: {
+                            TheatreValueRowLabel(title: "Back up after \(backup.threshold)% watched", value: backup.enabled ? "On" : "Off")
+                        }
+                        .disabled(!backup.enabled && room.archive.providers?.google != true)
+                        .accessibilityIdentifier("cloud.backup")
+                        if let status = backup.activity {
+                            Text(status).foregroundStyle(Color.amber).font(.body)
+                        }
+                        Text("The server backs up watched titles to Google Drive in the background. The video stays playable here. Pins prevent automatic removal.")
+                            .foregroundStyle(TheatreTheme.secondaryText)
+                    }
                     Text("Pinned to this server").font(.title2).padding(.top, 16)
                     Text("Pin a title from its details page. A show pin covers every season.")
                         .font(.body).foregroundStyle(TheatreTheme.secondaryText)
@@ -214,6 +229,18 @@ struct CloudSettings: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(EmptyStage().ignoresSafeArea())
         .task { await room.archive.refresh() }
+        .confirmationDialog(backupChange == true ? "Enable Google Drive backups?" : "Pause Google Drive backups?",
+                            isPresented: Binding(get: { backupChange != nil }, set: { if !$0 { backupChange = nil } }),
+                            titleVisibility: .visible, presenting: backupChange) { value in
+            Button("Cancel", role: .cancel) {}
+            Button(value ? "Enable backups" : "Pause backups") {
+                Task {
+                    failure = nil
+                    do { try await room.archive.configureBackup(value) }
+                    catch { failure = explain(error) }
+                }
+            }
+        } message: { _ in Text("This changes background backups for everyone. Existing library files stay in place.") }
         .confirmationDialog(change?.question ?? "", isPresented: Binding(
             get: { change != nil }, set: { if !$0 { change = nil } }
         ), titleVisibility: .visible, presenting: change) { selection in

@@ -313,7 +313,7 @@ struct Discover: View {
             if showFiles { FindFilters(filters: $model.filters) }
             if room.archive.canManage && !find.query.isEmpty {
                 let hits = room.archive.items.filter {
-                    ($0.title + " " + $0.scope).localizedCaseInsensitiveContains(find.query)
+                    $0.status == "archived" && ($0.title + " " + $0.scope).localizedCaseInsensitiveContains(find.query)
                 }.count
                 if hits > 0 {
                     Button("Archived (\(hits))") { room.path.append(CloudRoute.filtered(find.query)) }
@@ -778,7 +778,7 @@ struct Downloads: View {
                 }
                 if room.archive.canManage {
                     Button { room.path.append(CloudRoute.archived) } label: {
-                        Label(room.archive.active ? "Transfers" : "Archived", systemImage: "icloud")
+                        Label(room.archive.moving ? "Transfers" : "Archived", systemImage: "icloud")
                     }
                     .accessibilityIdentifier("downloads.archived")
                 }

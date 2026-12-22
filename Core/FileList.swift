@@ -271,7 +271,7 @@ actor FileList {
         }
         let (data, response) = try await http.data(for: r)
         guard let status = (response as? HTTPURLResponse)?.statusCode, (200 ..< 300).contains(status) else {
-            if route == "archive" || route.hasPrefix("archive/") {
+            if route == "archive" || route.hasPrefix("archive/") || (route == "download" && body?["make_room"] as? Bool == true) {
                 switch (response as? HTTPURLResponse)?.statusCode {
                 case 401: throw ArchiveIssue.expired
                 case 403: throw ArchiveIssue.noAccess
@@ -315,7 +315,7 @@ actor FileList {
     ) }
     func jobs() async throws -> QueueState { try await request("jobs", ["view": "tv"]) }
     private var sending = Set<String>()
-    func submit(_ id: String, _ r: Release, watch: Bool) async throws -> Receipt {
+    func submit(_ id: String, _ r: Release, watch: Bool, makeRoom: Bool = false) async throws -> Receipt {
         guard sending.insert(r.selection).inserted else { throw SelectionIssue.submitted }
         defer { sending.remove(r.selection) }
         let title: CatalogTitle
@@ -328,9 +328,10 @@ actor FileList {
         guard title.id == id, title.includes(r), !watch || capacity.watch_downloads_enabled else {
             throw SelectionIssue.changed
         }
-        guard r.size_gb <= capacity.downloadable_gb else { throw SelectionIssue.insufficient }
+        guard r.size_gb <= capacity.downloadable_gb || (makeRoom && capacity.can_manage_storage) else { throw SelectionIssue.insufficient }
         try Task.checkCancellation()
         var b: [String: Any] = ["movie": id, "selection": r.selection, "confirmed": true, "watch": watch]
+        if makeRoom { b["make_room"] = true }
         if let s = r.season_group { b["season"] = s }
         return try await request("download", body: b)
     }

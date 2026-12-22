@@ -10,7 +10,12 @@ struct Archived: View {
 
     @State var search = ""
 
-    @State private var filter: ArchiveFilter = .all
+    @State private var selection: ArchiveFilter = .all
+
+    private var filter: ArchiveFilter {
+        let options = filters
+        return options.contains(selection) ? selection : options.first ?? .all
+    }
     @State private var openedID: String?
     @State private var hasLoadedOnce = false
     @State private var refreshing = false
@@ -47,14 +52,15 @@ struct Archived: View {
     private var shouldPoll: Bool {
         phase == .active
             && room.archive.canManage
-            && archiveItems.contains(where: ArchivePresentation.shouldPoll)
+            && room.archive.active
     }
 
     private var summaryLine: String {
-        let count = archiveItems.count
+        let visible = attentionItems + galleryItems
+        let count = visible.count
         guard count > 0 else { return "Cloud storage" }
-        let totalBytes = archiveItems.reduce(0.0) { $0 + max(0, $1.amount) }
-        let activeCount = ArchivePresentation.attentionItems(in: archiveItems).count
+        let totalBytes = visible.reduce(0.0) { $0 + max(0, $1.amount) }
+        let activeCount = attentionItems.count
         var parts = [
             count == 1 ? "1 title" : "\(count) titles",
             ArchivePresentation.formattedSize(totalBytes)
@@ -84,6 +90,9 @@ struct Archived: View {
             } else {
                 VStack(alignment: .leading, spacing: 20) {
                     headerBar
+                    if let request = room.archive.listing?.room {
+                        SpaceRequestRow(request: request).padding(.horizontal, 72)
+                    }
                     focusedDetailStrip
                     contentArea
                 }
@@ -111,18 +120,20 @@ struct Archived: View {
             }
         }
         .onChange(of: openedID) { old, value in
-            if value == nil, let old, archiveItems.contains(where: { $0.id == old }) { focused = .item(old) }
+            if value == nil, let old {
+                focused = (attentionItems + galleryItems).contains(where: { $0.id == old }) ? .item(old) : defaultFocusTarget
+            }
         }
         .onChange(of: enter) { _, _ in
             guard room.archive.canManage else { return }
             focused = defaultFocusTarget
         }
         .onChange(of: filters) { _, available in
-            if !available.contains(filter) {
-                filter = .all
+            if !available.contains(selection) {
+                selection = .all
             }
         }
-        .onChange(of: archiveItems.map(\.id)) { _, ids in
+        .onChange(of: (attentionItems + galleryItems).map(\.id)) { _, ids in
             if case .item(let id) = focused, !ids.contains(id) {
                 focused = defaultFocusTarget
             }
@@ -140,7 +151,7 @@ struct Archived: View {
     private var headerBar: some View {
         HStack(alignment: .center, spacing: 24) {
             VStack(alignment: .leading, spacing: 6) {
-                Text("Archived")
+                Text(filter == .backups ? "Backups" : "Archived")
                     .font(.system(size: 46, weight: .bold))
                     .foregroundStyle(Color.linen)
                 Text(summaryLine)
@@ -151,16 +162,17 @@ struct Archived: View {
 
             Spacer(minLength: 16)
 
-            TheatreField(title: "Search Archived", text: $search)
+            TheatreField(title: "Search titles", text: $search)
                 .textInputAutocapitalization(.never).autocorrectionDisabled()
-                .frame(width: 350).focused($focused, equals: .search)
+                .frame(width: 290).focused($focused, equals: .search)
                 .accessibilityIdentifier("archive.search")
             if filters.count > 1 {
                 HStack(spacing: 12) {
                     ForEach(filters) { candidate in
                         Button(candidate.rawValue) {
-                            filter = candidate
+                            selection = candidate
                         }
+                        .fixedSize(horizontal: true, vertical: false)
                         .buttonStyle(TheatreGlassButtonStyle(selected: filter == candidate, compact: true))
                         .focused($focused, equals: .filter(candidate))
                         .accessibilityIdentifier("archive.filter.\(candidate.rawValue.lowercased())")
@@ -269,7 +281,7 @@ struct Archived: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if archiveItems.isEmpty && !search.isEmpty {
             ContentUnavailableView {
-                Label("No archived matches", systemImage: "magnifyingglass")
+                Label("No matching titles", systemImage: "magnifyingglass")
             } actions: {
                 Button("Clear search") { search = ""; focused = .search }
                     .buttonStyle(TheatreGlassButtonStyle())
@@ -304,7 +316,7 @@ struct Archived: View {
                             Label("No \(filter.rawValue.lowercased()) in archive", systemImage: "line.3.horizontal.decrease.circle")
                         } actions: {
                             Button("Show all") {
-                                filter = .all
+                                selection = .all
                             }
                             .buttonStyle(TheatreGlassButtonStyle())
                         }
@@ -348,7 +360,7 @@ struct Archived: View {
     private var attentionSection: some View {
         VStack(alignment: .leading, spacing: 18) {
             TheatreSectionHeader(
-                title: "In Progress & Attention",
+                title: filter == .backups ? "Backup activity" : "Transfers",
                 detail: attentionItems.count == 1 ? "1 transfer" : "\(attentionItems.count) transfers"
             )
 
@@ -373,7 +385,7 @@ struct Archived: View {
         VStack(alignment: .leading, spacing: 20) {
             if !attentionItems.isEmpty {
                 TheatreSectionHeader(
-                    title: "Cloud Library",
+                    title: filter == .backups ? "Backup copies" : "Archived",
                     detail: galleryItems.count == 1 ? "1 title" : "\(galleryItems.count) titles"
                 )
             }
@@ -577,7 +589,7 @@ private struct ArchivePosterCard: View {
     }
 
     private var showCornerBadge: Bool {
-        phase == .restored || (phase == .archived && !item.canRestore)
+        item.status == "paused" || phase == .restored || (phase == .archived && !item.canRestore)
     }
 
     var body: some View {
@@ -587,8 +599,8 @@ private struct ArchivePosterCard: View {
 
                 if showCornerBadge {
                     HStack(spacing: 6) {
-                        Image(systemName: phase == .restored ? "checkmark.circle.fill" : "externaldrive.badge.exclamationmark")
-                        Text(phase == .restored ? "In library" : "Needs space")
+                        Image(systemName: item.status == "paused" ? "pause.circle.fill" : phase == .restored ? "checkmark.circle.fill" : "externaldrive.badge.exclamationmark")
+                        Text(item.status == "paused" ? "Backup paused" : phase == .restored ? (item.outdated == true ? "Older backup" : "In library") : "Needs space")
                     }
                     .font(.system(size: 17, weight: .bold))
                     .foregroundStyle(phase == .restored ? Color.theatre : Color.linen)

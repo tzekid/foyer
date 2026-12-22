@@ -46,8 +46,7 @@ struct LibraryShelves: View {
                         Button { room.path.append(CloudRoute.archived) } label: {
                             HStack(spacing: 24) {
                                 Label("Archived", systemImage: "icloud").font(.system(size: 32, weight: .semibold))
-                                Text(room.archive.active ? "Transfers in progress" :
-                                     room.archive.items.isEmpty ? "Cloud storage" : "\(room.archive.items.count) in cloud storage")
+                                Text(room.archive.summary)
                                     .foregroundStyle(.secondary)
                                 Spacer()
                                 Image(systemName: "chevron.right")
@@ -213,6 +212,7 @@ struct LibraryGrid: View {
     let shelf: Shelf
 
     @State private var order = Ordering.latest
+    @State private var mixing = false
     @State private var onlyNew = false
     @State private var grouped = false
     @State private var genres: [String] = []
@@ -317,7 +317,31 @@ struct LibraryGrid: View {
             }
         }
         .focusScope(gridScope)
-        .task(id: identity) { await load(add: false) }
+        .task(id: identity) { mixing = false; await load(add: false) }
+        .task(id: mixing) {
+            guard mixing else { return }
+            let key = identity
+            defer { if !Task.isCancelled { mixing = false } }
+            do {
+                var rows = films
+                var start = offset
+                var hasMore = more
+                var ids = Set(rows.map(\.id))
+                while hasMore {
+                    let page = try await room.jelly.libraryPage(shelf, order: order, offset: start, limit: 200,
+                        genre: genre, year: decade, unwatched: onlyNew, rating: minimum, grouped: grouped)
+                    try Task.checkCancellation()
+                    guard key == identity else { return }
+                    let additions = page.films.filter { ids.insert($0.id).inserted }
+                    guard !additions.isEmpty else { break }
+                    rows.append(contentsOf: additions)
+                    start += page.films.count
+                    hasMore = page.total.map { start < $0 } ?? (page.films.count == 200)
+                }
+                try Task.checkCancellation()
+                room.shuffle(rows)
+            } catch { if !Task.isCancelled { room.error = explain(error) } }
+        }
         .task { genres = (try? await room.jelly.genres(shelf)) ?? [] }
     }
 
@@ -341,6 +365,15 @@ struct LibraryGrid: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
 
             HStack(spacing: 14) {
+                if shelf == .movies, !grouped, films.count > 1, !room.party.joined, !room.together.joined {
+                    if mixing { ProgressView("Loading movies…").font(.caption) }
+                    Button { mixing.toggle() } label: {
+                        Image(systemName: mixing ? "xmark" : "shuffle")
+                    }
+                    .disabled(fetching && !mixing)
+                    .accessibilityLabel(mixing ? "Cancel shuffle" : "Shuffle movies")
+                    .accessibilityIdentifier("movies.shuffle")
+                }
                 Menu(order.rawValue) {
                     ForEach(Ordering.allCases) { value in
                         Button {
@@ -369,7 +402,7 @@ struct LibraryGrid: View {
     private func load(add: Bool) async {
         let requestID = identity
         let currentQuery = queryKey
-        if add && fetching { return }
+        if add && (fetching || mixing) { return }
         if !add && lastQueryKey != currentQuery {
             offset = 0
             totalCount = nil

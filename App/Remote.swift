@@ -195,7 +195,7 @@ struct TransportRemote: UIViewRepresentable {
             case .cancelAutoNext:
                 model.cancelNext()
             case .acceptAutoNext:
-                model.leave(model.video.next)
+                model.leave(model.nextTitle)
             case .skipSegment:
                 if let end = model.skipTo { model.jump(end) }
             case .startHoldSpeed:

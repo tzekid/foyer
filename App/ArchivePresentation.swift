@@ -30,7 +30,8 @@ enum ArchivePhase: Equatable, Sendable {
 
 enum ArchiveFilter: String, CaseIterable, Identifiable, Sendable {
     case all = "All"
-    case active = "Active"
+    case archived = "Archived"
+    case backups = "Backups"
     case movies = "Movies"
     case shows = "Shows"
 
@@ -100,7 +101,7 @@ enum ArchivePresentation {
             return busy ? (normalizedDirection == "down" ? .restoring : .archiving) : .failed
         case "archived":
             return busy ? (normalizedDirection == "down" ? .restoring : .archiving) : .archived
-        case "restored":
+        case "restored", "backed":
             return busy ? (normalizedDirection == "down" ? .restoring : .archiving) : .restored
         case "queued", "preparing", "uploading", "verifying", "downloading":
             return normalizedDirection == "down" ? .restoring : .archiving
@@ -172,8 +173,10 @@ enum ArchivePresentation {
         switch filter {
         case .all:
             return true
-        case .active:
-            return phase(for: item).needsAttention
+        case .archived:
+            return !item.isBackup
+        case .backups:
+            return item.isBackup
         case .movies:
             return !isSeriesKind(item.kind)
         case .shows:
@@ -183,10 +186,10 @@ enum ArchivePresentation {
 
     static func availableFilters(for items: [CloudTitle]) -> [ArchiveFilter] {
         guard !items.isEmpty else { return [] }
-        var filters: [ArchiveFilter] = [.all]
-        if items.contains(where: { phase(for: $0).needsAttention }) {
-            filters.append(.active)
+        if items.contains(where: \.isBackup) {
+            return items.contains { !$0.isBackup } ? [.archived, .backups] : [.backups]
         }
+        var filters: [ArchiveFilter] = [.all]
         let hasMovies = items.contains { !isSeriesKind($0.kind) }
         let hasShows = items.contains { isSeriesKind($0.kind) }
         if hasMovies && hasShows {
@@ -242,9 +245,9 @@ enum ArchivePresentation {
         case .restore:
             return "Restore to library"
         case .retry:
-            return down ? "Retry restore" : "Retry move"
+            return item.direction == "copy" ? "Retry backup" : down ? "Retry restore" : "Retry move"
         case .cancel:
-            return down ? "Cancel restore" : "Cancel move"
+            return item.direction == "copy" ? "Cancel backup" : down ? "Cancel restore" : "Cancel move"
         }
     }
 
@@ -278,7 +281,7 @@ enum ArchivePresentation {
     static func tileSubtitle(for item: CloudTitle) -> String {
         let size = formattedSize(item.amount > 0 ? item.amount : item.need)
         if item.scope.isEmpty { return size }
-        let label = item.episodeName == nil ? item.scope : item.title + " · " + item.episodeCode
+        let label = item.episodeName == nil ? item.scope : item.episodeCode
         return label + " · " + size
     }
 
@@ -313,8 +316,10 @@ enum ArchivePresentation {
         if currentPhase == .restored {
             result.append(ArchiveNotice(
                 kind: .restored,
-                title: "In your library",
-                message: "This title is available locally. Its archive copy remains stored on \(item.providerName)."
+                title: item.outdated == true ? "Older backup" : "In your library",
+                message: item.outdated == true
+                    ? "The copy on \(item.providerName) may differ from the current file on the server."
+                    : "This title is available locally. Its backup remains on \(item.providerName)."
             ))
         }
 
@@ -336,6 +341,12 @@ enum ArchivePresentation {
         let target = scopedTitle(for: item)
         let sizeText = formattedSize(action == .restore && item.need > 0 ? item.need : transferBytes(for: item))
         let down = item.direction.lowercased() == "down"
+        if item.direction == "copy", action != .restore {
+            let retry = action == .retry
+            return ArchiveConfirmation(action: action, title: (retry ? "Retry backup of " : "Cancel backup of ") + target + "?",
+                message: "The local video stays playable. This changes only the \(item.providerName) backup.",
+                confirmLabel: retry ? "Retry backup" : "Cancel backup", dismissLabel: "Back", isDestructive: !retry)
+        }
 
         switch action {
         case .restore:

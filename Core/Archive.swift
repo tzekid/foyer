@@ -29,6 +29,19 @@ struct CloudTitle: Decodable, Identifiable, Sendable {
     let year, count: Int?
     let image, can_restore: Bool?
     let error, stage: String?
+    let local_item: String?
+    let outdated: Bool?
+
+    // A copy becomes an archive if the server later loses the local file.
+    // The current status takes precedence over the original transfer direction.
+    var isBackup: Bool {
+        status == "backed" || status == "restored" || (direction == "copy" && status != "archived")
+    }
+
+    var libraryItem: String? {
+        guard status == "backed" || status == "restored", outdated != true, let local_item, !local_item.isEmpty else { return nil }
+        return local_item
+    }
     let auto: Automatic?
     var hasImage: Bool { image == true }
     var episodeCode: String { scope.components(separatedBy: " · ").first ?? scope }
@@ -44,18 +57,19 @@ struct CloudTitle: Decodable, Identifiable, Sendable {
         }
     }
     var canRestore: Bool { can_restore == true }
-    var busy: Bool { !["archived", "restored", "failed", "cancelled"].contains(status) }
+    var busy: Bool { !["archived", "restored", "backed", "paused", "failed", "cancelled"].contains(status) }
     var mayCancel: Bool {
-        ["queued", "preparing", "uploading", "verifying", "downloading", "failed"].contains(status) &&
+        ["queued", "preparing", "uploading", "verifying", "downloading", "failed", "paused"].contains(status) &&
         !["removing", "refreshing", "publishing", "indexing"].contains(stage ?? "")
     }
     var statusLabel: String {
         switch status {
         case "archived": "Archived"
-        case "restored": "In library · backup saved"
+        case "restored", "backed": outdated == true ? "Older backup" : "In library · backup saved"
+        case "paused": "Backup paused"
         case "queued": "Queued"
         case "preparing": "Preparing"
-        case "uploading": "Uploading"
+        case "uploading": direction == "copy" ? "Backing up" : "Uploading"
         case "verifying": "Verifying files"
         case "removing": "Freeing space"
         case "refreshing": "Refreshing Jellyfin"
@@ -74,6 +88,28 @@ struct CloudListing: Decodable, Sendable {
     let providers: CloudProviders
     let policy: CloudPolicy
     let space: CloudSpace
+    let backup: BackupPolicy?
+    let room: SpaceRequest?
+    let supportsSpaceRequests: Bool
+
+    // Background copies can change and reorder with every poll. Only a
+    // change to a move or restore can affect the playable library.
+    var libraryState: Set<String> {
+        Set(items.lazy.filter { !$0.isBackup }.map { $0.id + ":" + $0.status })
+    }
+
+    private enum CodingKeys: String, CodingKey { case items, providers, policy, space, backup, room }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        items = try c.decode([CloudTitle].self, forKey: .items)
+        providers = try c.decode(CloudProviders.self, forKey: .providers)
+        policy = try c.decode(CloudPolicy.self, forKey: .policy)
+        space = try c.decode(CloudSpace.self, forKey: .space)
+        backup = try c.decodeIfPresent(BackupPolicy.self, forKey: .backup)
+        room = try c.decodeIfPresent(SpaceRequest.self, forKey: .room)
+        // Older servers omit this key. An idle supported server sends null.
+        supportsSpaceRequests = c.contains(.room)
+    }
 }
 
 struct CloudPreview: Decodable, Sendable {
@@ -83,6 +119,7 @@ struct CloudPreview: Decodable, Sendable {
     let count: Int
     let notes: [String]
     let pinned: Bool
+    let backed: Bool?
     let projected_shortfall: Double?
 }
 
@@ -92,6 +129,7 @@ struct CloudEpisode: Decodable, Hashable, Sendable, Identifiable {
     let seasonNumber, episode: Int
     let image: Bool?
     let minutes, year: Int?
+    let era: String?
     let scope: String
 }
 
@@ -179,7 +217,30 @@ final class CloudArchive {
     var policy: CloudPolicy? { listing?.policy }
     var providers: CloudProviders? { listing?.providers }
     var space: CloudSpace? { listing?.space }
-    var active: Bool { items.contains(where: \.busy) }
+    var active: Bool { items.contains(where: \.busy) || listing?.room?.status == "waiting" }
+    var moving: Bool {
+        items.contains { $0.busy && !$0.isBackup } || listing?.room?.status == "waiting"
+    }
+    var summary: String {
+        if moving { return "Transfers in progress" }
+        let archived = items.count { $0.status == "archived" }
+        let saved = items.count { ($0.status == "backed" || $0.status == "restored") && $0.outdated != true }
+        var counts: [String] = []
+        if archived > 0 { counts.append("\(archived) archived") }
+        if saved > 0 { counts.append("\(saved) backed up") }
+        if counts.isEmpty && items.contains(where: { $0.busy && $0.isBackup }) { return "Backing up" }
+        return counts.isEmpty ? "Cloud storage" : counts.joined(separator: " · ")
+    }
+    var canMakeSpace: Bool {
+        canManage && listing?.supportsSpaceRequests == true && providers?.google == true &&
+            listing?.room?.status != "waiting" && failure == nil &&
+            !items.contains { ($0.busy && $0.direction != "copy") ||
+                ($0.status == "failed" && $0.provider == "google" && $0.auto != nil && $0.direction == "up") }
+    }
+    var downloadBudget: Double? {
+        guard listing?.supportsSpaceRequests == true, let space, let reserved = space.reserved else { return nil }
+        return max(0, space.free - reserved - space.floor) / 1e9
+    }
 
     init(_ api: FileList, allowed: Bool) {
         self.api = api
@@ -198,7 +259,7 @@ final class CloudArchive {
             let fresh = try await api.cloudListing()
             try Task.checkCancellation()
             guard generation == key else { return }
-            if let listing, listing.items.map({ $0.id + $0.status }) != fresh.items.map({ $0.id + $0.status }) {
+            if let listing, listing.libraryState != fresh.libraryState {
                 revision &+= 1
             }
             listing = fresh
@@ -242,6 +303,42 @@ final class CloudArchive {
         sending = true
         defer { sending = false }
         _ = try await api.configureArchive(target, enabled: enabled)
+        await refresh()
+    }
+
+    func configureBackup(_ enabled: Bool) async throws {
+        guard canManage, listing?.backup != nil, !sending else { throw ArchiveIssue.unavailable }
+        sending = true
+        defer { sending = false }
+        try await api.backup(enabled)
+        await refresh()
+    }
+
+    func estimate(_ target: SpaceTarget) async throws -> SpacePlan {
+        guard canMakeSpace else { throw Failure("Check Archived for current transfers and available storage.") }
+        return try await api.estimate(target)
+    }
+
+    func approve(_ target: SpaceTarget, plan: SpacePlan) async throws {
+        guard !sending, canMakeSpace else { throw ArchiveIssue.unavailable }
+        sending = true
+        defer { sending = false }
+        let fresh = try await api.estimate(target)
+        guard !fresh.plan.isEmpty, fresh.plan == plan.plan, fresh.need == plan.need, fresh.remaining >= fresh.floor else {
+            throw Failure("The storage plan changed. Review it again before continuing.")
+        }
+        try Task.checkCancellation()
+        try await api.approve(target)
+        await refresh()
+    }
+
+    func stop(_ request: SpaceRequest) async throws {
+        guard canManage, !sending, listing?.room?.id == request.id, listing?.room?.status == request.status else {
+            throw Failure("The request has changed. Check Archived for progress.")
+        }
+        sending = true
+        defer { sending = false }
+        try await api.cancelSpace(request.id)
         await refresh()
     }
 
@@ -301,6 +398,7 @@ extension ArchiveContext {
             dto.indexNumber = entry.episode
             dto.parentIndexNumber = entry.seasonNumber
             dto.productionYear = entry.year
+            if let era = entry.era { dto.tags = ["Era · " + era] }
             dto.overview = "Select to check restore options."
             var film = Film(dto)
             film?.cloud = entry

@@ -33,6 +33,8 @@ struct TitlePage: View {
     @State private var savingMark = false
     @State private var archiveInfo: ArchiveContext?
     @State private var confirmPin = false
+    @State private var selectedEra: String?
+    @State private var shuffleRequest: String?
 
     @FocusState private var heroFocus: HeroAction?
 
@@ -64,7 +66,19 @@ struct TitlePage: View {
 
     var movie: Film { full ?? item }
 
+    private var eras: [String] {
+        var seen = Set<String>()
+        let rows = unfilteredEpisodes
+        guard rows.allSatisfy({ $0.era?.isEmpty == false }) else { return [] }
+        return rows.compactMap(\.era).filter { seen.insert($0).inserted }
+    }
+
     private var activeEpisodes: [Film] {
+        guard let selectedEra, eras.contains(selectedEra) else { return unfilteredEpisodes }
+        return unfilteredEpisodes.filter { $0.era == selectedEra }
+    }
+
+    private var unfilteredEpisodes: [Film] {
         let local = seasons.isEmpty ? (members.first?.type == .episode ? members : []) :
             (loadedSeasonID == selectedSeasonID ? seasonEpisodes : [])
         guard seasons.isEmpty || loadedSeasonID == selectedSeasonID, room.archive.canManage,
@@ -183,6 +197,20 @@ struct TitlePage: View {
             let info = try? await room.archive.context(movie.id)
             if !Task.isCancelled { archiveInfo = info }
         }
+        .onChange(of: selectedSeasonID) { _, _ in selectedEra = nil }
+        .onChange(of: selectedEra) { _, _ in
+            episodeFocus.id = nil
+            requestedEpisode = nextPlayableEpisode?.id
+        }
+        .task(id: shuffleRequest) {
+            guard let shuffleRequest else { return }
+            defer { if !Task.isCancelled { self.shuffleRequest = nil } }
+            do {
+                let episodes = try await room.jelly.episodes(shuffleRequest)
+                try Task.checkCancellation()
+                room.shuffle(episodes, avoiding: movie.type == .episode ? movie.id : nil)
+            } catch { if !Task.isCancelled { room.error = explain(error) } }
+        }
         .sheet(isPresented: $showFullPlot) {
             SynopsisSheet(film: movie, metadata: metadataLine)
         }
@@ -270,7 +298,13 @@ struct TitlePage: View {
             }
 
             heroActionBar
+                .lineLimit(1).minimumScaleFactor(0.82)
                 .padding(.top, 8)
+                .overlay(alignment: .topLeading) {
+                    if shuffleRequest != nil {
+                        ProgressView("Loading episodes…").offset(y: -48).font(.caption)
+                    }
+                }
 
             if let markerResult {
                 Text(markerResult)
@@ -278,7 +312,7 @@ struct TitlePage: View {
                     .foregroundStyle(Color.sea)
             }
         }
-        .frame(maxWidth: 1080, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .frame(minHeight: movie.backdropID == nil ? 354 : movie.type == .series ? 570 : 724, alignment: .bottomLeading)
         .focusSection()
     }
@@ -370,21 +404,47 @@ struct TitlePage: View {
                         .accessibilityIdentifier("episode.jumps")
                 }
 
-                let unwatched = activeEpisodes.filter { !$0.watched && $0.playable }
-                if unwatched.count > 1 {
-                    Button {
-                        if let pick = unwatched.randomElement() { room.play(pick) }
-                    } label: {
-                        Label("Shuffle", systemImage: "shuffle")
+                if eras.count > 1 {
+                    Menu(selectedEra.map { "Era · " + $0 } ?? "Browse eras") {
+                        Picker("Era", selection: $selectedEra) {
+                            Text("All eras").tag(nil as String?)
+                            ForEach(eras, id: \.self) { era in Text(era).tag(Optional(era)) }
+                        }.pickerStyle(.inline)
                     }
-                    .buttonStyle(TheatreGlassButtonStyle())
+                    .buttonStyle(TheatreGlassButtonStyle(compact: true))
+                    .accessibilityIdentifier("episode.eras")
+                }
+                if !room.party.joined && !room.together.joined {
+                    if !seasons.isEmpty && selectedEra == nil {
+                        Menu {
+                            if activeEpisodes.filter(\.playable).count > 1 {
+                                Button("Shuffle season") { room.shuffle(activeEpisodes) }
+                            }
+                            Button("Shuffle series") { shuffleRequest = movie.id }
+                        } label: { Label("Shuffle", systemImage: "shuffle") }
+                        .buttonStyle(TheatreGlassButtonStyle())
+                    } else if activeEpisodes.filter(\.playable).count > 1 {
+                        Button { room.shuffle(activeEpisodes) } label: {
+                            Label(selectedEra == nil ? "Shuffle" : "Shuffle era", systemImage: "shuffle")
+                        }
+                        .buttonStyle(TheatreGlassButtonStyle())
+                        .accessibilityIdentifier("episode.shuffle")
+                    }
                 }
             } else if reading || loadingSeason {
                 ProgressView()
                     .tint(Color.linen)
             }
 
-            // Secondary circular icon controls aligned on the exact same baseline.
+            if !room.party.joined && !room.together.joined {
+                if movie.type == .episode, let series = movie.seriesID {
+                    Button { shuffleRequest = series } label: { Label("Shuffle series", systemImage: "shuffle") }
+                        .buttonStyle(TheatreGlassButtonStyle(compact: true))
+                } else if [.playlist, .boxSet].contains(movie.type), members.filter(\.playable).count > 1 {
+                    Button { room.shuffle(members) } label: { Label("Shuffle", systemImage: "shuffle") }
+                        .buttonStyle(TheatreGlassButtonStyle())
+                }
+            }
             Button {
                 mark(true)
             } label: {

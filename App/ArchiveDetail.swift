@@ -10,6 +10,7 @@ struct ArchiveDetail: View {
 
     let id: String
     @State private var showStorage = false
+    @State private var makeRoom = false
 
     @State private var loadedOnce = false
     @State private var refreshing = false
@@ -21,7 +22,7 @@ struct ArchiveDetail: View {
 
     private enum Control: Hashable {
         case primary
-        case storage
+        case storage, space, library
         case cancel
         case refresh
         case back
@@ -31,9 +32,14 @@ struct ArchiveDetail: View {
         room.archive.items.first { $0.id == id }
     }
 
+    private var waitingForSpace: Bool {
+        guard let request = room.archive.listing?.room else { return false }
+        return request.archive == id && request.status == "waiting"
+    }
+
     private var shouldPoll: Bool {
         guard phase == .active, room.archive.canManage, let item else { return false }
-        return ArchivePresentation.shouldPoll(item)
+        return ArchivePresentation.shouldPoll(item) || room.archive.listing?.room?.status == "waiting"
     }
 
     var body: some View {
@@ -92,8 +98,11 @@ struct ArchiveDetail: View {
                 }
             }
         }
+        .navigationDestination(isPresented: $makeRoom) {
+            if let item { MakeSpace(target: .restore(item)) }
+        }
         .navigationDestination(isPresented: $showStorage) { StoragePage(required: nil) }
-        .onChange(of: showStorage) { _, visible in
+        .onChange(of: showStorage || makeRoom) { _, visible in
             if !visible { Task { await performRefresh() } }
         }
         .task(id: id) {
@@ -107,6 +116,9 @@ struct ArchiveDetail: View {
             if focusedControl == nil {
                 focusedControl = defaultControl(for: item)
             }
+        }
+        .onChange(of: waitingForSpace) { _, _ in
+            focusedControl = defaultControl(for: item)
         }
         .onChange(of: item.map(ArchivePresentation.phase)) { _, _ in
             guard let item else { return }
@@ -150,7 +162,9 @@ struct ArchiveDetail: View {
 
     private func detailContent(for item: CloudTitle) -> some View {
         let currentPhase = ArchivePresentation.phase(for: item)
-        let notices = ArchivePresentation.notices(for: item)
+        let notices = ArchivePresentation.notices(for: item).filter {
+            !waitingForSpace || ($0.kind != .shortfall && $0.kind != .spaceUnknown)
+        }
         let progress = ArchivePresentation.progress(for: item)
 
         return ScrollView {
@@ -173,6 +187,7 @@ struct ArchiveDetail: View {
                     }
 
                     specStrip(for: item)
+                    if let request = room.archive.listing?.room, request.archive == id { SpaceRequestRow(request: request) }
 
                     if let progress {
                         progressCard(for: item, phase: currentPhase, progress: progress)
@@ -260,9 +275,9 @@ struct ArchiveDetail: View {
 
     private func specStrip(for item: CloudTitle) -> some View {
         HStack(spacing: 18) {
-            specCell(label: "Archive size", value: ArchivePresentation.formattedSize(item.amount))
+            specCell(label: item.isBackup ? "Backup size" : "Archive size", value: ArchivePresentation.formattedSize(item.amount))
 
-            if item.need > 0 && abs(item.need - item.amount) > 5_000_000 {
+            if !item.isBackup && item.need > 0 && abs(item.need - item.amount) > 5_000_000 {
                 specCell(label: "Needed to restore", value: ArchivePresentation.formattedSize(item.need))
             }
 
@@ -301,7 +316,7 @@ struct ArchiveDetail: View {
     ) -> some View {
         let heading: String = switch phase {
         case .restoring: "Restoring from \(item.providerName)"
-        case .archiving: "Moving to \(item.providerName)"
+        case .archiving: item.direction == "copy" ? "Backing up to \(item.providerName)" : "Moving to \(item.providerName)"
         case .cancelling: "Cancelling transfer"
         default: item.statusLabel
         }
@@ -383,17 +398,22 @@ struct ArchiveDetail: View {
 
     // MARK: - Actions
 
+    private func offersSpacePlan(_ item: CloudTitle) -> Bool {
+        let eligible = item.status == "archived" || (item.status == "failed" && item.direction == "down" &&
+            !["cancelling", "publishing", "indexing"].contains(item.stage ?? ""))
+        return eligible && !item.canRestore && (item.shortfall ?? 0) > 0 && room.archive.canMakeSpace &&
+            room.archive.providers?.supports(item.provider) == true &&
+            (item.provider != "icloud" || room.archive.providers?.awake == true)
+    }
+
     private func actionRow(for item: CloudTitle, phase: ArchivePhase) -> some View {
         let primary = ArchivePresentation.primaryAction(for: item)
         let primaryEnabled = ArchivePresentation.isPrimaryEnabled(for: item) && !submitting
         let canCancel = ArchivePresentation.canCancel(item) && !submitting
-        let showStorageBridge = phase == .archived
-            && !item.canRestore
-            && (item.shortfall ?? 0) > 0
-
-
+        let showStorageBridge = !waitingForSpace && phase == .archived && !item.canRestore && (item.shortfall ?? 0) > 0
+        let showPlan = offersSpacePlan(item)
         return HStack(spacing: 18) {
-            if let primary {
+            if let primary, !showPlan, !waitingForSpace {
                 Button {
                     actionError = nil
                     actionNotice = nil
@@ -411,13 +431,26 @@ struct ArchiveDetail: View {
                 .accessibilityIdentifier("archive.action.\(primary.operation)")
             }
 
+            if let local = item.libraryItem {
+                Button("Open in library") { Task { await room.byID(local) } }
+                    .buttonStyle(TheatrePrimaryButtonStyle())
+                    .focused($focusedControl, equals: .library)
+                    .accessibilityIdentifier("archive.action.library")
+            }
+
+            if showPlan {
+                Button("Make room…") { makeRoom = true }
+                    .buttonStyle(TheatrePrimaryButtonStyle())
+                    .focused($focusedControl, equals: .space)
+                    .accessibilityIdentifier("archive.action.makeRoom")
+            }
             if showStorageBridge {
                 Button {
                     showStorage = true
                 } label: {
                     Label("Review storage", systemImage: "externaldrive")
                 }
-                .buttonStyle(TheatrePrimaryButtonStyle())
+                .buttonStyle(TheatreGlassButtonStyle())
                 .focused($focusedControl, equals: .storage)
                 .accessibilityIdentifier("archive.action.storage")
             }
@@ -462,6 +495,9 @@ struct ArchiveDetail: View {
     /// an active transfer — keep Refresh as the safe neutral default.
     private func defaultControl(for item: CloudTitle?) -> Control {
         guard let item else { return .back }
+        if waitingForSpace { return .refresh }
+        if item.libraryItem != nil { return .library }
+        if offersSpacePlan(item) { return .space }
         if ArchivePresentation.isPrimaryEnabled(for: item) { return .primary }
         if ArchivePresentation.phase(for: item) == .archived,
            !item.canRestore,
@@ -476,10 +512,14 @@ struct ArchiveDetail: View {
         guard let control else { return false }
         let phase = ArchivePresentation.phase(for: item)
         switch control {
+        case .library:
+            return item.libraryItem != nil
+        case .space:
+            return offersSpacePlan(item)
         case .primary:
-            return ArchivePresentation.isPrimaryEnabled(for: item)
+            return !waitingForSpace && !offersSpacePlan(item) && ArchivePresentation.isPrimaryEnabled(for: item)
         case .storage:
-            return phase == .archived && !item.canRestore && (item.shortfall ?? 0) > 0
+            return !waitingForSpace && phase == .archived && !item.canRestore && (item.shortfall ?? 0) > 0
         case .cancel:
             return ArchivePresentation.canCancel(item)
         case .refresh:
@@ -498,7 +538,7 @@ struct ArchiveDetail: View {
         actionNotice = nil
         defer { submitting = false }
 
-        let wasUpload = item.direction.lowercased() == "up"
+        let wasUpload = ["up", "copy"].contains(item.direction.lowercased())
         do {
             try await room.archive.execute(action.operation, item: item)
 

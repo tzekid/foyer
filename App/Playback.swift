@@ -117,7 +117,7 @@ struct Screening: View {
                 }
 
                 // Visual Up-Next cinema card or Skip Intro/Recap/Credits pill
-                if m.autoNext, let next = m.video.next {
+                if m.autoNext, let next = m.nextTitle {
                     UpNextCard(next: next, secondsRemaining: m.nextIn, jelly: m.jelly)
                         .padding(.trailing, 84)
                         .padding(.bottom, (m.bar || m.ghost != nil) ? 240 : 76)
@@ -432,7 +432,7 @@ struct PlayerPanel: View {
             filmContextHeader
 
             HStack(spacing: 12) {
-                ForEach(Tray.allCases.filter { $0 != .chapters || !m.video.chapters.isEmpty }) { value in
+                ForEach(Tray.allCases.filter { ($0 != .chapters || !m.video.chapters.isEmpty) && ($0 != .queue || m.supportsLocalQueue) }) { value in
                     let isSelectedTab = (activeTray == value)
                     Button {
                         m.tray = value
@@ -445,6 +445,7 @@ struct PlayerPanel: View {
                         )
                     }
                     .buttonStyle(DeckTabButtonStyle(selected: isSelectedTab))
+                    .lineLimit(1).minimumScaleFactor(0.85)
                     .focused($deckFocus, equals: .tab(value))
                     .prefersDefaultFocus(value == activeTray, in: deckScope)
                     .accessibilityLabel(value.rawValue)
@@ -520,6 +521,12 @@ struct PlayerPanel: View {
             await Task.yield()
             if deckFocus == nil {
                 deckFocus = .tab(activeTray)
+            }
+        }
+        .onChange(of: m.tray) { _, tray in
+            // Keep the focus ring on the visible tab when the player changes panes.
+            if let tray, case .tab = deckFocus, deckFocus != .tab(tray) {
+                deckFocus = .tab(tray)
             }
         }
         .onChange(of: deckFocus) { oldFocus, newFocus in
@@ -804,14 +811,14 @@ struct PlayerPanel: View {
                 .focused($deckFocus, equals: .option("timer.\(n)"))
             }
 
-            if m.video.next != nil {
+            if m.nextTitle != nil {
                 Button {
                     m.sleep = m.stopAfter ? .off : .endOfTitle
-                    m.announce(m.stopAfter ? "Stopping after this episode" : "Sleep timer off")
+                    m.announce(m.stopAfter ? "Stopping after this title" : "Sleep timer off")
                 } label: {
                     DeckOptionCard(
-                        title: "After This Episode",
-                        subtitle: m.stopAfter ? "Autoplay off" : "Don’t play the next episode",
+                        title: m.video.film.type == .episode ? "After This Episode" : "After This Movie",
+                        subtitle: m.stopAfter ? "Autoplay off" : "Stop before the next title",
                         selected: m.stopAfter
                     )
                 }
@@ -840,6 +847,42 @@ struct PlayerPanel: View {
                 emptyPaneNote("Original quality while downloading")
             } else if m.party?.joined == true || m.together?.joined == true {
                 emptyPaneNote("Leave group session to change quality")
+            }
+
+        case .queue:
+            if let queue = m.video.queue, m.supportsLocalQueue {
+                if let next = m.nextTitle {
+                    Button { m.leave(next) } label: {
+                        DeckOptionCard(title: "Play next", subtitle: [next.episode, next.name].compactMap { $0 }.joined(separator: " · "), selected: false)
+                    }
+                    .buttonStyle(DeckCardButtonStyle(selected: false))
+                    .focused($deckFocus, equals: .option("queue.next"))
+                }
+                if let previous = m.previousTitle {
+                    Button { m.leave(previous) } label: {
+                        DeckOptionCard(title: "Previous", subtitle: [previous.episode, previous.name].compactMap { $0 }.joined(separator: " · "), selected: false)
+                    }
+                    .buttonStyle(DeckCardButtonStyle(selected: false))
+                    .focused($deckFocus, equals: .option("queue.previous"))
+                }
+                if m.video.film.seriesID != nil {
+                    Button {
+                        guard !queue.preparing, !m.closing else { return }
+                        m.shuffleTask = Task {
+                            do {
+                                try await queue.toggle(current: m.video.film, jelly: m.jelly)
+                                if !Task.isCancelled { m.announce(queue.shuffled ? "Shuffle on" : "Playing in order") }
+                            } catch { if !Task.isCancelled { m.announce(explain(error)) } }
+                        }
+                    } label: {
+                        DeckOptionCard(title: queue.shuffled ? "Turn off shuffle" : "Shuffle series",
+                                       subtitle: queue.preparing ? "Loading episodes…" : "Keep this episode playing",
+                                       selected: queue.shuffled)
+                    }
+                    .buttonStyle(DeckCardButtonStyle(selected: queue.shuffled))
+                    .focused($deckFocus, equals: .option("queue.shuffle"))
+                    .accessibilityIdentifier("queue.shuffle")
+                }
             }
 
         case .details:
@@ -979,6 +1022,8 @@ struct PlayerPanel: View {
             return nil
         case .quality:
             return m.delivery.mode == .original ? nil : m.delivery.mode.rawValue
+        case .queue:
+            return m.video.queue?.shuffled == true ? "Shuffle" : nil
         case .details:
             return nil
         }
@@ -1010,6 +1055,10 @@ struct PlayerPanel: View {
         case .quality:
             guard m.canChangeDelivery else { return }
             deckFocus = .option("quality.\(m.delivery.preference.id)")
+        case .queue:
+            if m.nextTitle != nil { deckFocus = .option("queue.next") }
+            else if m.previousTitle != nil { deckFocus = .option("queue.previous") }
+            else { deckFocus = .option("queue.shuffle") }
         case .details:
             break
         }

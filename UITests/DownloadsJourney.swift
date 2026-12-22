@@ -389,6 +389,51 @@ final class DownloadsJourney: XCTestCase {
         #endif
     }
 
+    func testFilterEpisodesByEraAndReturnToAll() throws {
+        #if targetEnvironment(simulator)
+        continueAfterFailure = false
+        app.launchEnvironment = ["FOYER_FIXTURE": "1"]
+        app.launch()
+        expectFocus(app.buttons["Tonight"])
+        remote.press(.right)
+        remote.press(.right)
+        expectFocus(app.buttons["Library"])
+        remote.press(.down)
+        remote.press(.down)
+        expectFocus(app.buttons["Shows"])
+        remote.press(.select)
+        expectFocus(app.cells["film.series0"])
+        remote.press(.select)
+        expectFocus(app.buttons["playTitle"])
+        remote.press(.right)
+        remote.press(.right)
+        let eras = app.buttons["episode.eras"]
+        XCTAssertTrue(eras.exists, app.debugDescription)
+        remote.press(.select)
+        let later = app.cells.containing(.any, identifier: "Later").firstMatch
+        XCTAssertTrue(later.waitForExistence(timeout: 4))
+        capture("Choose era")
+        remote.press(.down)
+        remote.press(.down)
+        expectFocus(later)
+        remote.press(.select)
+        let eraShuffle = app.buttons["episode.shuffle"]
+        XCTAssertTrue(eraShuffle.waitForExistence(timeout: 4))
+        XCTAssertEqual(eraShuffle.label, "Shuffle era")
+        XCTAssertTrue(app.buttons["playTitle"].label.contains("E195"))
+        capture("Filtered era")
+        remote.press(.select)
+        let all = app.cells.containing(.any, identifier: "All eras").firstMatch
+        XCTAssertTrue(all.waitForExistence(timeout: 4))
+        for _ in 0..<2 where !all.hasFocus { remote.press(.up) }
+        expectFocus(all)
+        remote.press(.select)
+        XCTAssertTrue(app.buttons["playTitle"].label.contains("E171"))
+        #else
+        throw XCTSkip("Local TV fixture only")
+        #endif
+    }
+
     func testSeasonOpensAtResumeAndJumpsToAnotherRange() throws {
         #if targetEnvironment(simulator)
         continueAfterFailure = false
@@ -648,10 +693,10 @@ final class DownloadsJourney: XCTestCase {
         #endif
     }
 
-    func testArchivedMovieAndBlockedEpisode() throws {
+    private func openArchive(_ mode: String) throws -> XCUIElement {
         #if targetEnvironment(simulator)
         continueAfterFailure = false
-        app.launchEnvironment = ["FOYER_FIXTURE": "cloud", "FOYER_LOCAL": "http://127.0.0.1:18887"]
+        app.launchEnvironment = ["FOYER_FIXTURE": mode, "FOYER_LOCAL": "http://127.0.0.1:18887"]
         app.launch()
         expectFocus(app.buttons["Tonight"])
         remote.press(.right)
@@ -667,6 +712,65 @@ final class DownloadsJourney: XCTestCase {
         remote.press(.select)
         let first = app.buttons["archive.item." + String(repeating: "a", count: 32)]
         expectFocus(first)
+        return first
+        #else
+        throw XCTSkip("Synthetic archive only")
+        #endif
+    }
+
+    func testBackupsStaySeparateAndStoragePreviewCanBeDeclined() throws {
+        let first = try openArchive("space")
+        let backup = app.buttons["archive.item." + String(repeating: "d", count: 32)]
+        XCTAssertFalse(backup.exists)
+        capture("Archived without backups")
+        remote.press(.right)
+        let episode = app.buttons["archive.item." + String(repeating: "b", count: 32)]
+        expectFocus(episode)
+        remote.press(.select)
+        let preview = app.buttons["archive.action.makeRoom"]
+        expectFocus(preview)
+        remote.press(.select)
+        let keep = app.buttons["Keep on server"]
+        expectFocus(keep)
+        remote.press(.right)
+        expectFocus(app.buttons["space.approve"])
+        remote.press(.select)
+        let dialog = app.sheets.firstMatch
+        XCTAssertTrue(dialog.waitForExistence(timeout: 4))
+        XCTAssertTrue(dialog.label.contains("Sample show"))
+        capture("Make room confirmation")
+        remote.press(.menu)
+        XCTAssertTrue(dialog.waitForNonExistence(timeout: 4))
+        expectFocus(app.buttons["space.approve"])
+        remote.press(.left)
+        expectFocus(keep)
+        remote.press(.select)
+        expectFocus(preview)
+        remote.press(.menu)
+        expectFocus(episode)
+        remote.press(.up)
+        let backups = app.buttons["archive.filter.backups"]
+        for _ in 0..<3 where !backups.hasFocus { remote.press(.right) }
+        expectFocus(backups)
+        remote.press(.select)
+        XCTAssertTrue(backup.waitForExistence(timeout: 4))
+        if !backup.hasFocus { remote.press(.down) }
+        expectFocus(backup)
+        XCTAssertFalse(first.exists)
+        capture("Backups only")
+        remote.press(.select)
+        expectFocus(app.buttons["archive.action.library"])
+        XCTAssertFalse(app.buttons["archive.action.restore"].exists)
+        capture("Open local backup")
+        remote.press(.menu)
+        expectFocus(backup)
+        remote.press(.menu)
+        expectFocus(app.buttons["library.archived"])
+    }
+
+    func testArchivedMovieAndBlockedEpisode() throws {
+        let first = try openArchive("cloud")
+        let archived = app.buttons["library.archived"]
         capture("Archived")
         remote.press(.select)
         let restore = app.buttons["archive.action.restore"]
@@ -696,9 +800,6 @@ final class DownloadsJourney: XCTestCase {
         expectFocus(second)
         remote.press(.menu)
         expectFocus(archived)
-        #else
-        throw XCTSkip("Synthetic archive only")
-        #endif
     }
 
     func testLongQueueAndSeasonStorageReview() throws {

@@ -109,7 +109,7 @@ enum TrackMap {
 }
 
 enum Tray: String, Identifiable, CaseIterable {
-    case audio = "Audio", subtitles = "Subtitles", chapters = "Chapters", sync = "Timing", timer = "Sleep", quality = "Quality", details = "Signal"
+    case audio = "Audio", subtitles = "Subtitles", chapters = "Chapters", sync = "Timing", timer = "Sleep", quality = "Quality", details = "Signal", queue = "Up Next"
     var id: String { rawValue }
 }
 
@@ -199,6 +199,7 @@ final class ScreenModel {
     @ObservationIgnored var audioSelection: Task<Void, Never>?
     @ObservationIgnored var subtitleSelection: Task<Void, Never>?
     @ObservationIgnored var replayTask: Task<Void, Never>?
+    @ObservationIgnored var shuffleTask: Task<Void, Never>?
     @ObservationIgnored let exit: (Film?) -> Void
     init(_ video: Viewing, jelly: Jelly, exit: @escaping (Film?) -> Void) {
         self.video = video
@@ -268,6 +269,7 @@ final class ScreenModel {
                 defer { if !switched && replacement.delivery.hls { let session = replacement.session; Task { await jelly.releaseEncoder(session) } } }
                 try Task.checkCancellation()
                 guard !closing, !ended, !committing, !growing, party?.joined != true, together?.joined != true else { return }
+                replacement.queue = video.queue
                 replacement.segments = video.segments
                 replacement.start = seekTarget ?? confirmed
                 let paused = player.isPaused
@@ -335,7 +337,7 @@ final class ScreenModel {
 
     var mayAdvance: Bool {
         !declinedNext && together?.joined != true && party?.joined != true &&
-            video.next != nil && !stopAfter && !UserDefaults.standard.bool(forKey: "stopAtEnd." + jelly.profile.id)
+            nextTitle != nil && !stopAfter && !UserDefaults.standard.bool(forKey: "stopAtEnd." + jelly.profile.id)
     }
 
     var finalCredits: Bool {
@@ -360,7 +362,7 @@ final class ScreenModel {
         nextDeadline = deadline
         autoNext = true
         nextIn = max(0, Int(ceil(now.duration(to: deadline).secondsValue)))
-        if nextIn == 0 { leave(video.next) }
+        if nextIn == 0 { leave(nextTitle) }
     }
 
     func toggle() {
@@ -613,6 +615,7 @@ final class ScreenModel {
             restoreAudio = audioID
             restoreSubtitle = lastSubtitle
             next.start = confirmed
+            next.queue = video.queue
             next.segments = video.segments
             video = next
             reports = Reports(next, jelly: jelly)
@@ -682,6 +685,7 @@ final class ScreenModel {
             }
             if player.isPlaybackReady && player.hasVideoFrame && !ready {
                 ready = true
+                if !hasPlayed { WatchQueue.remember(video.film, profile: jelly.profile) }
                 hasPlayed = true
                 if preferredRate != 1 { player.setPlaybackRate(preferredRate) }
                 captions(save: false)
@@ -707,7 +711,7 @@ final class ScreenModel {
                 report()
             }
             if let deadline = timerEnds, Date() >= deadline {
-                sleep = video.next == nil ? .off : .endOfTitle
+                sleep = nextTitle == nil ? .off : .endOfTitle
                 player.pause()
                 report(true)
                 reveal()
@@ -750,7 +754,7 @@ final class ScreenModel {
             else { ambience?.playbackDidAbort() }
         }
         restoreSpeed()
-        for t in [changeTask, noticeTask, audioSelection, subtitleSelection, tapTask, jumpTask, barTask, replayTask] { t?.cancel() }
+        for t in [changeTask, noticeTask, audioSelection, subtitleSelection, tapTask, jumpTask, barTask, replayTask, shuffleTask] { t?.cancel() }
         player.stop()
         Task { await reports.stop(confirmed, failed: startFailure) }
         exit(next)

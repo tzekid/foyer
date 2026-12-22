@@ -13,6 +13,7 @@ final class Room {
     let find = FindSession()
     let home = HomeSelection()
     var afterDismissal: Film?
+    var continuingQueue: WatchQueue?
     let markers: MarkerScan
     let party: Party
     let together = Together()
@@ -64,7 +65,16 @@ final class Room {
             if privateTools && archive.canManage { path.append(CloudRoute.detail(stored.archive)) }
         } else { path.append(item) }
     }
-    func play(_ item: Film, fromStart: Bool = false, version: String? = nil, remote: Bool = false) {
+    func shuffle(_ rows: [Film], avoiding: String? = nil) {
+        guard !party.joined, !together.joined else { return }
+        let queue = WatchQueue()
+        do {
+            try queue.start(rows, profile: jelly.profile, avoiding: avoiding)
+            if let first = queue.order.first { play(first, fromStart: true, queue: queue) }
+        } catch { self.error = explain(error) }
+    }
+
+    func play(_ item: Film, fromStart: Bool = false, version: String? = nil, remote: Bool = false, queue: WatchQueue? = nil) {
         guard item.playable else { open(item)
             return }
         loading?.cancel()
@@ -90,6 +100,9 @@ final class Room {
                         where !v.segments.contains(where: { $0.type == marker.type }) { v.segments.append(marker) }
                 }
                 try Task.checkCancellation()
+                if !party.joined && !together.joined {
+                    v.queue = queue ?? (v.film.type == .episode ? WatchQueue() : nil)
+                }
                 handedOff = true
                 playing = v
             } catch {
@@ -269,12 +282,17 @@ struct Library: View {
             room.revision += 1
             if let next = room.afterDismissal {
                 room.afterDismissal = nil
-                if phase == .active && room.playing == nil && !room.preparing { room.play(next, fromStart: true) }
+                let queue = room.continuingQueue
+                room.continuingQueue = nil
+                if phase == .active && room.playing == nil && !room.preparing {
+                    room.play(next, fromStart: true, queue: queue)
+                }
             }
         }) { video in
             Screening(video: video, jelly: room.jelly, party: room.party, together: room.together, ambience: room.ambience) { next in
                 guard room.playing?.id == video.id else { return }
                 room.afterDismissal = next
+                room.continuingQueue = next == nil ? nil : video.queue
                 room.playing = nil
             }.id(video.id)
         }
