@@ -53,8 +53,9 @@ struct Timeline: View {
     }
 
     private var endsAtText: String? {
-        guard m.length > 0, confirmedRemaining > 15 else { return nil }
-        let finish = Date().addingTimeInterval(confirmedRemaining)
+        guard m.ready, !m.player.isPaused, !m.holdSpeed, !isPreviewing,
+              confirmedRemaining > 15, m.preferredRate > 0 else { return nil }
+        let finish = Date().addingTimeInterval(confirmedRemaining / m.preferredRate)
         return "Ends at " + finish.formatted(date: .omitted, time: .shortened)
     }
 
@@ -438,6 +439,10 @@ struct Timeline: View {
         let sourceID = m.sourceID
         let maxW = min(width * tw, 4096)
 
+        @Sendable func sheet(_ tile: Int) -> URL {
+            server.appending(path: "Videos/\(filmID)/Trickplay/\(width)/\(tile).jpg")
+                .appending(queryItems: [.init(name: "mediaSourceId", value: sourceID)])
+        }
         filmstrip.update(
             targetSeconds: target,
             width: width,
@@ -445,11 +450,12 @@ struct Timeline: View {
             tileWidth: tw,
             tileHeight: th,
             intervalMs: interval,
-            thumbnailCount: count
+            thumbnailCount: count,
+            cachedTile: { tile in
+                Artwork.shared.cached(sheet(tile), profile: profile, maxWidth: maxW)?.cgImage
+            }
         ) { tileIndex in
-            let url = server.appending(path: "Videos/\(filmID)/Trickplay/\(width)/\(tileIndex).jpg")
-                .appending(queryItems: [.init(name: "mediaSourceId", value: sourceID)])
-            return await Artwork.shared.fetch(url, profile: profile, maxWidth: maxW)?.cgImage
+            return await Artwork.shared.fetch(sheet(tileIndex), profile: profile, maxWidth: maxW)?.cgImage
         }
     }
 }

@@ -798,32 +798,7 @@ struct Downloads: View {
                         Button("Go to Find") { switchTo(.find) }.buttonStyle(TheatrePrimaryButtonStyle())
                     }
                 } else {
-                ScrollView {
-                    LazyVStack(spacing: 16) {
-                        ForEach(state.jobs) { job in
-                            let canCancel = state.can_cancel_downloads && ((job.progress_percent ?? 0) < 100 || job.cancellation != nil)
-                            let play = job.media_type == "series" && job.stream?.watch == nil ? "Episodes" : "Play"
-                            Button {
-                                if canCancel && job.watch == nil { cancel = job }
-                                else if canCancel { choices = job }
-                                else if let id = job.watch { Task { await room.byID(id, autoplay: true) } }
-                                else { Task { await q.refresh() } }
-                            } label: {
-                                DownloadRow(job: job, action: canCancel ? (job.watch == nil ? "Manage" : "Options") : (job.watch == nil ? "Refresh" : play))
-                            }
-                            .buttonStyle(TheatreRowButtonStyle())
-                            .focused($target, equals: .job(job.id))
-                            .accessibilityIdentifier("download." + job.id)
-                            .onPlayPauseCommand {
-                                if let id = job.watch { Task { await room.byID(id, autoplay: true) } }
-                            }
-                            .onMoveCommand { direction in
-                                if direction == .left { switchTo(.library) }
-                                if direction == .right { switchTo(.settings) }
-                            }
-                        }
-                    }.padding(.horizontal, 34).padding(.vertical, 17)
-                }.focusSection()
+                    jobList(state)
                 }
             } else if q.failure == nil {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -848,6 +823,48 @@ struct Downloads: View {
         }
         .fullScreenCover(item: $cancel) { j in RemovalView(id: j.hash, cancel: true) { _ in cancel = nil
             Task { await q.refresh() }}.environment(room) }
+    }
+
+    private func jobList(_ state: QueueState) -> some View {
+        GeometryReader { bounds in
+            let gap: CGFloat = 14
+            let pitch = floor((bounds.size.height - 34 + gap) / 5)
+            let height = max(124, pitch - gap)
+            ScrollView {
+                LazyVStack(spacing: gap) {
+                    ForEach(state.jobs) { job in
+                        jobButton(job, in: state, height: height)
+                    }
+                }.padding(.horizontal, 34).padding(.vertical, 17)
+            }
+            .scrollTargetBehavior(RowStops(pitch: height + gap))
+            .scrollIndicators(.hidden)
+            .focusSection()
+        }.clipped()
+    }
+
+    private func jobButton(_ job: Job, in state: QueueState, height: CGFloat) -> some View {
+        let canCancel = state.can_cancel_downloads && ((job.progress_percent ?? 0) < 100 || job.cancellation != nil)
+        let play = job.media_type == "series" && job.stream?.watch == nil ? "Episodes" : "Play"
+        let action = canCancel ? (job.watch == nil ? "Manage" : "Options") : (job.watch == nil ? "Refresh" : play)
+        return Button {
+            if canCancel && job.watch == nil { cancel = job }
+            else if canCancel { choices = job }
+            else if let id = job.watch { Task { await room.byID(id, autoplay: true) } }
+            else { Task { await q.refresh() } }
+        } label: {
+            DownloadRow(job: job, action: action).frame(height: height - 22)
+        }
+        .buttonStyle(TheatreRowButtonStyle(inset: 11))
+        .focused($target, equals: .job(job.id))
+        .accessibilityIdentifier("download." + job.id)
+        .onPlayPauseCommand {
+            if let id = job.watch { Task { await room.byID(id, autoplay: true) } }
+        }
+        .onMoveCommand { direction in
+            if direction == .left { switchTo(.library) }
+            if direction == .right { switchTo(.settings) }
+        }
     }
 
     private func refresh() {
@@ -875,7 +892,11 @@ private struct DownloadRow: View {
             if job.available == nil { return "Adding to your library" }
             var parts = ["In your library"]
             if let ratio = job.ratio, ratio > 0 { parts.append(String(format: "Ratio %.2f", ratio)) }
-            if let seconds = job.seeding_seconds, seconds > 0 { parts.append("Shared for " + minutes(seconds)) }
+            if let seconds = job.seeding_seconds, seconds > 0 {
+                let elapsed = Duration.seconds(seconds).formatted(.units(allowed: [.days, .hours, .minutes],
+                                                                       width: .abbreviated, maximumUnitCount: 2))
+                parts.append("Shared for " + elapsed)
+            }
             return parts.joined(separator: "   ·   ")
         }
         return job.summary
@@ -885,7 +906,7 @@ private struct DownloadRow: View {
         HStack(spacing: 32) {
             Group {
                 if let still, stillID == job.watch {
-                    Image(uiImage: still).resizable().scaledToFill().frame(width: 191, height: 108)
+                    Image(uiImage: still).resizable().scaledToFill().frame(width: 164, height: 92)
                         .clipShape(RoundedRectangle(cornerRadius: 12))
                 } else {
                     ZStack {
@@ -897,7 +918,7 @@ private struct DownloadRow: View {
                         }
                         Image(systemName: complete ? (job.watch != nil ? "checkmark.circle.fill" : "clock") : "arrow.down")
                             .font(.system(size: complete ? 52 : 30, weight: .semibold))
-                    }.frame(width: 65, height: 65).frame(width: 191, height: 108)
+                    }.frame(width: 65, height: 65).frame(width: 164, height: 92)
                 }
             }
             .accessibilityHidden(true)
@@ -912,14 +933,14 @@ private struct DownloadRow: View {
                     if let image { still = image; stillID = id; return }
                 }
             }
-            VStack(alignment: .leading, spacing: 8) {
-                Text(job.name).font(.system(size: 34, weight: .semibold)).lineLimit(1)
-                Text(detail).font(.system(size: 26)).opacity(0.82).lineLimit(1)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(job.name).font(.system(size: 31, weight: .semibold)).lineLimit(1)
+                Text(detail).font(.system(size: 25)).opacity(0.85).lineLimit(1)
                 if !complete && still != nil {
                     ProgressView(value: progress).tint(.primary).frame(maxWidth: 620)
                 }
                 if let release = job.release, !release.isEmpty {
-                    Text(release).font(.system(size: 23)).opacity(0.75).lineLimit(1).truncationMode(.middle)
+                    Text(release).font(.system(size: 21)).opacity(0.75).lineLimit(1).truncationMode(.middle)
                 }
             }
             Spacer(minLength: 8)
@@ -979,27 +1000,8 @@ struct StoragePage: View {
                 if let items {
                     ScrollView {
                         LazyVStack(spacing: 15) {
-                            ForEach(items.items) { entry in
-                                Button {
-                                    guard !working && entry.deletable else { return }
-                                    chosen = entry
-                                } label: {
-                                    HStack {
-                                        VStack(alignment: .leading, spacing: 6) {
-                                            Text(entry.title + " · " + entry.scope).lineLimit(1)
-                                            Text(entry.problem ?? entry.notes?
-                                                .joined(separator: " ") ?? "Review what would be removed.").font(.caption)
-                                                .lineLimit(2)
-                                        }
-                                        Spacer()
-                                        VStack(alignment:.trailing) {
-                                            Text("≈ " + gigabytes(entry.reclaimable_bytes / 1e9) + " recoverable")
-                                            Text(gigabytes(entry.stored_bytes / 1e9) + " stored").font(.caption)
-                                        }
-                                    }
-                                }.buttonStyle(TheatreRowButtonStyle()).disabled(!entry.deletable)
-                                    .focused($selectedItem, equals: entry.id)
-                                    .accessibilityIdentifier("storage." + entry.id)
+                            ForEach(items.titles) { title in
+                                storageRow(title)
                             }
                         }.padding(.horizontal, 27).padding(.vertical, 16)
                     }.focusSection()
@@ -1011,7 +1013,7 @@ struct StoragePage: View {
             let firstVisit = items == nil
             await refresh()
             if firstVisit, required != nil, !Task.isCancelled {
-                selectedItem = items?.items.first(where: \.deletable)?.id
+                selectedItem = items?.titles.first(where: \.canReview)?.id
             }
         }
         .fullScreenCover(item: $chosen) { v in
@@ -1022,6 +1024,56 @@ struct StoragePage: View {
                         let required, room.downloads.failure == nil, let space = room.downloads.state?.downloadable_gb,
                         space >= required { dismiss() }}}
             }.environment(room)
+        }
+    }
+
+    @ViewBuilder
+    private func storageRow(_ title: Inventory.Title) -> some View {
+        Group {
+            if title.seasons.isEmpty {
+                Button { chosen = title.item } label: { storageLabel(title) }
+            } else {
+                Menu {
+                    ForEach(title.seasons) { entry in reviewOption(entry) }
+                    Divider()
+                    reviewOption(title.item)
+                } label: { storageLabel(title) }
+            }
+        }
+        .buttonStyle(TheatreRowButtonStyle())
+        .disabled(working || !title.canReview)
+        .focused($selectedItem, equals: title.id)
+        .accessibilityIdentifier("storage." + title.id)
+    }
+
+    private func reviewOption(_ entry: Stored) -> some View {
+        let detail = entry.deletable ? gigabytes(entry.reclaimable_bytes / 1e9) : entry.problem ?? "Unavailable"
+        return Button(entry.scope + " · " + detail) { chosen = entry }
+            .disabled(!entry.deletable)
+    }
+
+    private func storageLabel(_ title: Inventory.Title) -> some View {
+        let entry = title.item
+        let options = !title.seasons.isEmpty
+        let count = title.seasons.count
+        let scope = options ? (count == 1 ? "1 season" : "\(count) seasons") : entry.scope
+        return HStack(spacing: 28) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(entry.title + " · " + scope).lineLimit(1)
+                Text(title.reviewHint).font(.caption).lineLimit(2)
+            }
+            Spacer(minLength: 10)
+            VStack(alignment: .trailing) {
+                if let recoverable = title.maximumRecovery {
+                    Text((options ? "Up to " : "≈ ") + gigabytes(recoverable / 1e9) + " recoverable")
+                    if abs(entry.stored_bytes - recoverable) >= 10_000_000 {
+                        Text(gigabytes(entry.stored_bytes / 1e9) + " stored").font(.caption)
+                    }
+                } else {
+                    Text(gigabytes(entry.stored_bytes / 1e9) + " stored")
+                }
+            }.fixedSize()
+            if options { Image(systemName: "chevron.up.chevron.down").font(.caption) }
         }
     }
 
@@ -1078,7 +1130,7 @@ struct RemovalView: View {
                 expires = Date().addingTimeInterval(Double(result.expires_in_seconds)) } catch { failed = explain(error) }
         }
         .interactiveDismissDisabled(sending)
-        .confirmationDialog("Permanently remove " + (plan?.title ?? "") + "?", isPresented: $confirm, titleVisibility: .visible) {
+        .confirmationDialog("Permanently remove " + (plan.map { $0.title + " · " + $0.scope } ?? "this selection") + "?", isPresented: $confirm, titleVisibility: .visible) {
             Button("Keep", role: .cancel) {}
             Button("Remove permanently", role: .destructive) { commit() }
         }

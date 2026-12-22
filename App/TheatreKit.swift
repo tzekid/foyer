@@ -183,13 +183,15 @@ struct TheatreIconPillStyle: ButtonStyle {
 struct TheatreRowButtonStyle: ButtonStyle {
     var selected: Bool = false
     var destructive: Bool = false
+    var inset: CGFloat = 21
 
     func makeBody(configuration: Configuration) -> some View {
         Face(
             label: configuration.label,
             pressed: configuration.isPressed,
             selected: selected,
-            destructive: destructive
+            destructive: destructive,
+            inset: inset
         )
     }
 
@@ -200,6 +202,7 @@ struct TheatreRowButtonStyle: ButtonStyle {
         let pressed: Bool
         let selected: Bool
         let destructive: Bool
+        let inset: CGFloat
 
         private var foreground: Color {
             if focused {
@@ -215,7 +218,7 @@ struct TheatreRowButtonStyle: ButtonStyle {
                 .foregroundStyle(foreground)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 28)
-                .padding(.vertical, 21)
+                .padding(.vertical, inset)
                 .background {
                     if focused {
                         RoundedRectangle(cornerRadius: 20, style: .continuous)

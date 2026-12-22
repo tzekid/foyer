@@ -384,6 +384,7 @@ final class ScreenModel {
         }
         // The last press may still be loading. Accumulate from its destination
         // without reporting the new position until the decoder confirms it.
+        let repeated = ghost != nil || checkingTarget != nil || seekingTo != nil
         let origin = ghost ?? checkingTarget ?? seekingTo ?? confirmed
         cancelCheck()
         ghost = min(max(0, origin + delta), max(0, length - 0.8))
@@ -392,7 +393,7 @@ final class ScreenModel {
         if previewOnly { precision = true }
         if !precision {
             tapTask = Task {
-                try? await Task.sleep(for: .milliseconds(160))
+                try? await Task.sleep(for: .milliseconds(repeated ? 290 : 160))
                 if !Task.isCancelled { commit() }
             }
         }
@@ -438,7 +439,7 @@ final class ScreenModel {
     }
 
     func jump(_ t: Double, remote: Bool = false) {
-        guard t.isFinite, t >= 0, t < 864000 else { return }
+        guard !ended, t.isFinite, t >= 0, t < 864000 else { return }
         cancelCheck()
         cancelNext()
         if !remote, party?.joined == true { party?.send(.seek, position: t)

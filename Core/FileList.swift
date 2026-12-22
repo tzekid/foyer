@@ -153,6 +153,7 @@ struct QueueState: Decodable, Sendable {
 
 struct Stored: Decodable, Sendable, Identifiable {
     let id, title, scope: String
+    let kind, parent: String?
     let reclaimable_bytes, stored_bytes: Double
     let deletable: Bool
     let notes: [String]?
@@ -162,6 +163,43 @@ struct Stored: Decodable, Sendable, Identifiable {
 struct Inventory: Decodable, Sendable {
     let items: [Stored]
     let total_bytes, used_bytes, free_bytes: Double
+
+    struct Title: Identifiable {
+        let item: Stored
+        let seasons: [Stored]
+        var id: String { item.id }
+        var canReview: Bool { item.deletable || seasons.contains(where: \.deletable) }
+        var maximumRecovery: Double? {
+            ([item] + seasons).filter(\.deletable).map(\.reclaimable_bytes).max()
+        }
+        var reviewHint: String {
+            if !canReview {
+                return item.problem ?? seasons.compactMap(\.problem).first ?? "Removal is unavailable."
+            }
+            if seasons.isEmpty {
+                return item.problem ?? item.notes?.joined(separator: " ") ?? "Review what would be removed."
+            }
+            if !item.deletable {
+                return "Review an available season. " + (item.problem ?? "Full series removal is unavailable.")
+            }
+            if !seasons.contains(where: \.deletable) { return "Only the full series can be reviewed." }
+            return "Review one season or the full series."
+        }
+    }
+
+    // Only the server knows which scopes overlap. Equal sizes or titles
+    // are not enough to merge two removal targets.
+    var titles: [Title] {
+        let parents = Set(items.filter { $0.kind == "series" }.map(\.id))
+        let children = items.filter { $0.kind == "season" && $0.parent.map(parents.contains) == true }
+        let grouped = Dictionary(grouping: children, by: \.parent)
+        let nested = Set(children.map(\.id))
+        return items.compactMap { item in
+            guard !nested.contains(item.id) else { return nil }
+            let seasons = (grouped[item.id] ?? []).sorted { $0.scope.localizedStandardCompare($1.scope) == .orderedAscending }
+            return Title(item: item, seasons: seasons)
+        }
+    }
 }
 
 struct Removal: Decodable, Sendable {

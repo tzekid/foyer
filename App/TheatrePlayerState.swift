@@ -499,6 +499,7 @@ final class TrickplayFilmstrip {
         tileHeight: Int,
         intervalMs: Int,
         thumbnailCount: Int,
+        cachedTile: (Int) -> CGImage? = { _ in nil },
         fetchTile: @escaping @Sendable (Int) async -> CGImage?
     ) {
         guard targetSeconds.isFinite, targetSeconds >= 0, targetSeconds < 864000,
@@ -521,12 +522,12 @@ final class TrickplayFilmstrip {
         ]
 
         loadTask?.cancel()
+        let primary = centerIndex / perTile
+        let hit = cachedTile(primary)
         loadTask = Task { @MainActor [weak self] in
-            // Tiny coalesce delay so ultra-fast swipes only decode settled frames.
-            try? await Task.sleep(for: .milliseconds(55))
+            // Coalesce network requests, but don't slow down motion within a decoded sheet.
+            if hit == nil { try? await Task.sleep(for: .milliseconds(55)) }
             guard let self, !Task.isCancelled, self.activeFrameIndex == centerIndex else { return }
-
-            let primary = centerIndex / perTile
             var decodedTiles: [Int: CGImage] = [:]
             func crop(_ frameIndex: Int?) -> UIImage? {
                 guard let frameIndex else { return nil }
@@ -545,7 +546,9 @@ final class TrickplayFilmstrip {
             }
 
             // Show the target before fetching neighbors from another sheet.
-            let first = await fetchTile(primary)
+            let first: CGImage?
+            if let hit { first = hit }
+            else { first = await fetchTile(primary) }
             guard !Task.isCancelled, self.activeFrameIndex == centerIndex else { return }
             decodedTiles[primary] = first
             self.centerFrame = crop(centerIndex)

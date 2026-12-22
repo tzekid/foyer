@@ -212,7 +212,7 @@ struct Screening: View {
                 .allowsHitTesting(false)
             }
 
-            if let text = m.notice {
+            if let text = m.notice, !m.changingQuality {
                 Text(text)
                     .font(.system(size: 25, weight: .semibold))
                     .foregroundStyle(Color.linen)

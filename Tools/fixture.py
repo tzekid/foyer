@@ -189,7 +189,7 @@ class Fixture(BaseHTTPRequestHandler):
                 return self.reply({"Genres": []})
         queue = auth == "FoyerTV downloads-queue"
         downloads = (self.command == "GET" and auth == "FoyerTV downloads") or (queue and (
-            self.command == "GET" or loc.path == "/filelist/api/download/cancel-preview"))
+            self.command == "GET" or loc.path in {"/filelist/api/download/cancel-preview", "/filelist/api/storage/preview"}))
         if not downloads and auth != "FoyerTV fixture":
             return self.reply({}, 401)
         endpoint = loc.path.removeprefix("/filelist/api/")
@@ -272,6 +272,10 @@ class Fixture(BaseHTTPRequestHandler):
                              download_bytes_per_second=3650000, eta_seconds=360, release="Season 2 · 1080p"),
                         dict(hash="pending", title="Importing", media_type="movie", progress_percent=100),
                     ])
+                    jobs.extend(dict(hash=f"ready{i}", title=f"Movie {i}", media_type="movie",
+                                     progress_percent=100, available={"id": f"grid{i}"}, state="Seeding",
+                                     ratio=1.5, seeding_seconds=3600 * (100 + i), release="1080p · H.264")
+                                for i in range(3, 18))
             return self.reply(
                 dict(
                     jobs=jobs,
@@ -283,10 +287,22 @@ class Fixture(BaseHTTPRequestHandler):
                     reserved_pending_bytes=0,
                 )
             )
+        if queue and endpoint == "storage/preview" and data == {"id": "part1"}:
+            return self.reply(dict(title="Sample show", scope="Season 1", expires_in_seconds=600,
+                                   notes=["Other seasons stay in the library."], token="review-only",
+                                   reclaimable_bytes=5100000000))
         if endpoint == "storage":
+            series = [
+                dict(id="show", kind="series", title="Sample show", scope="Full series",
+                     deletable=True, reclaimable_bytes=9500000000, stored_bytes=9500000000),
+                dict(id="part1", kind="season", parent="show", title="Sample show", scope="Season 1",
+                     deletable=True, reclaimable_bytes=5100000000, stored_bytes=5100000000),
+                dict(id="part2", kind="season", parent="show", title="Sample show", scope="Season 2",
+                     deletable=True, reclaimable_bytes=4400000000, stored_bytes=4400000000),
+            ] if queue else []
             return self.reply(
                 dict(
-                    items=[
+                    items=series + [
                         dict(
                             id="old",
                             title="Old",

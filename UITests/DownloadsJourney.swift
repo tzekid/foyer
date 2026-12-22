@@ -648,6 +648,56 @@ final class DownloadsJourney: XCTestCase {
         #endif
     }
 
+    func testLongQueueAndSeasonStorageReview() throws {
+        try enterDownloads("queue")
+        for id in ["job", "pending"] + (3...9).map({ "ready\($0)" }) {
+            remote.press(.down)
+            expectFocus(app.buttons["download." + id])
+        }
+        let visible = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'download.'"))
+            .allElementsBoundByIndex.filter { $0.isHittable && $0.frame.maxY <= app.frame.maxY - 26 &&
+                $0.frame.minY >= app.buttons["Refresh"].frame.maxY }
+        XCTAssertGreaterThanOrEqual(visible.count, 5, app.debugDescription)
+        capture("Deep queue")
+        for _ in 0..<10 { remote.press(.up) }
+        expectHeader()
+        let storage = app.buttons["Storage"]
+        if !storage.hasFocus { remote.press(.left) }
+        expectFocus(storage)
+        remote.press(.select)
+        let show = app.buttons["storage.show"]
+        XCTAssertTrue(show.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(app.buttons["storage.part1"].exists)
+        remote.press(.down)
+        XCTAssertTrue(show.hasFocus || show.descendants(matching: .any)
+            .matching(NSPredicate(format: "hasFocus == YES")).firstMatch.exists, app.debugDescription)
+        capture("Grouped storage")
+        remote.press(.select)
+        let first = app.cells.containing(.any, identifier: "Season 1 · 5.10 GB").firstMatch
+        expectFocus(first)
+        capture("Review choices")
+        remote.press(.select)
+        let keep = app.buttons["Keep this title"]
+        expectFocus(keep)
+        XCTAssertTrue(app.staticTexts["Season 1"].exists)
+        capture("Review season")
+        remote.press(.right)
+        expectFocus(app.buttons["Remove permanently…"])
+        remote.press(.select)
+        let decision = app.sheets.firstMatch
+        XCTAssertTrue(decision.waitForExistence(timeout: 4))
+        XCTAssertTrue(decision.label.contains("Season 1"))
+        capture("Confirm season")
+        remote.press(.menu)
+        expectFocus(app.buttons["Remove permanently…"])
+        remote.press(.left)
+        expectFocus(keep)
+        remote.press(.select)
+        XCTAssertTrue(show.waitForExistence(timeout: 5))
+        remote.press(.menu)
+        expectFocus(storage)
+    }
+
     func testUpToControlsAndBackFromStorage() throws {
         try enterDownloads()
         capture("Downloads")
@@ -692,5 +742,16 @@ final class DownloadsJourney: XCTestCase {
         remote.press(.right)
         expectFocus(app.buttons["Settings"])
         XCTAssertTrue(app.buttons["Change profile or add a server"].waitForExistence(timeout: 4))
+        remote.press(.select)
+        expectFocus(app.buttons["settings.Playback"])
+        remote.press(.down)
+        let category = app.buttons["settings.Living Room"]
+        expectFocus(category)
+        remote.press(.select)
+        let wall = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Start cover wall when idle'")).firstMatch
+        expectFocus(wall)
+        capture("Living Room entry")
+        remote.press(.menu)
+        expectFocus(category)
     }
 }

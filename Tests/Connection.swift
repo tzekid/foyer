@@ -704,6 +704,28 @@ final class Connection: XCTestCase {
         #endif
     }
 
+    func testStorageScopesKeepTheirOwnPermissions() throws {
+        let data = Data("""
+        {"total_bytes":200,"used_bytes":90,"free_bytes":110,"items":[
+         {"id":"a","kind":"series","title":"A","scope":"Full series","deletable":false,"problem":"In use","reclaimable_bytes":90,"stored_bytes":90},
+         {"id":"b","parent":"a","kind":"season","title":"A","scope":"Season 10","deletable":true,"reclaimable_bytes":35,"stored_bytes":35},
+         {"id":"c","parent":"a","kind":"season","title":"A","scope":"Season 2","deletable":true,"reclaimable_bytes":55,"stored_bytes":55},
+         {"id":"d","parent":"gone","kind":"season","title":"A","scope":"Season 1","deletable":true,"reclaimable_bytes":35,"stored_bytes":35},
+         {"id":"e","kind":"series","title":"A","scope":"Full series","deletable":false,"reclaimable_bytes":1,"stored_bytes":1},
+         {"id":"f","parent":"e","kind":"season","title":"A","scope":"Season 1","deletable":false,"problem":"Playing","reclaimable_bytes":1,"stored_bytes":1}
+        ]}
+        """.utf8)
+        let titles = try JSONDecoder().decode(Inventory.self, from: data).titles
+        XCTAssertEqual(titles.map(\.id), ["a", "d", "e"])
+        XCTAssertTrue(titles[0].canReview)
+        XCTAssertEqual(titles[0].maximumRecovery, 55)
+        XCTAssertTrue(titles[0].reviewHint.contains("In use"))
+        XCTAssertEqual(titles[0].seasons.map(\.id), ["c", "b"])
+        XCTAssertFalse(titles[2].canReview)
+        XCTAssertNil(titles[2].maximumRecovery)
+        XCTAssertEqual(titles[2].reviewHint, "Playing")
+    }
+
     func testDiscoveryAndSpace() async throws {
         #if targetEnvironment(simulator)
             let url = URL(string: "http://127.0.0.1:18887")!
