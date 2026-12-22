@@ -321,6 +321,7 @@ struct Requests: View {
 
 struct RequestDetails: View {
     @Environment(Room.self) var room
+    @Environment(\.dismiss) private var dismiss
     @State private var related: [RequestTitle] = []
     @State private var relatedChoice: RequestTitle?
     let item: RequestTitle
@@ -377,6 +378,9 @@ struct RequestDetails: View {
                     Button(sending ? "Sending request…" : "Request on Seerr") {
                         if !sending { confirm = true }
                     }.buttonStyle(TheatrePrimaryButtonStyle())
+                } else if detail.mediaInfo?.jellyfinID == nil, (detail.seasons?.count ?? 0) < 2, loadError == nil {
+                    Button { dismiss() } label: { Label("Back", systemImage: "chevron.left") }
+                        .buttonStyle(TheatrePrimaryButtonStyle())
                 }
             } else if loadError == nil { ProgressView() }
             if let loadError {
@@ -384,7 +388,7 @@ struct RequestDetails: View {
                 Button("Try again") { refresh += 1 }
             }
             if let message { Text(message) }
-        }.buttonStyle(TheatreGlassButtonStyle()).frame(maxWidth: 1160)
+        }.buttonStyle(TheatreGlassButtonStyle()).frame(width: 1060, alignment: .leading)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(EmptyStage())
             .navigationDestination(item: $relatedChoice) { title in RequestDetails(item: title, desk: desk) }
