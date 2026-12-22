@@ -71,12 +71,12 @@ struct Login: View {
                             }.frame(height: min(255, CGFloat(house.profiles.count) * 92 + 28))
                         }
                         Text("Jellyfin server").font(.headline)
-                        TextField("https://", text: $address).keyboardType(.URL).textInputAutocapitalization(.never)
+                        TheatreField(title: "https://", text: $address).keyboardType(.URL).textInputAutocapitalization(.never)
                             .autocorrectionDisabled().accessibilityIdentifier("server")
                         if manual {
-                            TextField("Username", text: $username).textContentType(.username).textInputAutocapitalization(.never)
+                            TheatreField(title: "Username", text: $username).textContentType(.username).textInputAutocapitalization(.never)
                                 .autocorrectionDisabled().accessibilityIdentifier("username")
-                            SecureField("Password", text: $password).textContentType(.password)
+                            TheatreField(title: "Password", text: $password, secure: true).textContentType(.password)
                                 .accessibilityIdentifier("password")
                             Button("Sign in") { begin(true) }.accessibilityIdentifier("signIn")
                             Button("Use Quick Connect") { manual = false

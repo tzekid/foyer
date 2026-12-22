@@ -12,6 +12,22 @@ enum TheatreTheme {
     static let mutedText = Color.linen.opacity(0.48)
 }
 
+/// The native tvOS field switches from a dark surface to a light one on focus.
+struct TheatreField: View {
+    let title: LocalizedStringKey
+    @Binding var text: String
+    var secure = false
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        let prompt = Text(title).foregroundColor(focused ? TheatreTheme.obsidian.opacity(0.75) : .white.opacity(0.75))
+        Group {
+            if secure { SecureField(title, text: $text, prompt: prompt) }
+            else { TextField(title, text: $text, prompt: prompt) }
+        }.focused($focused)
+    }
+}
+
 // MARK: - Focus-Native Cinema Button Styles
 
 /// Dominant high-contrast primary action (Play / Resume) anchored on hero surfaces.

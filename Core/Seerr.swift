@@ -224,10 +224,10 @@ struct SeerrLogin: View {
             Text("Connect Seerr").font(.system(size: 59, weight: .medium, design: .serif))
             Text("Use your Seerr account to request movies and shows from Find.")
                 .foregroundStyle(TheatreTheme.secondaryText).font(.system(size: 29))
-            TextField("https://", text: $address).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
-            TextField("Email", text: $email).keyboardType(.emailAddress).textInputAutocapitalization(.never)
+            TheatreField(title: "https://", text: $address).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+            TheatreField(title: "Email", text: $email).keyboardType(.emailAddress).textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
-            SecureField("Seerr password", text: $password)
+            TheatreField(title: "Seerr password", text: $password, secure: true)
             if let errorText { Text(errorText).foregroundStyle(Color.amber) }
             Button(saving ? "Connecting…" : "Sign in") {
                 saving = true
@@ -261,7 +261,7 @@ struct Requests: View {
         VStack(alignment: .leading, spacing: 20) {
             HStack(spacing: 24) {
                 Text("Seerr").font(.system(size: 46, weight: .bold))
-                TextField("Search movies and series", text: $term).autocorrectionDisabled()
+                TheatreField(title: "Search movies and series", text: $term).autocorrectionDisabled()
                 if !query.isEmpty {
                     Button("Clear") { term = "" }
                 }

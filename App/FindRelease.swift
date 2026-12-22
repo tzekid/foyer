@@ -441,7 +441,7 @@ private struct IncludedEpisodes: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 24) {
             Text(title).font(.title2).lineLimit(1)
-            if items.count > 10 { TextField("Search by episode, title or year", text: $search) }
+            if items.count > 10 { TheatreField(title: "Search by episode, title or year", text: $search) }
             if rows.isEmpty { Text("No matching episodes.") }
             ScrollView {
                 LazyVStack(spacing: 14) {

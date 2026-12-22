@@ -76,8 +76,8 @@ struct KidsPanel: View {
                     "Use a separate Jellyfin profile with parental controls. Check the titles it can see before you continue. Foyer will hide other profiles, requests, downloads, remote sessions and Top Shelf."
                 )
             }
-            SecureField("Six-digit PIN", text: $pin).keyboardType(.numberPad)
-            if locking { SecureField("Repeat the PIN", text: $repeated).keyboardType(.numberPad) }
+            TheatreField(title: "Six-digit PIN", text: $pin, secure: true).keyboardType(.numberPad)
+            if locking { TheatreField(title: "Repeat the PIN", text: $repeated, secure: true).keyboardType(.numberPad) }
             if let errorText { Text(errorText).foregroundStyle(Color.amber) }
             Button { submit() } label: {
                 HStack(spacing: 16) {
