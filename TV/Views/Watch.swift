@@ -170,7 +170,10 @@ final class Watch: UIView, UICollectionViewDataSource, UICollectionViewDelegate 
                             if part == .resumable {
                                 for id in unsynced.reversed() where !items.contains(where: { $0.id == id }) {
                                     do { items.insert(try await library.title(id), at: 0) }
-                                    catch Problem.missing { continue }
+                                    catch Problem.expired { throw Problem.expired }
+                                    catch Problem.changed { throw Problem.changed }
+                                    catch is CancellationError { throw CancellationError() }
+                                    catch { continue }
                                 }
                             }
                             return (part.rawValue, .success(items))
