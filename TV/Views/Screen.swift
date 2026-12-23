@@ -66,6 +66,7 @@ final class Action: UIButton {
     var tab = false { didSet { restyle() } }
     var primary = false { didSet { restyle() } }
     var plain = false { didSet { restyle() } }
+    private var waiting = false
     var symbol: String?
     var label: String
     init(_ text: String, _ symbol: String? = nil, id: String? = nil) {
@@ -79,9 +80,10 @@ final class Action: UIButton {
         restyle()
     }
     required init?(coder: NSCoder) { nil }
-    @objc private func selected() { invoke?() }
+    @objc private func selected() { if !waiting { invoke?() } }
 
-    func name(_ text: String, _ icon: String? = nil) {
+    func name(_ text: String, _ icon: String? = nil, waiting: Bool = false) {
+        self.waiting = waiting
         label = text
         symbol = icon
         accessibilityLabel = text
@@ -92,6 +94,7 @@ final class Action: UIButton {
         var config = UIButton.Configuration.plain()
         let strong = primary || chosen || isFocused
         config.title = label
+        config.showsActivityIndicator = waiting
         config.image = symbol.flatMap { UIImage(systemName: $0) }
         config.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(pointSize: tab ? 25 : 24, weight: .semibold)
         config.imagePadding = label.isEmpty ? 0 : 13
@@ -110,6 +113,7 @@ final class Action: UIButton {
             UIColor.white.withAlphaComponent(chosen || primary ? 0.21 : 0.13)
         layer.cornerRadius = min(40, bounds.height / 2)
         accessibilityTraits = chosen ? [.button, .selected] : .button
+        if waiting { accessibilityTraits.insert(.notEnabled) }
         alpha = isEnabled ? 1 : 0.45
     }
 

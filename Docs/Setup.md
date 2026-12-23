@@ -2,6 +2,8 @@
 
 You need a Mac with Xcode, an Apple TV with tvOS 26 or later and your own Jellyfin login. The simulator build requires an Apple silicon Mac. Ask whoever manages the server for its web address. The preview was built with Xcode 27.3 and exercised in the tvOS 26.4 simulator with Jellyfin 12.3. Physical TV playback is still unverified.
 
+**Already using Foyer?** Keep the earlier app if you use episode shuffle, the iPhone remote, Top Shelf or personal server tools. Give this preview a different bundle identifier in step 3. To reinstall the earlier app, [use the earlier source and instructions](../README.md#before-switching).
+
 ## On an Apple TV
 
 1. Download the [ZIP](https://github.com/tzekid/foyer/archive/refs/heads/master.zip), unzip it, open `Foyer.xcodeproj` and let Xcode resolve packages.

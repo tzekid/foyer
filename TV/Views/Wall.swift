@@ -149,7 +149,7 @@ final class Wall: UIView, UICollectionViewDataSource, UICollectionViewDelegate {
         add(grid, caption, amount, message, retry, wait, preview)
         retry.isHidden = true
         retry.invoke = { [weak self] in
-            guard let self else { return }
+            guard let self, loading == nil else { return }
             if favorites && total == 0 && retry.label.hasPrefix("Show all") { showAll?() }
             else { fetch() }
         }
@@ -208,9 +208,14 @@ final class Wall: UIView, UICollectionViewDataSource, UICollectionViewDelegate {
         let library = cinema.library
         let stamp = generation
         let start = offset
-        retry.isHidden = true
         message.isHidden = true
-        if data.isEmpty { wait.startAnimating() }
+        if retry.isFocused {
+            // Keep the focus target still so a second Select cannot open a different control.
+            retry.name("Loading…", waiting: true)
+        } else {
+            retry.isHidden = true
+            if data.isEmpty { wait.startAnimating() }
+        }
         loading = Task { [weak self, kind, criteria, order, descending, favorites] in
             do {
                 let page = try await library.browse(kind, start: start, order: order,
@@ -266,7 +271,10 @@ final class Wall: UIView, UICollectionViewDataSource, UICollectionViewDelegate {
             let paths = (oldCount..<data.count).map { IndexPath(item: $0, section: 0) }
             UIView.performWithoutAnimation { grid.insertItems(at: paths) }
         }
-        if oldCount == 0 { onFirstPage?() }
+        if oldCount == 0 {
+            onFirstPage?()
+            if !data.isEmpty { retry.isHidden = true }
+        }
     }
 
     private func describe(_ index: Int) {

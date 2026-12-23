@@ -21,8 +21,8 @@ final class Home: Screen, UITextFieldDelegate {
     private var dwell: Task<Void, Never>?
     private var query: Task<Void, Never>?
     private var submittedSearch = ""
-    private var enterAfterLoad = true
-    private var afterFilter: Section?
+    // A reply may move focus only while the original entry is still pending.
+    private var pendingEntry: Section? = .watch
     private var currentSurface: Surface = .tabs
     private var page: [UIView] { [watch, films, shows, results] }
     private var activeTab: Action { tabs[selected.rawValue] }
@@ -71,8 +71,7 @@ final class Home: Screen, UITextFieldDelegate {
             if section != .search {
                 let button = Action("Sort & filter", "slider.horizontal.3", id: "sort")
                 area.utility = button
-                area.showAll = { [weak self, weak area] in
-                    self?.afterFilter = section
+                area.showAll = { [weak area] in
                     area?.browse(section == .films ? "Movie" : "Series")
                 }
                 area.addSubview(button)
@@ -157,20 +156,30 @@ final class Home: Screen, UITextFieldDelegate {
     }
 
     private func ready(_ section: Section) {
-        guard section == selected, (enterAfterLoad || afterFilter == section), view.window != nil,
+        guard section == selected, view.window != nil,
               navigationController?.topViewController === self else { return }
-        enterAfterLoad = false
-        afterFilter = nil
-        if let dismissal = presentedViewController?.transitionCoordinator,
-           dismissal.animate(alongsideTransition: nil, completion: { [weak self] _ in
-               guard let self, selected == section, let target else { return }
-               focus(target)
+        if let area = activeView as? Wall, area.retry.isFocused, let first = area.firstTarget {
+            pendingEntry = nil
+            focus(first)
+            return
+        }
+        guard pendingEntry == section else { return }
+        if let transition = presentedViewController?.transitionCoordinator,
+           transition.animate(alongsideTransition: nil, completion: { [weak self] _ in
+               self?.finishEntry(section)
            }) { return }
-        if let target { focus(target) }
+        finishEntry(section)
+    }
+
+    private func finishEntry(_ section: Section) {
+        guard selected == section, pendingEntry == section, let target,
+              navigationController?.topViewController === self, presentedViewController == nil else { return }
+        pendingEntry = nil
+        focus(target)
     }
 
     private func choose(_ section: Section) {
-        if selected != section { enterAfterLoad = false; afterFilter = nil }
+        if selected != section { pendingEntry = nil }
         selected = section
         dwell?.cancel()
         for (index, tab) in tabs.enumerated() {
@@ -201,21 +210,19 @@ final class Home: Screen, UITextFieldDelegate {
     private func enter(_ section: Section) {
         choose(section)
         start(section)
-        enterAfterLoad = true
-        // Keep focus on the tab until the first page or its recovery action can receive it.
-        if let target { focus(target) }
+        pendingEntry = section
+        finishEntry(section)
     }
 
     override func didUpdateFocus(in context: UIFocusUpdateContext, with coordinator: UIFocusAnimationCoordinator) {
         super.didUpdateFocus(in: context, with: coordinator)
         guard let next = context.nextFocusedView else { return }
+        if next === profile || !context.focusHeading.isEmpty { pendingEntry = nil }
         if tabs.contains(where: { $0 === next }) || next === profile {
-            if next === profile { enterAfterLoad = false; afterFilter = nil }
             currentSurface = .tabs
             acceptBack = false
             landing = next
         } else if next === search || next.isDescendant(of: activeView) {
-            enterAfterLoad = false
             currentSurface = .content
             acceptBack = true
             landing = next === search ? search : (selected == .search ? results.firstTarget : target)
@@ -239,7 +246,12 @@ final class Home: Screen, UITextFieldDelegate {
         }
         if let next = context.nextFocusedView, next === profile || tabs.contains(where: { $0 === next }),
            next !== activeTab, old === search || old.isDescendant(of: activeView), context.focusHeading == .up {
-            Task { [weak self] in if let self { focus(activeTab) } }
+            // Redirected Up becomes a programmatic update with no heading.
+            pendingEntry = nil
+            Task { [weak self] in
+                guard let self, old.isFocused else { return }
+                focus(activeTab)
+            }
             return false
         }
         return true
@@ -247,7 +259,7 @@ final class Home: Screen, UITextFieldDelegate {
 
     override func back() {
         guard currentSurface.previous == .tabs else { return }
-        enterAfterLoad = false
+        pendingEntry = nil
         focus(activeTab)
     }
 
@@ -263,7 +275,7 @@ final class Home: Screen, UITextFieldDelegate {
                        ("Release date", "ProductionYear", true, false), ("Favorites", "SortName", false, true)]
         for (name, field, newest, favorites) in options {
             menu.addAction(UIAlertAction(title: name, style: .default) { [weak self] _ in
-                self?.afterFilter = self?.selected
+                self?.pendingEntry = self?.selected
                 area.browse(kind, sort: field, newest: newest, favorites: favorites)
             })
         }

@@ -28,6 +28,7 @@ figcaption{color:var(--mist);padding:16px 0 0;letter-spacing:-.012em}
 .switch [aria-selected=true],.switch [aria-selected=true]:hover{color:#151518;background:var(--bone)}
 #install{display:grid;grid-template-columns:1fr 1.8fr;gap:28px;border-top:1px solid var(--thread);margin:65px 0 0;padding:62px 0 69px}
 #install p{color:#d0ced0}
+#install p+p{margin-top:14px}
 #install a{color:var(--bone)}
 #install ol{margin:24px 0;padding-left:1.25em}
 li{margin:13px 0;padding-left:.3em}
