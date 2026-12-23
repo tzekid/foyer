@@ -1,4 +1,0 @@
-module CMarkersCore {
-    umbrella header "CMarkersCore.h"
-    export *
-}

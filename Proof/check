@@ -1,0 +1,81 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+proof=Proof/Playback.lean
+lean --version | grep -F 'version 4.37.1,'
+# Audit the kernel dependencies of every named theorem, including imported lemmas.
+cp "$proof" "$tmp/Audit.lean"
+awk '$1 == "theorem" {print "#print axioms " $2}' "$proof" >> "$tmp/Audit.lean"
+lean -DwarningAsError=true "$tmp/Audit.lean" > "$tmp/axioms"
+awk '
+    /does not depend on any axioms/ { n++; next }
+    /depends on axioms:/ {
+        n++
+        sub(/^.*depends on axioms: \[/,"")
+        gsub(/[\],]/,"")
+        for (i=1; i<=NF; i++) if ($i!="propext" && $i!="Classical.choice" && $i!="Quot.sound") exit 1
+        next
+    }
+    { print; exit 1 }
+    END { if (n != expected) exit 1 }
+' expected="$(grep -c '^theorem ' "$proof")" "$tmp/axioms"
+lean -DwarningAsError=true --run "$proof" > "$tmp/Cells.inc"
+lean -DwarningAsError=true --run "$proof" swift > "$tmp/Domains.swift"
+lean -DwarningAsError=true --run "$proof" cells > "$tmp/expected"
+for f in Cells.inc Domains.swift; do
+    if [[ "$*" == --write ]]; then cp "$tmp/$f" "Policy/$f"; fi
+    diff -u "Policy/$f" "$tmp/$f"
+done
+# Exercise every ABI cell, including the stale-event column, using the product lookup.
+cat > "$tmp/abi.c" <<'C'
+#include <stdio.h>
+#include "Playback.h"
+int main(void) {
+    for (unsigned q=0; q<5; ++q)
+        for (unsigned e=0; e<7; ++e)
+            for (unsigned c=0; c<2; ++c) {
+                FoyerStep s = foyer_advance(q,e,c);
+                printf("%d %d\n",s.phase,s.report);
+            }
+    for (unsigned i=0; i<9; ++i) printf("%d\n",foyer_back(i));
+}
+C
+cc -std=c23 -Wall -Wextra -Werror -O2 -I Policy Policy/Playback.c "$tmp/abi.c" -o "$tmp/abi"
+"$tmp/abi" | diff -u "$tmp/expected" -
+# Exercise the exact Swift encoder and decoder used by the app as well.
+cat > "$tmp/main.swift" <<'SWIFT'
+for raw in UInt8(0)..<5 {
+    for input in UInt8(0)..<7 {
+        for current in [false, true] {
+            var phase = Phase(rawValue: raw)!
+            let report = phase.receive(Event(rawValue: input)!, current: current)
+            print(phase.rawValue, report.rawValue)
+        }
+    }
+}
+for index in UInt8(0)..<9 { print(Surface(rawValue: index)!.previous.rawValue) }
+SWIFT
+cc -std=c23 -c Policy/Playback.c -o "$tmp/lookup.o"
+swiftc -swift-version 6 -import-objc-header Policy/Playback.h Policy/*.swift "$tmp/main.swift" "$tmp/lookup.o" -o "$tmp/consumer"
+"$tmp/consumer" | diff -u "$tmp/expected" -
+
+check_mutation() {
+    sed "$1" "$proof" > "$tmp/Broken.lean"
+    if lean "$tmp/Broken.lean" > "$tmp/error" 2>&1 || ! grep -q 'error:' "$tmp/error"; then
+        echo "Mutation check failed for $1" >&2
+        exit 1
+    fi
+}
+check_mutation 's/if !current then (q, .none)/if !current then (.closed, .none)/'
+check_mutation 's/| .closed, _ => (.closed, .none)/| .closed, _ => (.closed, .stop)/'
+check_mutation 's/| .closed, _ => (.closed, .none)/| .closed, _ => (.playing, .none)/'
+check_mutation 's/| .opening, .firstFrame => (.playing, .start)/| .opening, .firstFrame => (.playing, .none)/'
+check_mutation 's/| _, .close => (.closed, .stop)/| _, .close => (.closed, .none)/'
+check_mutation 's/| .playing, .heartbeat => (.playing, .progress)/| .playing, .heartbeat => (.playing, .none)/'
+check_mutation 's/| .previewing, .cancel => (.playing, .none)/| .previewing, .cancel => (.seeking, .none)/'
+check_mutation 's/| .previewing, .seek => (.seeking, .none)/| .previewing, .seek => (.playing, .none)/'
+check_mutation 's/| .seeking, .landed => (.playing, .progress)/| .seeking, .landed => (.seeking, .progress)/'
+check_mutation 's/| .controls => .player/| .controls => .failure/'
+echo 'Playback, Back, C and Swift consumers and mutation checks passed.'

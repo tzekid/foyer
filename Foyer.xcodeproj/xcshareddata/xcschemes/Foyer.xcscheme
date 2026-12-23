@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <Scheme
-   LastUpgradeVersion = "2700"
+   LastUpgradeVersion = "2730"
    version = "1.7">
    <BuildAction
       parallelizeBuildables = "YES"
@@ -45,9 +45,9 @@
             parallelizable = "NO">
             <BuildableReference
                BuildableIdentifier = "primary"
-               BlueprintIdentifier = "DE15E8F17D9A3ED1D6DA7053"
-               BuildableName = "FoyerTests.xctest"
-               BlueprintName = "FoyerTests"
+               BlueprintIdentifier = "B969EE8BDF6D15D3591E93EF"
+               BuildableName = "Journeys.xctest"
+               BlueprintName = "Journeys"
                ReferencedContainer = "container:Foyer.xcodeproj">
             </BuildableReference>
          </TestableReference>
@@ -94,8 +94,6 @@
             ReferencedContainer = "container:Foyer.xcodeproj">
          </BuildableReference>
       </BuildableProductRunnable>
-      <CommandLineArguments>
-      </CommandLineArguments>
    </ProfileAction>
    <AnalyzeAction
       buildConfiguration = "Debug">
