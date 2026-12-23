@@ -37,6 +37,6 @@ The preview plays original files without asking Jellyfin to convert them. Some f
 
 The preview doesn’t include the iPhone remote, episode shuffle, Top Shelf or personal server tools. If you use them, keep your current installation. Give the preview a different bundle identifier in Xcode to keep both.
 
-To rebuild the earlier version, [download its source ZIP](https://github.com/tzekid/foyer/archive/a604fa1a3a797c836e17edd578afd67038b762ae.zip), unzip it and follow [the earlier instructions](https://github.com/tzekid/foyer/blob/a604fa1a3a797c836e17edd578afd67038b762ae/Docs/Install.md). Skip the download link in the first step of that guide. It now downloads this preview.
+To rebuild the earlier version, [download its source ZIP](https://github.com/tzekid/foyer/archive/a604fa1a3a797c836e17edd578afd67038b762ae.zip), unzip it and follow [the earlier instructions](https://github.com/tzekid/foyer/blob/a604fa1a3a797c836e17edd578afd67038b762ae/Docs/Install.md). Use the ZIP linked here throughout. The older guides’ branch links and clone commands now fetch the preview.
 
 Foyer is independent of Jellyfin. [Third-party notices](Licenses/Readme.txt) cover the included dependencies. No license has been granted for Foyer’s own source.
