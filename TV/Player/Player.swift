@@ -18,7 +18,7 @@ final class Player: Screen {
     private var pausedAtPreview = false
     private var suspended = false
     private var lastReport: Double = 0
-    private var loading, sampling, seekTask, pictureTask, hiding: Task<Void, Never>?
+    private var loading, sampling, seekTask, pictureTask, hiding, timeout: Task<Void, Never>?
     private let stage = UIView()
     private let pad = RemotePad()
     private let hud = Transport()
@@ -107,6 +107,7 @@ final class Player: Screen {
                 renderer.attach(to: stage)
                 confirmed = resumeAt
                 lastReport = resumeAt
+                awaitPicture(this)
                 try await renderer.start(stream, on: library.api, position: resumeAt)
                 guard epoch == this, !Task.isCancelled else { return }
                 if suspended { renderer.pause() }
@@ -138,9 +139,34 @@ final class Player: Screen {
         }
     }
 
+    // Loading or restoring the video can block the sampler itself. Count only foreground time.
+    private func awaitPicture(_ ticket: Int) {
+        timeout?.cancel()
+        wait.startAnimating()
+        timeout = Task { [weak self] in
+            var elapsed = 0
+            while elapsed < 18 {
+                do { try await Task.sleep(for: .seconds(1)) } catch { return }
+                guard let self, epoch == ticket, wait.isAnimating else { return }
+                if suspended { continue }
+                elapsed += 1
+                if elapsed == 5 {
+                    loadingTitle.text = "This is taking longer than usual. Press Back to leave."
+                    loadingTitle.isHidden = false
+                }
+            }
+            self?.fail(URLError(.timedOut))
+        }
+    }
+
+    private func pictureReady() {
+        timeout?.cancel()
+        wait.stopAnimating()
+        loadingTitle.isHidden = true
+    }
+
     private func startSampling(_ ticket: Int) {
         sampling = Task { [weak self] in
-            var deadline = ContinuousClock.now.advanced(by: .seconds(18))
             while !Task.isCancelled {
                 guard let self, ticket == epoch, let decoder else { return }
                 if suspended {
@@ -148,7 +174,7 @@ final class Player: Screen {
                     continue
                 }
                 if decoder.needsRestore {
-                    wait.startAnimating()
+                    awaitPicture(ticket)
                     do { try await decoder.restore() }
                     catch {
                         guard !Task.isCancelled, epoch == ticket else { return }
@@ -156,16 +182,11 @@ final class Player: Screen {
                         return
                     }
                     guard !Task.isCancelled, epoch == ticket else { return }
-                    deadline = ContinuousClock.now.advanced(by: .seconds(18))
                     if phase != .opening {
-                        wait.stopAnimating()
+                        pictureReady()
                         reveal()
                     }
                     continue
-                }
-                if phase == .opening && ContinuousClock.now > deadline {
-                    fail(Problem.media)
-                    return
                 }
                 switch decoder.status {
                 case .failed: fail(Problem.media); return
@@ -183,8 +204,7 @@ final class Player: Screen {
                             try? await Task.sleep(for: .milliseconds(95))
                             continue
                         }
-                        wait.stopAnimating()
-                        loadingTitle.isHidden = true
+                        pictureReady()
                         confirmed = decoder.now
                         apply(.firstFrame, ticket)
                         reveal()
@@ -421,6 +441,7 @@ final class Player: Screen {
     }
 
     override func back() {
+        if wait.isAnimating { exit(); return }
         switch surface.previous {
         case .controls:
             if surface == .scrub {
@@ -443,7 +464,7 @@ final class Player: Screen {
         apply(.close, epoch)
         cinema.history.leave(item.id)
         epoch &+= 1
-        for task in [loading, sampling, pictureTask, seekTask, hiding] { task?.cancel() }
+        for task in [loading, sampling, pictureTask, seekTask, hiding, timeout] { task?.cancel() }
         decoder?.stop()
         decoder = nil
         stream = nil

@@ -207,6 +207,7 @@ extension Library {
                     acknowledge(checkpoint)
                 }
             } catch Problem.missing { acknowledge(checkpoint) }
+            catch Problem.access { continue } // A single restricted title need not block the rest.
             catch { return }
         }
     }

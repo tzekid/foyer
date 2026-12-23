@@ -23,6 +23,7 @@ enum Problem: Error, Equatable, Sendable {
     static func describe(_ error: Error) -> String {
         if let urlError = error as? URLError {
             switch urlError.code {
+            case .timedOut: return "The server took too long to respond. Check your connection and try again."
             case .serverCertificateUntrusted, .serverCertificateHasBadDate, .serverCertificateHasUnknownRoot,
                  .serverCertificateNotYetValid, .secureConnectionFailed:
                 return "The server’s certificate couldn’t be verified. Check the address or contact your server administrator."

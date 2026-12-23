@@ -236,12 +236,15 @@ final class Watch: UIView, UICollectionViewDataSource, UICollectionViewDelegate 
         let reduced = rows.count < entries.count
         let previous = cursor
         // UIKit asks for a preferred index during layout, including while a row shrinks.
-        cursor = rows.firstIndex(where: { $0.item.id == active }) ?? 0
+        let destination = rows.firstIndex(where: { $0.item.id == active }) ?? 0
+        cursor = destination
         entries = rows
         wait.stopAnimating()
-        retry.isHidden = !entries.isEmpty
-        strip.isHidden = entries.isEmpty
         if entries.isEmpty {
+            retry.isHidden = false
+            // Move focus before UIKit loses the old collection and chooses a tab.
+            if hadFocus && wasReady { restoreFocus?(retry) }
+            strip.isHidden = true
             strip.reloadData()
             stage.isHidden = true
             category.text = nil
@@ -255,6 +258,7 @@ final class Watch: UIView, UICollectionViewDataSource, UICollectionViewDelegate 
             setNeedsLayout()
         } else {
             stage.isHidden = false
+            strip.isHidden = false
             let old = strip.numberOfItems(inSection: 0)
             if wasReady, old <= entries.count, previous == cursor {
                 if old < entries.count {
@@ -269,15 +273,14 @@ final class Watch: UIView, UICollectionViewDataSource, UICollectionViewDelegate 
                 strip.reloadData()
                 strip.layoutIfNeeded()
             }
-            describe(cursor)
-        }
-        if hadFocus && (reduced || (!wasReady && !entries.isEmpty)) {
-            let item = IndexPath(item: cursor, section: 0)
-            if !entries.isEmpty {
+            describe(destination)
+            if hadFocus && (reduced || !wasReady || previous != destination) {
+                let item = IndexPath(item: destination, section: 0)
                 strip.scrollToItem(at: item, at: .left, animated: false)
                 strip.layoutIfNeeded()
+                restoreFocus?(strip.cellForItem(at: item) ?? strip)
             }
-            restoreFocus?(entries.isEmpty ? retry : strip.cellForItem(at: item) ?? strip)
+            retry.isHidden = true
         }
         if !wasReady || !loaded { onReady?() }
         loaded = true

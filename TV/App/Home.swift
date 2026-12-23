@@ -20,6 +20,7 @@ final class Home: Screen, UITextFieldDelegate {
     private var started = Set<Section>()
     private var dwell: Task<Void, Never>?
     private var query: Task<Void, Never>?
+    private var submittedSearch = ""
     private var enterAfterLoad = true
     private var afterFilter: Section?
     private var currentSurface: Surface = .tabs
@@ -153,7 +154,6 @@ final class Home: Screen, UITextFieldDelegate {
             tab.box(566 + CGFloat(i)*200, 58, 188, 70)
         }
         search.box(413, 143, 1094, 66)
-        if selected == .search && !(search.text ?? "").isEmpty { search.box(90, 144, 800, 64) }
     }
 
     private func ready(_ section: Section) {
@@ -233,7 +233,7 @@ final class Home: Screen, UITextFieldDelegate {
             return false
         }
         if let next = context.nextFocusedView, next === profile || tabs.contains(where: { $0 === next }),
-           next !== activeTab, old.isDescendant(of: activeView), context.focusHeading == .up {
+           next !== activeTab, old === search || old.isDescendant(of: activeView), context.focusHeading == .up {
             Task { [weak self] in if let self { focus(activeTab) } }
             return false
         }
@@ -268,11 +268,11 @@ final class Home: Screen, UITextFieldDelegate {
 
     @objc private func searchChanged() {
         query?.cancel()
-        view.setNeedsLayout()
         let term = (search.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         query = Task { [weak self] in
             do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
-            guard let self, selected == .search else { return }
+            guard let self, selected == .search, term != submittedSearch else { return }
+            submittedSearch = term
             if term.isEmpty { results.browse("Movie,Series", sort: "DateCreated", newest: true) }
             else { results.browse("Movie,Series,Episode", matching: term) }
         }

@@ -18,7 +18,9 @@ import Combine
     private var extractor: FrameExtractor?
     private var streams: [MediaSource.Stream] = []
     private var sidecars: [Int: Int] = [:]
-    private var lastCues: [Int] = []
+    private var lastCues: [SubtitleCue] = []
+    private var lastTrack: Int?
+    private var interrupted: (track: Int, cues: [SubtitleCue])?
     private var generation = 0
     private var observation: AnyCancellable?
     private var seekID: UInt64?
@@ -137,6 +139,9 @@ import Combine
     func restore() async throws {
         if let extractor { Task { await extractor.shutdown() } }
         extractor = nil
+        // A cue can start before the demuxer's new read position. Preserve just
+        // what was on screen, bounded by its original track and time interval.
+        if let lastTrack, !lastCues.isEmpty { interrupted = (lastTrack, lastCues) }
         clearCaptions()
         // The released session retains its position, headers and track choices.
         try await engine.reloadAtCurrentPosition { $0.autoplay = false }
@@ -144,6 +149,7 @@ import Combine
 
     func pause() { engine.pause() }
     func seek(_ target: Double) async {
+        interrupted = nil
         requestedTime = target
         seekID = nil
         landing = nil
@@ -152,6 +158,7 @@ import Combine
     }
     func audio(_ index: Int) { engine.selectAudioTrack(index: index) }
     func subtitle(_ index: Int?) {
+        interrupted = nil
         if let index { engine.selectSubtitleTrack(index: index) }
         else { engine.clearSubtitle() }
         clearCaptions()
@@ -163,14 +170,22 @@ import Combine
     }
 
     func updateCaptions(lifted: Bool) {
-        let cues = engine.subtitleCues.filter { $0.startTime <= now && $0.endTime > now }
+        let time = now
+        func active(_ cue: SubtitleCue) -> Bool { cue.startTime <= time && time < cue.endTime }
+        var cues = engine.subtitleCues.filter { active($0) }
+        if let previous = interrupted {
+            if previous.track == text, cues.isEmpty {
+                cues = previous.cues.filter { active($0) }
+                if previous.cues.allSatisfy({ $0.endTime <= time }) { interrupted = nil }
+            } else if !cues.isEmpty || text != nil { interrupted = nil }
+        }
         if cues.isEmpty {
             if !lastCues.isEmpty { clearCaptions() }
             return
         }
-        let ids = cues.map(\.id)
-        if lastCues != ids {
-            lastCues = ids
+        if lastCues != cues || lastTrack != text {
+            lastCues = cues
+            lastTrack = text
             var lines: [String] = []
             bitmap.isHidden = true
             for cue in cues {
@@ -196,6 +211,7 @@ import Combine
     }
 
     private func clearCaptions() {
+        lastTrack = nil
         lastCues = []
         caption.isHidden = true
         bitmap.isHidden = true
@@ -204,6 +220,7 @@ import Combine
 
     func stop() {
         generation &+= 1
+        interrupted = nil
         if let extractor { Task { await extractor.shutdown() } }
         extractor = nil
         clearCaptions()
