@@ -4,13 +4,13 @@ Find a film on your Jellyfin server, preview a scene and get back to the exact p
 
 ![Foyer on Apple TV showing four films in Continue watching and the time left in Charge](Docs/Watch.jpg)
 
-**Source preview for tvOS 26.** To try Foyer in the simulator, you need an Apple silicon Mac with Xcode and access to a Jellyfin server. There is no App Store download.
+**Source preview for tvOS 26.** To try Foyer in the simulator, you need an Apple silicon Mac with Xcode and access to a Jellyfin server. There is no App Store download. Tested with Xcode 27.3 and Jellyfin 12.3 in the tvOS 26.4 simulator.
 
 ## Try it on your Mac
 
 1. [Download the source](https://github.com/tzekid/foyer/archive/refs/heads/master.zip), unzip it and open `Foyer.xcodeproj`. Xcode downloads the player libraries on first use.
 2. Select **Foyer** and an **Apple TV** simulator. Press **Run**. If the simulator is missing, install tvOS in **Xcode → Settings → Components**.
-3. Enter your Jellyfin address. At home it might look like `192.168.1.10:8096`. If a code appears, open your profile in a signed-in Jellyfin app and choose **Quick Connect**. Enter the TV code there, or use your username and password on the TV.
+3. Enter your Jellyfin address. On your home network you can use an address like `192.168.1.10:8096`. Confirm an unencrypted connection only if you trust that network. If a code appears, open your profile in a signed-in Jellyfin app and choose **Quick Connect**. Enter the TV code there, or use your username and password on the TV.
 
 [Install on Apple TV](Docs/Setup.md) · [What the preview can play](Docs/Setup.md#playback) · [How it works](Docs/Architecture.md) · [Development plan](PLAN.md)
 
@@ -23,7 +23,7 @@ Find a film on your Jellyfin server, preview a scene and get back to the exact p
 | Change sections from deep in a list | Back, then Left or Right and Down |
 | Browse episodes | Down on a show page. A season button appears only if you have a choice. |
 | Find a scene | Pause, then swipe or press Left or Right. Select plays from the preview. Back cancels. |
-| Choose a language | Down during playback when other tracks are available |
+| Change language or skip to the next episode | Down during playback to see available choices |
 
 ![The Films view showing twelve complete posters and the focused film’s title](Docs/Films.jpg)
 
@@ -33,6 +33,10 @@ These are screenshots of Foyer connected to a local Jellyfin test library. The c
 
 ## Before switching
 
-This rewrite is an early build. It plays the original files without asking the server to convert them. Some formats or slow connections may fail. The previous iPhone remote, shuffle and personal server tools are outside this first preview. If you rely on them, keep your current installation. The [earlier source and instructions](https://github.com/tzekid/foyer/tree/a604fa1a3a797c836e17edd578afd67038b762ae) remain available.
+The preview plays original files without asking Jellyfin to convert them. Some formats or slow connections may fail. See [playback limits and interrupted sessions](Docs/Setup.md#playback).
+
+The preview doesn’t include the iPhone remote, episode shuffle, Top Shelf or personal server tools. If you use them, keep your current installation. Give the preview a different bundle identifier in Xcode to keep both.
+
+To rebuild the earlier version, [download its source ZIP](https://github.com/tzekid/foyer/archive/a604fa1a3a797c836e17edd578afd67038b762ae.zip), unzip it and follow [the earlier instructions](https://github.com/tzekid/foyer/blob/a604fa1a3a797c836e17edd578afd67038b762ae/Docs/Install.md). Skip the download link in the first step of that guide. It now downloads this preview.
 
 Foyer is independent of Jellyfin. [Third-party notices](Licenses/Readme.txt) cover the included dependencies. No license has been granted for Foyer’s own source.

@@ -15,7 +15,7 @@ With a free [Personal Team](https://developer.apple.com/help/account/basics/abou
 
 Use the server’s base address, including any path prefix. For instance, enter `https://media.example.org/jellyfin` if that is where the web interface starts. Use the final address because Foyer declines redirects for account and library requests. The player can follow media redirects. Prefer HTTPS with a trusted certificate. At home, enter the server’s numeric private IPv4 address and port, for example `192.168.1.10:8096`. Foyer asks before connecting over HTTP. For a secure server on a custom port, include `https://` explicitly. Local hostnames need HTTPS. Unencrypted connections can expose your credentials and viewing activity. Do not send them over untrusted networks.
 
-[Quick Connect](https://jellyfin.org/docs/general/server/quick-connect/) requires a second device already signed in to the server. If it is disabled or the code expires, choose **Use name and password**. Back returns to the server address. The profile button opens saved sign-ins. Choose **Sign out** before deleting Foyer or giving someone else access to your TV. That removes the saved sign-in and asks Jellyfin to end the session. In the simulator, deleting and reinstalling the app alone kept the sign-in.
+[Quick Connect](https://jellyfin.org/docs/general/server/quick-connect/) requires a second device already signed in to the server. If it is disabled or the code expires, choose **Use name and password**. Back returns to the server address. The profile button opens saved sign-ins. Before deleting Foyer or giving someone else access to your TV, select the exit icon beside your name, then **Sign out**. That removes the saved sign-in and asks Jellyfin to end the session. In the simulator, deleting and reinstalling the app alone kept the sign-in.
 
 Foyer keeps sign-in tokens in Keychain and remembers pending progress locally. It requests metadata, artwork, media and playback updates from the server you enter. Foyer adds no analytics service. The server and its operator can see activity. Use a separate test profile if you want to avoid changing watch history. Two installations signed into the same profile share history.
 
@@ -23,7 +23,7 @@ Foyer keeps sign-in tokens in Keychain and remembers pending progress locally. I
 
 Foyer asks Jellyfin for an original video file. It does not request server conversion in this preview. A connection that cannot sustain the file’s bitrate may stall. A file without reliable duration or seek information can play with jumping disabled. Audio and subtitle choices depend on the source.
 
-If a video stops early, try again from the last confirmed position. A backed-up server position can differ from a checkpoint on the TV after an interruption. If Foyer offers two positions, choose the one you want. It will not silently replay a stale position on reconnect.
+If a video stops early, try again from the last confirmed position. After an interruption the TV and Jellyfin may have saved different positions. If Foyer offers both, choose where to resume. Foyer won’t send an old position to Jellyfin just because the TV reconnects. When a video ends while the server is unreachable, Jellyfin may still show it as unfinished. You can mark it watched in Jellyfin.
 
 Use **Search** for a series, film or episode title. **Sort & filter** in Films and Shows offers recent additions, release year and favorites. Press Select on a result for details or Play/Pause for direct playback.
 

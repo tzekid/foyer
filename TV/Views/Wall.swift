@@ -117,9 +117,9 @@ final class Wall: UIView, UICollectionViewDataSource, UICollectionViewDelegate {
     var onEnter: (() -> Void)?
     var onFirstPage: (() -> Void)?
     var selected: Title? { data.indices.contains(focusIndex) ? data[focusIndex] : nil }
-    var firstTarget: UIView {
-        if data.isEmpty && !retry.isHidden { return retry }
-        return grid
+    var firstTarget: UIView? {
+        if !data.isEmpty { return grid }
+        return retry.isHidden ? nil : retry
     }
 
     init(_ cinema: Cinema) {

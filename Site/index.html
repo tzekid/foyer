@@ -40,7 +40,7 @@
       </figure></div>
       <div class="panel" id="preview"><figure>
         <a href="../Docs/Preview.jpg" aria-label="Open the full seek preview"><img src="../Docs/Preview.jpg" width="1920" height="1080" loading="lazy" alt="Big Buck Bunny with a preview frame and its time above the playhead"></a>
-        <figcaption>Pause and swipe to preview a scene. Select jumps there. Back cancels.</figcaption>
+        <figcaption>Pause, then swipe or press Left or Right to preview a scene. Select plays from there. Back cancels.</figcaption>
       </figure></div>
     </section>
     <section id="install">
@@ -48,11 +48,12 @@
       <div>
         <p>This is a source preview for tvOS 26. To try it in the simulator, you’ll need an Apple silicon Mac with Xcode and access to a Jellyfin server. There’s no App Store download.</p>
         <ol>
-          <li><a href="https://github.com/tzekid/foyer/archive/refs/heads/master.zip">Download the source ZIP</a>, unzip it and open <code>Foyer.xcodeproj</code>.</li>
-          <li>Choose <strong>Foyer</strong> and an Apple TV simulator, then press Run. For a real TV, <a href="https://github.com/tzekid/foyer/blob/master/Docs/Setup.md#on-an-apple-tv">follow the signing and pairing guide</a>.</li>
+          <li><a href="https://github.com/tzekid/foyer/archive/refs/heads/master.zip">Download the source ZIP</a>, unzip it and open <code>Foyer.xcodeproj</code>. Let Xcode download the player libraries.</li>
+          <li>Choose <strong>Foyer</strong> and an Apple TV simulator, then press Run. If the simulator is missing, install tvOS in Xcode → Settings → Components.</li>
           <li>Enter your Jellyfin address, for example <code>192.168.1.10:8096</code> at home. Use <strong>Quick Connect</strong> from a signed-in Jellyfin app or enter your username and password.</li>
         </ol>
-        <p>Some formats and slow connections require server conversion, which this preview doesn’t request. Check the <a href="https://github.com/tzekid/foyer#before-switching">current limits</a> before replacing an older version.</p>
+        <p>To install on Apple TV, <a href="https://github.com/tzekid/foyer/blob/master/Docs/Setup.md#on-an-apple-tv">pair the TV and set up signing in Xcode</a>. A free Personal Team install lasts seven days. Playback has only been tested in the simulator.</p>
+        <p>Foyer plays the original files. Some formats and slow connections may fail. This preview leaves out the iPhone remote and episode shuffle. <a href="https://github.com/tzekid/foyer#before-switching">How to keep the earlier version</a></p>
       </div>
     </section>
   </main>

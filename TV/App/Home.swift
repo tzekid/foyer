@@ -27,9 +27,9 @@ final class Home: Screen, UITextFieldDelegate {
     private var page: [UIView] { [watch, films, shows, results] }
     private var activeTab: Action { tabs[selected.rawValue] }
     private var activeView: UIView { page[selected.rawValue] }
-    private var target: UIView {
+    private var target: UIView? {
         switch selected {
-        case .watch: watch.target
+        case .watch: watch.target.isHidden ? nil : watch.target
         case .films: films.firstTarget
         case .shows: shows.firstTarget
         case .search: search
@@ -163,10 +163,10 @@ final class Home: Screen, UITextFieldDelegate {
         afterFilter = nil
         if let dismissal = presentedViewController?.transitionCoordinator,
            dismissal.animate(alongsideTransition: nil, completion: { [weak self] _ in
-               guard let self, selected == section else { return }
+               guard let self, selected == section, let target else { return }
                focus(target)
            }) { return }
-        focus(target)
+        if let target { focus(target) }
     }
 
     private func choose(_ section: Section) {
@@ -202,13 +202,15 @@ final class Home: Screen, UITextFieldDelegate {
         choose(section)
         start(section)
         enterAfterLoad = true
-        focus(target)
+        // Keep focus on the tab until the first page or its recovery action can receive it.
+        if let target { focus(target) }
     }
 
     override func didUpdateFocus(in context: UIFocusUpdateContext, with coordinator: UIFocusAnimationCoordinator) {
         super.didUpdateFocus(in: context, with: coordinator)
         guard let next = context.nextFocusedView else { return }
         if tabs.contains(where: { $0 === next }) || next === profile {
+            if next === profile { enterAfterLoad = false; afterFilter = nil }
             currentSurface = .tabs
             acceptBack = false
             landing = next
@@ -223,7 +225,10 @@ final class Home: Screen, UITextFieldDelegate {
     override func shouldUpdateFocus(in context: UIFocusUpdateContext) -> Bool {
         guard let old = context.previouslyFocusedView else { return true }
         if old === activeTab && context.focusHeading == .down {
-            Task { [weak self] in if let self { enter(selected) } }
+            Task { [weak self] in
+                guard let self, old === activeTab, old.isFocused else { return }
+                enter(selected)
+            }
             return false
         }
         if let wall = activeView as? Wall, wall.inFirstRow, let utility = wall.utility,
