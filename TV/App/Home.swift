@@ -59,6 +59,10 @@ final class Home: Screen, UITextFieldDelegate {
         watch.onOpen = open
         watch.onPlay = play
         watch.onReady = { [weak self] in self?.ready(.watch) }
+        watch.restoreFocus = { [weak self] target in
+            guard let self, selected == .watch, navigationController?.topViewController === self else { return }
+            focus(target)
+        }
         for (area, section) in [(films, Section.films), (shows, .shows), (results, .search)] {
             area.onOpen = open
             area.onPlay = play
@@ -71,6 +75,16 @@ final class Home: Screen, UITextFieldDelegate {
                     area?.browse(section == .films ? "Movie" : "Series")
                 }
                 area.addSubview(button)
+                // The centered empty-state action sits outside the filter's vertical path.
+                let recovery = UIFocusGuide()
+                area.addLayoutGuide(recovery)
+                recovery.preferredFocusEnvironments = [area.retry]
+                NSLayoutConstraint.activate([
+                    recovery.leadingAnchor.constraint(equalTo: button.leadingAnchor),
+                    recovery.widthAnchor.constraint(equalTo: button.widthAnchor),
+                    recovery.topAnchor.constraint(equalTo: button.bottomAnchor),
+                    recovery.heightAnchor.constraint(equalToConstant: 16)
+                ])
                 for side in [true, false] {
                     let guide = UIFocusGuide()
                     area.addLayoutGuide(guide)
@@ -218,7 +232,7 @@ final class Home: Screen, UITextFieldDelegate {
             Task { [weak self] in if let self { focus(utility) } }
             return false
         }
-        if let next = context.nextFocusedView, tabs.contains(where: { $0 === next }),
+        if let next = context.nextFocusedView, next === profile || tabs.contains(where: { $0 === next }),
            next !== activeTab, old.isDescendant(of: activeView), context.focusHeading == .up {
             Task { [weak self] in if let self { focus(activeTab) } }
             return false

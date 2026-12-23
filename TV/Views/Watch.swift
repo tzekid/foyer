@@ -80,6 +80,7 @@ final class Watch: UIView, UICollectionViewDataSource, UICollectionViewDelegate 
     var onOpen: ((Title) -> Void)?
     var onPlay: ((Title) -> Void)?
     var onReady: (() -> Void)?
+    var restoreFocus: ((UIView) -> Void)?
     var target: UIView { entries.isEmpty ? retry : strip }
 
     init(_ cinema: Cinema) {
@@ -96,7 +97,7 @@ final class Watch: UIView, UICollectionViewDataSource, UICollectionViewDelegate 
         strip.register(Still.self, forCellWithReuseIdentifier: "still")
         strip.backgroundColor = .clear
         strip.contentInsetAdjustmentBehavior = .never
-        strip.remembersLastFocusedIndexPath = true
+        // The delegate restores by title. A remembered numeric index can be stale after a refresh.
         strip.showsHorizontalScrollIndicator = false
         add(stage, category, name, fact, story, instruction, count, strip, wait, retry)
         name.adjustsFontSizeToFitWidth = true
@@ -157,7 +158,8 @@ final class Watch: UIView, UICollectionViewDataSource, UICollectionViewDelegate 
         request?.cancel()
         if entries.isEmpty {
             wait.startAnimating()
-            retry.isHidden = true
+            // Keep a focused retry available until its replacement is ready.
+            if !loaded { retry.isHidden = true }
         }
         let library = cinema.library
         let unsynced = Array(cinema.history.unconfirmedIDs.prefix(4))
@@ -229,10 +231,18 @@ final class Watch: UIView, UICollectionViewDataSource, UICollectionViewDelegate 
             }
             rows = visible
         }
+        let focused = UIFocusSystem.focusSystem(for: self)?.focusedItem as? UIView
+        let hadFocus = focused?.isDescendant(of: self) == true
+        let reduced = rows.count < entries.count
+        let previous = cursor
+        // UIKit asks for a preferred index during layout, including while a row shrinks.
+        cursor = rows.firstIndex(where: { $0.item.id == active }) ?? 0
         entries = rows
         wait.stopAnimating()
         retry.isHidden = !entries.isEmpty
+        strip.isHidden = entries.isEmpty
         if entries.isEmpty {
+            strip.reloadData()
             stage.isHidden = true
             category.text = nil
             name.text = failed ? "Can’t load your library" : "No videos yet"
@@ -245,9 +255,8 @@ final class Watch: UIView, UICollectionViewDataSource, UICollectionViewDelegate 
             setNeedsLayout()
         } else {
             stage.isHidden = false
-            let index = entries.firstIndex(where: { $0.item.id == active }) ?? 0
             let old = strip.numberOfItems(inSection: 0)
-            if wasReady, old <= entries.count, index == cursor {
+            if wasReady, old <= entries.count, previous == cursor {
                 if old < entries.count {
                     UIView.performWithoutAnimation {
                         strip.insertItems(at: (old..<entries.count).map { IndexPath(item: $0, section: 0) })
@@ -260,7 +269,15 @@ final class Watch: UIView, UICollectionViewDataSource, UICollectionViewDelegate 
                 strip.reloadData()
                 strip.layoutIfNeeded()
             }
-            describe(index)
+            describe(cursor)
+        }
+        if hadFocus && (reduced || (!wasReady && !entries.isEmpty)) {
+            let item = IndexPath(item: cursor, section: 0)
+            if !entries.isEmpty {
+                strip.scrollToItem(at: item, at: .left, animated: false)
+                strip.layoutIfNeeded()
+            }
+            restoreFocus?(entries.isEmpty ? retry : strip.cellForItem(at: item) ?? strip)
         }
         if !wasReady || !loaded { onReady?() }
         loaded = true
@@ -274,9 +291,10 @@ final class Watch: UIView, UICollectionViewDataSource, UICollectionViewDelegate 
         return cell
     }
     func indexPathForPreferredFocusedView(in collectionView: UICollectionView) -> IndexPath? {
-        entries.isEmpty ? nil : IndexPath(item: cursor, section: 0)
+        entries.indices.contains(cursor) ? IndexPath(item: cursor, section: 0) : nil
     }
     func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
+        guard entries.indices.contains(indexPath.item) else { return }
         onOpen?(entries[indexPath.item].item)
     }
     func collectionView(_ collectionView: UICollectionView, didUpdateFocusIn context: UICollectionViewFocusUpdateContext,
