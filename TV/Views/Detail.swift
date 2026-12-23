@@ -22,7 +22,11 @@ final class Detail: Screen {
     private var failed = false
     private var suggestion: Title? {
         guard item.series else { return item.playable ? item : nil }
-        return stories.first(where: { $0.position > 0 }) ?? stories.first(where: { !$0.watched }) ?? stories.first
+        let regular = stories.filter { $0.ParentIndexNumber != 0 }
+        let candidates = regular.isEmpty ? stories : regular
+        let inProgress = candidates.filter { $0.position > 0 && $0.duration > 0 }
+        let recent = inProgress.max { ($0.UserData?.LastPlayedDate ?? "") < ($1.UserData?.LastPlayedDate ?? "") }
+        return recent ?? candidates.first(where: { !$0.watched }) ?? candidates.first
     }
     private var seasonIDs: [Int] { Set(stories.map { $0.ParentIndexNumber ?? 0 }).sorted() }
 
@@ -54,14 +58,15 @@ final class Detail: Screen {
         seasons.invoke = { [weak self] in self?.chooseSeason() }
         render()
         landing = play.isHidden ? favorite : play
-        if item.series { loadStories() }
     }
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        if item.series { loadStories() }
         let id = item.id
         refresh?.cancel()
-        refresh = Task { [weak self, library = cinema.library] in
+        refresh = Task { [weak self, library = cinema.library, history = cinema.history] in
+            await history.flush()
             do {
                 let current = try await library.title(id)
                 guard let self, !Task.isCancelled else { return }
@@ -116,10 +121,10 @@ final class Detail: Screen {
         episodes.isHidden = stories.isEmpty
         seasons.isHidden = seasonIDs.count < 2
         if let chosenSeason { seasons.name(seasonName(chosenSeason), "square.stack") }
-        restart.isHidden = (suggestion?.position ?? 0) <= 0
+        restart.isHidden = (suggestion?.position ?? 0) <= 0 || (suggestion?.duration ?? 0) <= 0
         if let suggestion {
             play.isHidden = false
-            let action = item.series ? (suggestion.position > 0 ? "Resume " : "Play ") + (suggestion.code ?? "episode") : suggestion.action
+            let action = item.series ? (suggestion.position > 0 && suggestion.duration > 0 ? "Resume " : "Play ") + (suggestion.code ?? "episode") : suggestion.action
             play.name(action, "play.fill")
         } else if failed {
             play.isHidden = false
@@ -133,23 +138,26 @@ final class Detail: Screen {
 
     private func loadStories() {
         loading?.cancel()
-        status.text = "Loading episodes…"
+        let first = stories.isEmpty
+        if first { status.text = "Loading episodes…" }
         failed = false
-        loading = Task { [weak self, library = cinema.library, id = item.id] in
+        loading = Task { [weak self, library = cinema.library, history = cinema.history, id = item.id] in
+            await history.flush()
             do {
                 let result = try await library.episodes(of: id)
                 guard let self, !Task.isCancelled else { return }
                 stories = result
                 status.text = result.isEmpty ? "No episodes are available on this server yet." : nil
-                displaySeason(chosenSeason ?? suggestion?.ParentIndexNumber ?? seasonIDs.first ?? 0)
+                let current = chosenSeason.flatMap { seasonIDs.contains($0) ? $0 : nil }
+                displaySeason(current ?? suggestion?.ParentIndexNumber ?? seasonIDs.first ?? 0)
                 render()
-                if !play.isHidden && presentedViewController == nil { focus(play) }
+                if first && !play.isHidden && presentedViewController == nil { focus(play) }
             } catch {
                 guard let self, !Task.isCancelled, !cinema.handle(error) else { return }
                 status.text = Problem.describe(error)
-                failed = true
+                failed = first
                 render()
-                focus(play)
+                if first { focus(play) }
             }
         }
     }

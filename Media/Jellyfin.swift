@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 private final class StayHere: NSObject, URLSessionTaskDelegate {
     func urlSession(_ session: URLSession, task: URLSessionTask,
@@ -16,6 +17,11 @@ final class Connection: Sendable {
     let token: String?
     private let http: URLSession
     private let authenticated: Bool
+    private struct Transfers {
+        var closed = false
+        var active: [UUID: Task<(Data, URLResponse), Error>] = [:]
+    }
+    private let transfers = Mutex(Transfers())
 
     init(_ server: Server, device: String = UUID().uuidString, token: String? = nil) {
         self.server = server
@@ -42,7 +48,35 @@ final class Connection: Sendable {
     }
 
     deinit { http.invalidateAndCancel() }
-    func cancel() { http.invalidateAndCancel() }
+    func cancel() {
+        let tasks = transfers.withLock { state in
+            state.closed = true
+            return Array(state.active.values)
+        }
+        for task in tasks { task.cancel() }
+    }
+
+    // Revoke admission and cancel work under a single lifetime. Invalidate only
+    // in deinit, when even requests queued by image decoding have released us.
+    private func transfer(_ request: URLRequest) async throws -> (Data, URLResponse) {
+        try Task.checkCancellation()
+        let key = UUID()
+        let operation = try transfers.withLock { state in
+            guard !state.closed else { throw CancellationError() }
+            let requestTask = Task { [http] in
+                try Task.checkCancellation()
+                return try await http.data(for: request)
+            }
+            state.active[key] = requestTask
+            return requestTask
+        }
+        defer { transfers.withLock { state in state.active[key] = nil } }
+        return try await withTaskCancellationHandler {
+            let response = try await operation.value
+            guard transfers.withLock({ !$0.closed }) else { throw CancellationError() }
+            return response
+        } onCancel: { operation.cancel() }
+    }
 
     func endpoint(_ path: String, _ query: [String: String] = [:]) throws -> URL {
         guard !path.isEmpty, !path.contains(".."), !path.contains("?"), !path.contains("#"),
@@ -67,7 +101,7 @@ final class Connection: Sendable {
             request.httpBody = body
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         }
-        let (data, response) = try await http.data(for: request)
+        let (data, response) = try await transfer(request)
         try Task.checkCancellation()
         guard let code = (response as? HTTPURLResponse)?.statusCode else { throw Problem.server }
         switch code {

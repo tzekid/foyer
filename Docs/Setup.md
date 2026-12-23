@@ -5,15 +5,15 @@ You need a Mac with Xcode, an Apple TV with tvOS 26 or later and your own Jellyf
 ## On an Apple TV
 
 1. Download the [ZIP](https://github.com/tzekid/foyer/archive/refs/heads/master.zip), unzip it, open `Foyer.xcodeproj` and let Xcode resolve packages.
-2. On Apple TV, open **Settings → Remotes and Devices → Remote App and Devices**. Keep this screen open. On the Mac, open **Window → Devices and Simulators** in Xcode. Select the TV and follow the pairing instructions. Both devices should be on the same local network.
+2. On Apple TV, open **Settings → Remotes and Devices → Remote App and Devices**. Keep this screen open. On the Mac, open [Device Hub](https://developer.apple.com/documentation/xcode/managing-your-simulated-and-physical-devices-in-device-hub) in Xcode. Earlier Xcode versions call this **Devices and Simulators**. Select the TV and follow the pairing instructions. Both devices should be on the same local network.
 3. Sign in under **Xcode → Settings → Accounts** if needed. Select the blue **Foyer** project and the **Foyer** app target. Under **Signing & Capabilities** select your team, enable automatic signing and replace the example bundle identifier with a unique one. Use a new identifier if you want to keep an earlier installation. Follow any Developer Mode prompt on the TV.
 4. Choose the **Foyer** scheme and the TV as the destination, then Run. Xcode starts the app. A development installation may need to be signed again when its provisioning profile expires.
 
 ## Connect
 
-Use the server’s base address, including any path prefix. For instance, enter `https://media.example.org/jellyfin` if that is where the web interface starts. Foyer refuses redirects, so use the final address. HTTPS with a trusted certificate is preferable. A private IPv4 address with explicit HTTP requires a warning and confirmation. Unencrypted connections can expose your credentials and viewing activity. Do not send them over untrusted networks.
+Use the server’s base address, including any path prefix. For instance, enter `https://media.example.org/jellyfin` if that is where the web interface starts. Use the final address because Foyer declines redirects for account and library requests. The player can follow media redirects. Prefer HTTPS with a trusted certificate. At home, enter the server’s numeric private IPv4 address and port, for example `192.168.1.10:8096`. Foyer asks before connecting over HTTP. For a secure server on a custom port, include `https://` explicitly. Local hostnames need HTTPS. Unencrypted connections can expose your credentials and viewing activity. Do not send them over untrusted networks.
 
-Quick Connect requires a second device already signed in to the server. If it is disabled or the code expires, choose **Use name and password**. Back returns to the server address. The profile button opens saved sign-ins. Sign out removes the sign-in from this TV and asks Jellyfin to end the session.
+[Quick Connect](https://jellyfin.org/docs/general/server/quick-connect/) requires a second device already signed in to the server. If it is disabled or the code expires, choose **Use name and password**. Back returns to the server address. The profile button opens saved sign-ins. Sign out removes the sign-in from this TV and asks Jellyfin to end the session.
 
 Foyer keeps sign-in tokens in Keychain and remembers pending progress locally. It requests metadata, artwork, media and playback updates from the server you enter. Foyer adds no analytics service. The server and its operator can see activity. Use a separate test profile if you want to avoid changing watch history. Two installations signed into the same profile share history.
 

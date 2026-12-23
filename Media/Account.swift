@@ -6,7 +6,7 @@ enum Problem: Error, Equatable, Sendable {
 
     var explanation: String {
         switch self {
-        case .address: "Enter the Jellyfin address, including its port if needed. Use HTTPS outside your home network."
+        case .address: "Enter the server’s HTTPS address. For HTTP at home, use a private IPv4 address and port."
         case .server: "This address didn’t return a Jellyfin server. Check the address and port."
         case .unavailable: "Can’t reach the server. Check your connection and try again."
         case .credentials: "Jellyfin didn’t accept that sign-in. Check the name and password."
@@ -46,17 +46,24 @@ struct Server: Codable, Hashable, Sendable {
               parts.percentEncodedHost?.contains("%") == false else { throw Problem.address }
         parts.scheme = parts.scheme?.lowercased()
         parts.host = host.lowercased()
+        if !input.contains("://"), Self.privateLAN(host), let port = parts.port,
+           ![443, 8443, 8920].contains(port) {
+            // Confirm before the first request. Never retry a failed HTTPS connection over HTTP.
+            parts.scheme = "http"
+        }
         guard parts.scheme == "https" || (parts.scheme == "http" && Self.privateLAN(host)) else {
             throw Problem.address
         }
-        if parts.path.hasSuffix("/web/index.html") {
-            parts.path.removeLast("/web/index.html".count)
+        for suffix in ["/web/index.html", "/web/"] where parts.path.hasSuffix(suffix) {
+            parts.path.removeLast(suffix.count)
             parts.fragment = nil
+            break
         }
         guard parts.fragment == nil, !parts.path.split(separator: "/").contains("..") else { throw Problem.address }
         while parts.path.hasSuffix("/") { parts.path.removeLast() }
         if parts.port == (parts.scheme == "https" ? 443 : 80) { parts.port = nil }
-        guard let address = parts.url, address.host == host.lowercased() else { throw Problem.address }
+        let normalized = host.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+        guard let address = parts.url, address.host?.lowercased() == normalized else { throw Problem.address }
         self.url = address
     }
 

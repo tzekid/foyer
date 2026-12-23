@@ -79,10 +79,42 @@ final class Television: UIResponder, UIWindowSceneDelegate {
         } catch { blocked(error) }
     }
 
+    private var replacement: UIViewController?
+    private var transferringFocus = false
+
     func show(_ root: UIViewController) {
+        replacement = root
+        guard !transferringFocus, let window else { return }
+        // A 401 can arrive while a detail push is transferring focus. Coalesce
+        // changes until the transition ends so a loading page cannot win a race
+        // against the final destination.
+        let previous = window.rootViewController
+        let transition = previous?.presentedViewController?.transitionCoordinator ?? previous?.transitionCoordinator
+        if let transition {
+            transferringFocus = true
+            if transition.animate(alongsideTransition: nil, completion: { [weak self] _ in
+                self?.mount()
+            }) { return }
+        }
+        mount()
+    }
+
+    private func mount() {
+        transferringFocus = false
+        guard let window, let root = replacement else { return }
+        replacement = nil
         let stack = UINavigationController(rootViewController: root)
         stack.setNavigationBarHidden(true, animated: false)
-        window?.rootViewController = stack
+        window.rootViewController = stack
+        window.makeKeyAndVisible()
+        window.setNeedsFocusUpdate()
+        window.updateFocusIfNeeded()
+        Task { @MainActor [weak window, weak stack] in
+            await Task.yield()
+            guard let window, let stack, window.rootViewController === stack else { return }
+            stack.setNeedsFocusUpdate()
+            stack.updateFocusIfNeeded()
+        }
     }
 
     private func blocked(_ error: Error) {

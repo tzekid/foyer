@@ -21,6 +21,7 @@ final class Home: Screen, UITextFieldDelegate {
     private var dwell: Task<Void, Never>?
     private var query: Task<Void, Never>?
     private var enterAfterLoad = true
+    private var afterFilter: Section?
     private var currentSurface: Surface = .tabs
     private var page: [UIView] { [watch, films, shows, results] }
     private var activeTab: Action { tabs[selected.rawValue] }
@@ -65,7 +66,22 @@ final class Home: Screen, UITextFieldDelegate {
             if section != .search {
                 let button = Action("Sort & filter", "slider.horizontal.3", id: "sort")
                 area.utility = button
+                area.showAll = { [weak self, weak area] in
+                    self?.afterFilter = section
+                    area?.browse(section == .films ? "Movie" : "Series")
+                }
                 area.addSubview(button)
+                for side in [true, false] {
+                    let guide = UIFocusGuide()
+                    area.addLayoutGuide(guide)
+                    guide.preferredFocusEnvironments = [button]
+                    NSLayoutConstraint.activate([
+                        guide.topAnchor.constraint(equalTo: area.topAnchor, constant: 141),
+                        guide.heightAnchor.constraint(equalToConstant: 65),
+                        guide.leadingAnchor.constraint(equalTo: area.leadingAnchor, constant: side ? 72 : 1559),
+                        guide.widthAnchor.constraint(equalToConstant: side ? 1239 : 289)
+                    ])
+                }
                 button.invoke = { [weak self, weak area] in
                     guard let self, let area, !area.retryPageIfNeeded() else { return }
                     chooseOrder(in: area)
@@ -82,6 +98,10 @@ final class Home: Screen, UITextFieldDelegate {
             push(Profiles(scene))
         }
         results.hidesCaption = true
+        search.backgroundColor = UIColor.white.withAlphaComponent(0.2)
+        search.layer.cornerRadius = 32
+        search.layer.cornerCurve = .continuous
+        search.clipsToBounds = true
         search.placeholder = "Search films, shows and episodes"
         search.accessibilityLabel = "Search films, shows and episodes"
         search.accessibilityIdentifier = "search"
@@ -119,18 +139,24 @@ final class Home: Screen, UITextFieldDelegate {
             tab.box(566 + CGFloat(i)*200, 58, 188, 70)
         }
         search.box(413, 143, 1094, 66)
-        if selected == .search && !(search.text ?? "").isEmpty { search.box(90, 144, 1050, 64) }
+        if selected == .search && !(search.text ?? "").isEmpty { search.box(90, 144, 800, 64) }
     }
 
     private func ready(_ section: Section) {
-        guard section == selected, enterAfterLoad, view.window != nil,
+        guard section == selected, (enterAfterLoad || afterFilter == section), view.window != nil,
               navigationController?.topViewController === self else { return }
         enterAfterLoad = false
+        afterFilter = nil
+        if let dismissal = presentedViewController?.transitionCoordinator,
+           dismissal.animate(alongsideTransition: nil, completion: { [weak self] _ in
+               guard let self, selected == section else { return }
+               focus(target)
+           }) { return }
         focus(target)
     }
 
     private func choose(_ section: Section) {
-        if selected != section { enterAfterLoad = false }
+        if selected != section { enterAfterLoad = false; afterFilter = nil }
         selected = section
         dwell?.cancel()
         for (index, tab) in tabs.enumerated() {
@@ -186,6 +212,12 @@ final class Home: Screen, UITextFieldDelegate {
             Task { [weak self] in if let self { enter(selected) } }
             return false
         }
+        if let wall = activeView as? Wall, wall.inFirstRow, let utility = wall.utility,
+           old !== utility, old.isDescendant(of: wall), context.focusHeading == .up {
+            if context.nextFocusedView === utility { return true }
+            Task { [weak self] in if let self { focus(utility) } }
+            return false
+        }
         if let next = context.nextFocusedView, tabs.contains(where: { $0 === next }),
            next !== activeTab, old.isDescendant(of: activeView), context.focusHeading == .up {
             Task { [weak self] in if let self { focus(activeTab) } }
@@ -212,7 +244,7 @@ final class Home: Screen, UITextFieldDelegate {
                        ("Release date", "ProductionYear", true, false), ("Favorites", "SortName", false, true)]
         for (name, field, newest, favorites) in options {
             menu.addAction(UIAlertAction(title: name, style: .default) { [weak self] _ in
-                self?.enterAfterLoad = true
+                self?.afterFilter = self?.selected
                 area.browse(kind, sort: field, newest: newest, favorites: favorites)
             })
         }

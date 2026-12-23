@@ -36,12 +36,14 @@ import Combine
         #endif
         observation = engine.seekEvents.sink { [weak self] event in
             MainActor.assumeIsolated {
-                guard let self, let goal = self.requestedTime, abs(event.target - goal) < 0.6 else { return }
+                guard let self, self.requestedTime != nil else { return }
                 switch event.outcome {
-                case .began: self.seekID = event.id
+                case .began where event.origin == .programmatic: self.seekID = event.id
                 case .landed(let time) where event.id == self.seekID:
                     if time.isFinite { self.landing = max(0, time) }
-                case .rejected: self.rejected = true
+                case .superseded where event.id == self.seekID: self.seekID = nil
+                case .stalled where event.id == self.seekID: break // Native recovery can still land the same ID.
+                case .rejected where event.origin == .programmatic: self.rejected = true
                 default: break
                 }
             }

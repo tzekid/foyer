@@ -110,6 +110,8 @@ final class Wall: UIView, UICollectionViewDataSource, UICollectionViewDelegate {
     private var favorites = false
     var hidesCaption = false { didSet { caption.isHidden = hidesCaption } }
     var utility: Action?
+    var showAll: (() -> Void)?
+    var inFirstRow: Bool { focusIndex < 6 }
     var onOpen: ((Title) -> Void)?
     var onPlay: ((Title) -> Void)?
     var onEnter: (() -> Void)?
@@ -146,7 +148,11 @@ final class Wall: UIView, UICollectionViewDataSource, UICollectionViewDelegate {
         message.textAlignment = .center
         add(grid, caption, amount, message, retry, wait, preview)
         retry.isHidden = true
-        retry.invoke = { [weak self] in self?.fetch() }
+        retry.invoke = { [weak self] in
+            guard let self else { return }
+            if favorites && total == 0 && retry.label.hasPrefix("Show all") { showAll?() }
+            else { fetch() }
+        }
     }
     required init?(coder: NSCoder) { nil }
 
@@ -249,7 +255,8 @@ final class Wall: UIView, UICollectionViewDataSource, UICollectionViewDelegate {
             if let criteria { message.text = "No results for “\(criteria)”." }
             else if favorites { message.text = "No favorites here yet." }
             else { message.text = kind == "Movie" ? "No films in this library." : "No shows in this library." }
-            retry.name("Refresh", "arrow.clockwise")
+            retry.name(favorites ? "Show all " + (kind == "Movie" ? "films" : "shows") : "Refresh",
+                       favorites ? "rectangle.grid.2x2" : "arrow.clockwise")
             retry.isHidden = false
         } else if oldCount == 0 {
             grid.reloadData()

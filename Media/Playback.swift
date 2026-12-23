@@ -141,7 +141,7 @@ extension Library {
     }
 
     var unconfirmedIDs: [String] {
-        pending.values.sorted { $0.captured > $1.captured }.map(\.receipt.ItemId)
+        pending.values.filter { $0.receipt.CanSeek && $0.receipt.PositionTicks > 10_000_000 }.sorted { $0.captured > $1.captured }.map(\.receipt.ItemId)
     }
 
     // Server clocks, device clocks and a deliberate rewind cannot establish a winner.
@@ -201,7 +201,11 @@ extension Library {
                 let current = try await library.title(id)
                 guard active, tracking != id, pending[id]?.id == checkpoint.id else { continue }
                 let local = Double(checkpoint.receipt.PositionTicks) / 10_000_000
-                if abs(current.position - local) < 1 { acknowledge(checkpoint) }
+                // An unseekable local position cannot become an actionable choice.
+                if abs(current.position - local) < 1 || !checkpoint.receipt.CanSeek ||
+                   current.duration <= 0 || local <= 1 || local >= current.duration {
+                    acknowledge(checkpoint)
+                }
             } catch Problem.missing { acknowledge(checkpoint) }
             catch { return }
         }

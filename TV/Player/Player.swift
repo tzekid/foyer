@@ -13,6 +13,8 @@ final class Player: Screen {
     private var resumeAt: Double
     private var confirmed: Double = 0
     private var tentative: Double?
+    private var seekingTo: Double?
+    private var queuedTarget: Double?
     private var pausedAtPreview = false
     private var suspended = false
     private var lastReport: Double = 0
@@ -122,14 +124,15 @@ final class Player: Screen {
             let online = server > 0 ? "Jellyfin   ·   " + TimeText.clock(server) : "Start over"
             let selected = UIAlertAction(title: online, style: .default) { _ in result.resume(returning: server) }
             prompt.addAction(selected)
-            prompt.addAction(UIAlertAction(title: "This TV   ·   " + TimeText.clock(local), style: .default) { _ in
+            let onDevice = UIAlertAction(title: "This TV   ·   " + TimeText.clock(local), style: .default) { _ in
                 result.resume(returning: local)
-            })
+            }
+            prompt.addAction(onDevice)
             prompt.addAction(UIAlertAction(title: "Cancel", style: .cancel) { [weak self] _ in
                 result.resume(returning: nil)
                 self?.exit()
             })
-            prompt.preferredAction = selected
+            prompt.preferredAction = server > 0 ? selected : onDevice
             present(prompt, animated: true)
         }
     }
@@ -199,10 +202,24 @@ final class Player: Screen {
     }
 
     private func handle(_ input: UIPress.PressType) {
-        guard let decoder, phase == .playing || phase == .previewing else { return }
+        guard let decoder else { return }
+        if phase == .seeking, let current = queuedTarget ?? seekingTo {
+            switch input {
+            case .leftArrow, .rightArrow:
+                queuedTarget = clamp(current + (input == .leftArrow ? -10 : 10))
+                update()
+            case .select, .playPause: pausedAtPreview.toggle()
+            default: break
+            }
+            return
+        }
+        guard phase == .playing || phase == .previewing else { return }
         switch input {
         case .select, .playPause:
-            if let tentative { jump(tentative) }
+            if let tentative {
+                pausedAtPreview = false
+                jump(tentative)
+            }
             else {
                 sample()
                 if paused { decoder.play() } else { decoder.pause() }
@@ -246,38 +263,58 @@ final class Player: Screen {
         }
     }
 
+    private func clamp(_ position: Double) -> Double {
+        min(max(0, length - 0.25), max(position, 0))
+    }
+
     private func jump(_ position: Double) {
         guard let decoder, decoder.seekable, phase == .playing || phase == .previewing else { return }
-        let goal = min(max(0, length - 0.25), max(position, 0))
+        let goal = clamp(position)
+        seekingTo = goal
+        queuedTarget = nil
         let ticket = epoch
         tentative = nil
         pictureTask?.cancel()
         apply(.seek, ticket)
         reveal()
         seekTask = Task { [weak self] in
-            await decoder.seek(goal)
-            let until = ContinuousClock.now.advanced(by: .seconds(16))
-            while !Task.isCancelled, ContinuousClock.now < until {
-                guard let self, epoch == ticket else { return }
-                if decoder.rejected { break }
-                if let landed = decoder.landing {
-                    confirmed = landed
-                    if pausedAtPreview || suspended { decoder.pause() }
-                    apply(.landed, ticket)
-                    reveal()
+            var destination = goal
+            while !Task.isCancelled {
+                await decoder.seek(destination)
+                let until = ContinuousClock.now.advanced(by: .seconds(16))
+                while !Task.isCancelled, decoder.landing == nil, !decoder.rejected, ContinuousClock.now < until {
+                    try? await Task.sleep(for: .milliseconds(55))
+                }
+                guard let self, epoch == ticket, !Task.isCancelled else { return }
+                guard let landed = decoder.landing else {
+                    fail(Problem.media)
                     return
                 }
-                try? await Task.sleep(for: .milliseconds(80))
+                confirmed = landed
+                if let queued = queuedTarget, abs(queued - destination) > 0.1 {
+                    // Preserve every press. Coalesce only intermediate destinations.
+                    seekingTo = queued
+                    queuedTarget = nil
+                    destination = queued
+                    continue
+                }
+                queuedTarget = nil
+                seekingTo = nil
+                if pausedAtPreview || suspended { decoder.pause() }
+                else if decoder.status == .paused { decoder.play() }
+                apply(.landed, ticket)
+                reveal()
+                return
             }
-            guard !Task.isCancelled, self?.epoch == ticket else { return }
-            self?.fail(Problem.media)
         }
     }
 
     private func update() {
         guard let decoder else { return }
         hud.display(position: confirmed, length: length, pending: tentative, paused: paused,
-                    seekable: decoder.seekable, notice: phase == .seeking ? "Jumping…" : nil, options: hasOptions)
+                    seekable: decoder.seekable,
+                    notice: (queuedTarget ?? seekingTo).map { "Jump to " + TimeText.clock($0) },
+                    options: hasOptions)
         pad.accessibilityValue = [item.title, paused ? "Paused" : "Playing", TimeText.clock(confirmed)].words
     }
 
@@ -382,6 +419,8 @@ final class Player: Screen {
         decoder = nil
         stream = nil
         tentative = nil
+        seekingTo = nil
+        queuedTarget = nil
         wait.stopAnimating()
     }
 

@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Foyer · Jellyfin on Apple TV</title>
+  <meta name="description" content="Browse your Jellyfin library, preview a scene and return to the same film on Apple TV. Build the tvOS preview on a Mac with Xcode.">
+  <meta name="theme-color" content="#111113">
+  <link rel="icon" href="light.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="foyer.css">
+</head>
+<body>
+  <header>
+    <a class="word" href="#top"><img width="34" height="34" src="light.svg" alt="">Foyer</a>
+    <nav aria-label="Foyer"><a href="#install">Install</a><a href="https://github.com/tzekid/foyer">GitHub <span aria-hidden="true">↗</span></a></nav>
+  </header>
+  <main id="top">
+    <div class="intro">
+      <h1>Jellyfin on Apple TV</h1>
+      <p>Find an episode by name, preview a scene and pick up where you left off.</p>
+    </div>
+    <section class="tour" aria-label="Inside Foyer">
+      <div class="panel" id="watch"><figure>
+        <a href="../Docs/Watch.jpg" aria-label="Open the full Watch screen"><img src="../Docs/Watch.jpg" width="1920" height="1080" fetchpriority="high" alt="Continue watching on Apple TV with four films, progress bars and a finish time for Charge"></a>
+        <figcaption>Press Play/Pause on a film to get straight back to it.</figcaption>
+      </figure></div>
+      <div class="panel" id="films"><figure>
+        <a href="../Docs/Films.jpg" aria-label="Open the full Films screen"><img src="../Docs/Films.jpg" width="1920" height="1080" loading="lazy" alt="Two rows of six posters in Films with Big Buck Bunny selected"></a>
+        <figcaption>Press Back once to reach the sections, even from deep in a library.</figcaption>
+      </figure></div>
+      <div class="panel" id="preview"><figure>
+        <a href="../Docs/Preview.jpg" aria-label="Open the full seek preview"><img src="../Docs/Preview.jpg" width="1920" height="1080" loading="lazy" alt="Big Buck Bunny with a preview frame and its time above the playhead"></a>
+        <figcaption>Pause and swipe to preview a scene. Select jumps there. Back cancels.</figcaption>
+      </figure></div>
+    </section>
+    <section id="install">
+      <h2>Try Foyer</h2>
+      <div>
+        <p>This is a source preview for tvOS 26. You’ll need a Mac with Xcode and access to a Jellyfin server. There’s no App Store download.</p>
+        <ol>
+          <li><a href="https://github.com/tzekid/foyer/archive/refs/heads/master.zip">Download the source ZIP</a>, unzip it and open <code>Foyer.xcodeproj</code>.</li>
+          <li>Choose <strong>Foyer</strong> and an Apple TV simulator, then press Run. For a real TV, <a href="https://github.com/tzekid/foyer/blob/master/Docs/Setup.md#on-an-apple-tv">follow the signing and pairing guide</a>.</li>
+          <li>Enter the server address. Use <strong>Quick Connect</strong> from a signed-in Jellyfin app or enter your username and password.</li>
+        </ol>
+        <p>Some formats and slow connections require server conversion, which this preview doesn’t request. Check the <a href="https://github.com/tzekid/foyer#before-switching">current limits</a> before replacing an older version.</p>
+      </div>
+    </section>
+  </main>
+  <footer>
+    <span>Foyer is independent of Jellyfin.</span>
+    <a href="https://github.com/tzekid/foyer/blob/master/Docs/Credits.md">Film and artwork credits</a>
+    <a href="https://github.com/tzekid/foyer/blob/master/Docs/Architecture.md">How it works</a>
+  </footer>
+  <script src="tour.js"></script>
+</body>
+</html>

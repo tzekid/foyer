@@ -102,8 +102,15 @@ final class Episodes: UIView, UICollectionViewDataSource, UICollectionViewDelega
     }
 
     func show(_ entries: [Title], title: String, preferred: String?) {
+        let sameOrder = !rows.isEmpty && rows.map(\.id) == entries.map(\.id)
         rows = entries
         heading.text = title
+        if sameOrder {
+            for path in list.indexPathsForVisibleItems where rows.indices.contains(path.item) {
+                (list.cellForItem(at: path) as? EpisodeCard)?.display(rows[path.item], cinema: cinema)
+            }
+            return
+        }
         selected = entries.firstIndex(where: { $0.id == preferred }) ?? 0
         quantity.text = entries.isEmpty ? nil : "\(selected + 1) / \(rows.count)"
         list.reloadData()

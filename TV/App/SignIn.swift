@@ -53,7 +53,7 @@ final class SignIn: Screen, UITextFieldDelegate {
         username.box(810, 444, 907, 78)
         password.box(810, 555, 907, 78)
         code.box(807, 444, 923, 124)
-        note.box(812, 865, 906, 120)
+        note.box(812, 885, 906, 124)
         profiles.box(810, 690, 365, 72)
         submit.primary = true
         submit.invoke = { [weak self] in self?.proceed() }
@@ -65,8 +65,14 @@ final class SignIn: Screen, UITextFieldDelegate {
         presentStep(.address, clear: false)
     }
 
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        if step == .address { focus(host) }
+    }
+
     private func setup(_ field: UITextField, _ hint: String, type: UIKeyboardType) {
         field.placeholder = hint
+        field.clipsToBounds = true
         field.layer.cornerRadius = 39
         field.layer.cornerCurve = .continuous
         field.backgroundColor = UIColor.white.withAlphaComponent(0.18)
@@ -105,7 +111,7 @@ final class SignIn: Screen, UITextFieldDelegate {
             info = nil
             password.text = nil
             titleLine.text = "Connect to Jellyfin"
-            intro.text = "Enter your server’s web address. If someone shared their library with you, ask them for the address."
+            intro.text = "Use the address you open in a browser. At home it might look like 192.168.1.10:8096."
             submit.name("Continue", "arrow.right")
             submit.box(810, 583, 305, 76)
             focus(host)
@@ -210,11 +216,16 @@ final class SignIn: Screen, UITextFieldDelegate {
                     }
                 }
                 self?.presentStep(.password)
-                self?.note.text = "That code expired. Choose Quick Connect for a new code."
+                self?.note.text = "Foyer stopped waiting. Choose Quick Connect for a new code."
             } catch {
                 guard !Task.isCancelled else { return }
                 self?.presentStep(.password)
-                self?.note.text = "Quick Connect is unavailable. Use your name and password."
+                if let problem = error as? Problem, problem == .changed || problem == .vault {
+                    self?.presentStep(.address)
+                    self?.note.text = problem.explanation
+                } else {
+                    self?.note.text = "Quick Connect is unavailable. Use your name and password."
+                }
             }
         }
     }

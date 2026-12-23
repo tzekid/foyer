@@ -134,10 +134,23 @@ final class Watch: UIView, UICollectionViewDataSource, UICollectionViewDelegate 
                          item.OfficialRating, item.series ? "Series" : item.remaining, item.ending].words
         }
         story.text = item.summary
-        instruction.text = item.playable ? "Select for details     ·     Play/Pause to \(item.position > 0 ? "resume" : "play")" : "Select to see episodes"
+        instruction.text = item.playable ? "Select for details     ·     Play/Pause to \(item.position > 0 && item.duration > 0 ? "resume" : "play")" : "Select to see episodes"
         count.text = entries.count > 4 ? "\(index + 1) / \(entries.count)" : nil
         stage.show(item, in: cinema)
         setNeedsLayout()
+    }
+
+    private enum Part: Int, CaseIterable, Sendable {
+        case resumable, episodes, films, shows
+
+        func fetch(from library: Library) async throws -> [Title] {
+            switch self {
+            case .resumable: try await library.resume()
+            case .episodes: try await library.next()
+            case .films: try await library.browse("Movie", count: 12, order: "DateCreated", descending: true).Items
+            case .shows: try await library.browse("Series", count: 8, order: "DateCreated", descending: true).Items
+            }
+        }
     }
 
     func refresh() {
@@ -149,25 +162,32 @@ final class Watch: UIView, UICollectionViewDataSource, UICollectionViewDelegate 
         let library = cinema.library
         let unsynced = Array(cinema.history.unconfirmedIDs.prefix(4))
         request = Task { [weak self] in
-            await withTaskGroup(of: (Int, [Title]?).self) { tasks in
-                tasks.addTask {
-                    var updates = (try? await library.resume())
-                    if !unsynced.isEmpty {
-                        for id in unsynced.reversed() where updates?.contains(where: { $0.id == id }) != true {
-                            if let title = try? await library.title(id) { updates = [title] + (updates ?? []) }
-                        }
+            await withTaskGroup(of: (Int, Result<[Title], Error>).self) { tasks in
+                for part in Part.allCases {
+                    tasks.addTask {
+                        do {
+                            var items = try await part.fetch(from: library)
+                            if part == .resumable {
+                                for id in unsynced.reversed() where !items.contains(where: { $0.id == id }) {
+                                    do { items.insert(try await library.title(id), at: 0) }
+                                    catch Problem.missing { continue }
+                                }
+                            }
+                            return (part.rawValue, .success(items))
+                        } catch { return (part.rawValue, .failure(error)) }
                     }
-                    return (0, updates)
                 }
-                tasks.addTask { (1, try? await library.next()) }
-                tasks.addTask { (2, try? await library.browse("Movie", count: 12, order: "DateCreated", descending: true).Items) }
-                tasks.addTask { (3, try? await library.browse("Series", count: 8, order: "DateCreated", descending: true).Items) }
                 var failures = 0
                 var received = [Int: [Title]]()
                 for await (key, result) in tasks {
-                    guard !Task.isCancelled, let self else { return }
-                    if result == nil { failures += 1 }
-                    received[key] = result ?? []
+                    guard !Task.isCancelled, let self else { tasks.cancelAll(); return }
+                    switch result {
+                    case .failure(let error):
+                        if self.cinema.handle(error) { tasks.cancelAll(); return }
+                        failures += 1
+                        received[key] = []
+                    case .success(let items): received[key] = items
+                    }
                     let first = self.entries.isEmpty
                     if received.count == 4 || (first && received[0] != nil &&
                         (received[0]?.isEmpty == false || key != 0 || received.count > 1)) {
@@ -196,7 +216,17 @@ final class Watch: UIView, UICollectionViewDataSource, UICollectionViewDelegate 
             let item = rows.remove(at: index)
             rows.insert(item, at: cursor)
         }
-        entries = Array(rows.prefix(12))
+        if rows.count > 12 {
+            // Reserve room for a next episode even with a long Resume list.
+            var visible = Array(rows.prefix(12))
+            if !visible.contains(where: { $0.label == "Next up" }),
+               let upcoming = rows.dropFirst(12).first(where: { $0.label == "Next up" }),
+               let swap = visible.lastIndex(where: { $0.item.id != active }) {
+                visible[swap] = upcoming
+            }
+            rows = visible
+        }
+        entries = rows
         wait.stopAnimating()
         retry.isHidden = !entries.isEmpty
         if entries.isEmpty {
