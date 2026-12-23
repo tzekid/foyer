@@ -1,13 +1,15 @@
 # Install the TV preview
 
-You need a Mac with Xcode, an Apple TV with tvOS 26 or later and your own Jellyfin login. Ask whoever manages the server for its web address. The preview was built with Xcode 27.3 and exercised in the tvOS 26.4 simulator with Jellyfin 12.3. Physical TV playback is still unverified.
+You need a Mac with Xcode, an Apple TV with tvOS 26 or later and your own Jellyfin login. The simulator build requires an Apple silicon Mac. Ask whoever manages the server for its web address. The preview was built with Xcode 27.3 and exercised in the tvOS 26.4 simulator with Jellyfin 12.3. Physical TV playback is still unverified.
 
 ## On an Apple TV
 
 1. Download the [ZIP](https://github.com/tzekid/foyer/archive/refs/heads/master.zip), unzip it, open `Foyer.xcodeproj` and let Xcode resolve packages.
 2. On Apple TV, open **Settings → Remotes and Devices → Remote App and Devices**. Keep this screen open. On the Mac, open [Device Hub](https://developer.apple.com/documentation/xcode/managing-your-simulated-and-physical-devices-in-device-hub) in Xcode. Earlier Xcode versions call this **Devices and Simulators**. Select the TV and follow the pairing instructions. Both devices should be on the same local network.
 3. Sign in under **Xcode → Settings → Accounts** if needed. Select the blue **Foyer** project and the **Foyer** app target. Under **Signing & Capabilities** select your team, enable automatic signing and replace the example bundle identifier with a unique one. Use a new identifier if you want to keep an earlier installation. Follow any Developer Mode prompt on the TV.
-4. Choose the **Foyer** scheme and the TV as the destination, then Run. Xcode starts the app. A development installation may need to be signed again when its provisioning profile expires.
+4. Choose the **Foyer** scheme and the TV as the destination, then Run. Xcode starts the app.
+
+With a free [Personal Team](https://developer.apple.com/help/account/basics/about-your-developer-account/), the installation expires after seven days. Use the same team and bundle identifier and run the project again to renew it.
 
 ## Connect
 

@@ -125,7 +125,23 @@ import Combine
         }
     }
 
-    func play() { engine.play() }
+    /// Aether replays from zero when asked to play a VOD parked on its final frame.
+    /// Use the engine's own clock and tolerance here, never a requested seek time.
+    func resume() -> Bool {
+        guard status != .ended, duration <= 0 || now < duration - 0.5 else { return false }
+        engine.play()
+        return true
+    }
+    var needsRestore: Bool { engine.needsForegroundVideoRestore }
+
+    func restore() async throws {
+        if let extractor { Task { await extractor.shutdown() } }
+        extractor = nil
+        clearCaptions()
+        // The released session retains its position, headers and track choices.
+        try await engine.reloadAtCurrentPosition { $0.autoplay = false }
+    }
+
     func pause() { engine.pause() }
     func seek(_ target: Double) async {
         requestedTime = target

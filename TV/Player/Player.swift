@@ -58,7 +58,8 @@ final class Player: Screen {
         leave.invoke = { [weak self] in self?.exit() }
         pad.press = { [weak self] in self?.handle($0) }
         pad.drag = { [weak self] in
-            guard let self, decoder?.status == .paused || surface == .scrub else { return }
+            guard let self, !suspended, !wait.isAnimating, decoder?.needsRestore == false,
+                  decoder?.status == .paused || surface == .scrub else { return }
             preview(delta: $0 * min(2, max(0.08, length / 2400)))
         }
         load()
@@ -139,9 +140,29 @@ final class Player: Screen {
 
     private func startSampling(_ ticket: Int) {
         sampling = Task { [weak self] in
-            let deadline = ContinuousClock.now.advanced(by: .seconds(18))
+            var deadline = ContinuousClock.now.advanced(by: .seconds(18))
             while !Task.isCancelled {
                 guard let self, ticket == epoch, let decoder else { return }
+                if suspended {
+                    try? await Task.sleep(for: .milliseconds(125))
+                    continue
+                }
+                if decoder.needsRestore {
+                    wait.startAnimating()
+                    do { try await decoder.restore() }
+                    catch {
+                        guard !Task.isCancelled, epoch == ticket else { return }
+                        fail(error)
+                        return
+                    }
+                    guard !Task.isCancelled, epoch == ticket else { return }
+                    deadline = ContinuousClock.now.advanced(by: .seconds(18))
+                    if phase != .opening {
+                        wait.stopAnimating()
+                        reveal()
+                    }
+                    continue
+                }
                 if phase == .opening && ContinuousClock.now > deadline {
                     fail(Problem.media)
                     return
@@ -150,13 +171,9 @@ final class Player: Screen {
                 case .failed: fail(Problem.media); return
                 case .ended:
                     let actual = max(confirmed, decoder.now)
-                    if phase == .seeking || phase == .opening ||
-                       (length > 0 && actual + max(3, min(10, length * 0.02)) < length) {
-                        fail(Problem.media, early: true)
-                    } else {
-                        confirmed = actual
-                        advance()
-                    }
+                    if phase == .seeking { break } // Let the seek task settle the last press.
+                    if phase == .opening { fail(Problem.media, early: true) }
+                    else { finish(at: actual) }
                     return
                 case .playing, .paused:
                     if phase == .opening {
@@ -185,7 +202,7 @@ final class Player: Screen {
     }
 
     private func sample() {
-        guard phase == .playing, let decoder, decoder.now > 0,
+        guard phase == .playing, let decoder, !decoder.needsRestore, !wait.isAnimating, decoder.now > 0,
               decoder.status == .playing || decoder.status == .paused else { return }
         confirmed = decoder.now
     }
@@ -202,7 +219,8 @@ final class Player: Screen {
     }
 
     private func handle(_ input: UIPress.PressType) {
-        guard let decoder else { return }
+        guard let decoder, !suspended, !wait.isAnimating, !decoder.needsRestore,
+              decoder.status != .ended else { return }
         if phase == .seeking, let current = queuedTarget ?? seekingTo {
             switch input {
             case .leftArrow, .rightArrow:
@@ -222,7 +240,9 @@ final class Player: Screen {
             }
             else {
                 sample()
-                if paused { decoder.play() } else { decoder.pause() }
+                if paused {
+                    guard resume(decoder) else { return }
+                } else { decoder.pause() }
                 apply(.heartbeat, epoch)
                 reveal()
             }
@@ -250,7 +270,7 @@ final class Player: Screen {
             hud.preview(nil)
         }
         hiding?.cancel()
-        let goal = min(max(0, length-0.1), max(0, (tentative ?? confirmed) + delta))
+        let goal = clamp((tentative ?? confirmed) + delta)
         tentative = goal
         hud.isHidden = false
         update()
@@ -264,7 +284,10 @@ final class Player: Screen {
     }
 
     private func clamp(_ position: Double) -> Double {
-        min(max(0, length - 0.25), max(position, 0))
+        let measured = decoder?.duration ?? 0
+        let end = measured > 0 ? min(length, measured) : length
+        // Leave the last second playable. A seek may still land on the final frame.
+        return min(max(0, position), max(0, end - min(1, end / 2)))
     }
 
     private func jump(_ position: Double) {
@@ -301,7 +324,7 @@ final class Player: Screen {
                 queuedTarget = nil
                 seekingTo = nil
                 if pausedAtPreview || suspended { decoder.pause() }
-                else if decoder.status == .paused { decoder.play() }
+                else if decoder.status == .paused, !resume(decoder) { return }
                 apply(.landed, ticket)
                 reveal()
                 return
@@ -379,6 +402,12 @@ final class Player: Screen {
     func suspend() {
         guard !suspended, phase != .closed else { return }
         suspended = true
+        if phase == .previewing {
+            apply(.cancel, epoch)
+            tentative = nil
+            pictureTask?.cancel()
+        }
+        if phase == .seeking { pausedAtPreview = true }
         sample()
         decoder?.pause()
         if phase == .playing {
@@ -398,7 +427,7 @@ final class Player: Screen {
                 apply(.cancel, epoch)
                 tentative = nil
                 pictureTask?.cancel()
-                if !pausedAtPreview { decoder?.play() }
+                if !pausedAtPreview, let decoder, !resume(decoder) { return }
             }
             reveal()
         case .player:
@@ -437,6 +466,21 @@ final class Player: Screen {
         retry.name(resumeAt > 0 ? "Retry from " + TimeText.clock(resumeAt) : "Try again", "arrow.clockwise")
         for v in [errorTitle, explanation, retry, leave] { v.isHidden = false }
         focus(retry)
+    }
+
+    private func resume(_ decoder: Decoder) -> Bool {
+        if decoder.resume() { return true }
+        finish(at: max(confirmed, decoder.now))
+        return false
+    }
+
+    private func finish(at actual: Double) {
+        guard length <= 0 || actual + max(3, min(10, length * 0.02)) >= length else {
+            fail(Problem.media, early: true)
+            return
+        }
+        confirmed = actual
+        advance()
     }
 
     private func advance() {

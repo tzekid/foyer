@@ -24,9 +24,9 @@ This checks theorem dependencies, regenerates and compares both files, passes ev
 
 ## What still needs to run
 
-The [simulator journey](../Journeys/Viewing.swift) exercises login, playback, preview cancellation, a committed seek, Back, process restart and resume. It expects a fresh, silenced 1080p tvOS 26.4 simulator with English controls and a disposable Jellyfin at `http://127.0.0.1:18886`. Enable Quick Connect and create a local test user called `Movie Night` with an empty password, no admin permissions, and a visible film library. Bind the server to loopback only. Its first alphabetical film must be an unplayed, directly playable video about ten minutes long with a known duration. The development run used a silent copy of *Big Buck Bunny*. This test changes that user’s watch history. Never use a personal profile.
+The [simulator journey](../Journeys/Viewing.swift) exercises login, playback, preview cancellation, a committed seek, Back, process restart, resume and a trip through the Apple TV Home Screen. It expects a fresh, silenced 1080p tvOS 26.4 simulator with English controls and a disposable Jellyfin at `http://127.0.0.1:18886`. Enable Quick Connect and create a local test user called `Movie Night` with an empty password, no admin permissions, and a visible film library. Bind the server to loopback only. Its first alphabetical film must be an unplayed, directly playable video about ten minutes long with a known duration. The development run used a silent copy of *Big Buck Bunny*. This test changes that user’s watch history. Never use a personal profile.
 
-Open the Foyer scheme and run the journey in Xcode’s Test navigator. Inspect the screenshots and verify the server’s resume time near one minute. The TV simulator mutes video in Foyer. Simulator system sounds are independent.
+Open the Foyer scheme and run the journey in Xcode’s Test navigator. Inspect the screenshots. Returning from Home should show a paused frame. After Play and one more skip, verify the server’s resume time a little past one minute. The TV simulator mutes video in Foyer. Simulator system sounds are independent.
 
 The checked-in Xcode project is generated from [project.yml](../project.yml) with [XcodeGen](https://github.com/yonaskolb/XcodeGen). Only regenerate it when the source layout or settings change.
 

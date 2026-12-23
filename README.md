@@ -4,7 +4,7 @@ Find a film on your Jellyfin server, preview a scene and get back to the exact p
 
 ![Foyer on Apple TV showing four films in Continue watching and the time left in Charge](Docs/Watch.jpg)
 
-**Source preview for tvOS 26.** You need a Mac with Xcode and access to a Jellyfin server. You can try Foyer in a simulator. There is no App Store download.
+**Source preview for tvOS 26.** To try Foyer in the simulator, you need an Apple silicon Mac with Xcode and access to a Jellyfin server. There is no App Store download.
 
 ## Try it on your Mac
 

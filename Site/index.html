@@ -6,6 +6,16 @@
   <title>Foyer · Jellyfin on Apple TV</title>
   <meta name="description" content="Browse your Jellyfin library, preview a scene and return to the same film on Apple TV. Build the tvOS preview on a Mac with Xcode.">
   <meta name="theme-color" content="#111113">
+  <link rel="canonical" href="https://foyer.plosca.ru/">
+  <meta property="og:title" content="Foyer · Jellyfin on Apple TV">
+  <meta property="og:description" content="Find an episode by name, preview a scene and pick up where you left off. Try the tvOS source preview with Xcode.">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://foyer.plosca.ru/">
+  <meta property="og:image" content="https://foyer.plosca.ru/Docs/Watch.jpg">
+  <meta property="og:image:width" content="1920">
+  <meta property="og:image:height" content="1080">
+  <meta property="og:image:alt" content="Foyer on Apple TV with four films in Continue watching.">
+  <meta name="twitter:card" content="summary_large_image">
   <link rel="icon" href="light.svg" type="image/svg+xml">
   <link rel="stylesheet" href="foyer.css">
 </head>
@@ -36,11 +46,11 @@
     <section id="install">
       <h2>Try Foyer</h2>
       <div>
-        <p>This is a source preview for tvOS 26. You’ll need a Mac with Xcode and access to a Jellyfin server. There’s no App Store download.</p>
+        <p>This is a source preview for tvOS 26. To try it in the simulator, you’ll need an Apple silicon Mac with Xcode and access to a Jellyfin server. There’s no App Store download.</p>
         <ol>
           <li><a href="https://github.com/tzekid/foyer/archive/refs/heads/master.zip">Download the source ZIP</a>, unzip it and open <code>Foyer.xcodeproj</code>.</li>
           <li>Choose <strong>Foyer</strong> and an Apple TV simulator, then press Run. For a real TV, <a href="https://github.com/tzekid/foyer/blob/master/Docs/Setup.md#on-an-apple-tv">follow the signing and pairing guide</a>.</li>
-          <li>Enter the server address. Use <strong>Quick Connect</strong> from a signed-in Jellyfin app or enter your username and password.</li>
+          <li>Enter your Jellyfin address, for example <code>192.168.1.10:8096</code> at home. Use <strong>Quick Connect</strong> from a signed-in Jellyfin app or enter your username and password.</li>
         </ol>
         <p>Some formats and slow connections require server conversion, which this preview doesn’t request. Check the <a href="https://github.com/tzekid/foyer#before-switching">current limits</a> before replacing an older version.</p>
       </div>

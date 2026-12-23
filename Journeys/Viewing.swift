@@ -121,6 +121,17 @@ final class Viewing: XCTestCase {
         remote.press(.select)
         XCTAssertTrue(minutes.waitForExistence(timeout: 15), app.debugDescription)
         shot("Resumed")
+        remote.press(.home)
+        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 5) || app.state == .runningBackgroundSuspended)
+        app.activate()
+        let paused = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Paused'")).firstMatch
+        XCTAssertTrue(paused.waitForExistence(timeout: 12), app.debugDescription)
+        shot("Back from Home")
+        remote.press(.playPause)
+        remote.press(.right)
+        let later = app.staticTexts.matching(NSPredicate(format: "label MATCHES '1:[1-3][0-9]'")).firstMatch
+        XCTAssertTrue(later.waitForExistence(timeout: 12), app.debugDescription)
+        shot("Playing after Home")
         remote.press(.menu)
         remote.press(.menu)
         expect(app.buttons["play"], "Returned after resume")

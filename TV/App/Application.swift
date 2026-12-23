@@ -186,16 +186,14 @@ final class Television: UIResponder, UIWindowSceneDelegate {
         }
     }
 
-    func sceneWillEnterForeground(_ scene: UIScene) {
-        let stack = window?.rootViewController as? UINavigationController
-        (stack?.presentedViewController as? Player)?.returned()
+    private var player: Player? {
+        let nav = window?.rootViewController as? UINavigationController
+        return (nav?.presentedViewController as? Player) ??
+            (nav?.topViewController?.presentedViewController as? Player)
     }
 
-    func sceneDidEnterBackground(_ scene: UIScene) {
-        let nav = window?.rootViewController as? UINavigationController
-        (nav?.presentedViewController as? Player)?.suspend()
-        (nav?.topViewController?.presentedViewController as? Player)?.suspend()
-    }
+    func sceneDidBecomeActive(_ scene: UIScene) { player?.returned() }
+    func sceneDidEnterBackground(_ scene: UIScene) { player?.suspend() }
 }
 
 final class WaitScreen: Screen {
