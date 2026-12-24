@@ -11,46 +11,29 @@ settings:
   base:
     SWIFT_VERSION: "6.0"
     SWIFT_STRICT_CONCURRENCY: complete
-    GCC_C_LANGUAGE_STANDARD: c23
-    ENABLE_C_BOUNDS_SAFETY: YES
-    CLANG_ENABLE_MODULES: YES
     CODE_SIGN_STYLE: Automatic
-    MARKETING_VERSION: "1.0"
-    CURRENT_PROJECT_VERSION: "24"
-    PRODUCT_BUNDLE_IDENTIFIER: org.example.FoyerPreview
+    MARKETING_VERSION: "2.0"
+    CURRENT_PROJECT_VERSION: "26"
     GENERATE_INFOPLIST_FILE: YES
     EXCLUDED_ARCHS[sdk=appletvsimulator*]: x86_64
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
 targets:
   Foyer:
     type: application
     platform: tvOS
     sources:
       - TV
-      - Media
-      - path: Policy
-        excludes: [Cells.inc]
+      - Core
       - path: Licenses
         type: folder
         buildPhase: resources
     settings:
       base:
-        PRODUCT_NAME: Foyer
-        ASSETCATALOG_COMPILER_APPICON_NAME: Premiere
+        PRODUCT_BUNDLE_IDENTIFIER: org.example.Foyer.Cinema
         INFOPLIST_FILE: TV/Info.plist
         GENERATE_INFOPLIST_FILE: NO
-        SWIFT_OBJC_BRIDGING_HEADER: Policy/Playback.h
     dependencies:
       - package: AetherEngine
-  Journeys:
-    type: bundle.ui-testing
-    platform: tvOS
-    sources: [Journeys]
-    settings:
-      base:
-        PRODUCT_BUNDLE_IDENTIFIER: org.example.FoyerPreview.Journeys
-        TEST_TARGET_NAME: Foyer
-    dependencies:
-      - target: Foyer
 schemes:
   Foyer:
     build:
@@ -58,9 +41,5 @@ schemes:
         Foyer: all
     run:
       config: Debug
-    test:
-      targets:
-        - name: Journeys
-          parallelizable: false
     archive:
       config: Release

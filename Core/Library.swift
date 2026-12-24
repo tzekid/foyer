@@ -1,0 +1,215 @@
+import Foundation
+
+struct ProgressMark: Decodable, Equatable, Sendable {
+    let PlaybackPositionTicks: Int64?
+    let Played: Bool?
+    let IsFavorite: Bool?
+    let LastPlayedDate: String?
+    let PlayCount: Int?
+
+    var ticks: Int64 { max(0, PlaybackPositionTicks ?? 0) }
+    var seen: Bool { Played == true }
+}
+
+struct Artwork: Hashable, Sendable {
+    let id: String
+    let type: String
+    let tag: String
+    var index: Int = 0
+
+    init?(_ id: String?, _ type: String, _ tag: String?, index: Int = 0) {
+        guard let id, id.isServiceID, let tag, !tag.isEmpty else { return nil }
+        self.id = id
+        self.type = type
+        self.tag = tag
+        self.index = index
+    }
+}
+
+struct Credit: Decodable, Sendable {
+    let Id: String?
+    let Name: String
+    let `Type`: String?
+    let Role: String?
+    let PrimaryImageTag: String?
+    var portrait: Artwork? { Artwork(Id, "Primary", PrimaryImageTag) }
+    var actor: Bool { Type == "Actor" || Type == "GuestStar" }
+}
+
+struct Track: Decodable, Sendable {
+    let Index: Int?
+    let `Type`: String?
+    let DisplayTitle: String?
+    let Language: String?
+    let IsDefault: Bool?
+    let IsForced: Bool?
+    let IsExternal: Bool?
+    let Codec: String?
+    let Width: Int?
+    let Height: Int?
+}
+
+struct Media: Decodable, Sendable {
+    let Id: String?
+    let ETag: String?
+    let Size: Int64?
+    let RunTimeTicks: Int64?
+    let Container: String?
+    let IsRemote: Bool?
+    let SupportsDirectPlay: Bool?
+    let MediaStreams: [Track]?
+}
+
+struct Title: Decodable, Identifiable, Sendable {
+    let Id: String
+    let Name: String
+    let `Type`: String
+    let Overview: String?
+    let ProductionYear: Int?
+    let Genres: [String]?
+    let OfficialRating: String?
+    let CommunityRating: Double?
+    let ProviderIds: [String:String]?
+    let RunTimeTicks: Int64?
+    let ParentIndexNumber: Int?
+    let IndexNumber: Int?
+    let SeriesName: String?
+    let SeriesId: String?
+    let UserData: ProgressMark?
+    let ImageTags: [String:String]?
+    let BackdropImageTags: [String]?
+    let ParentBackdropItemId: String?
+    let ParentBackdropImageTags: [String]?
+    let SeriesPrimaryImageTag: String?
+    let People: [Credit]?
+    let MediaSources: [Media]?
+    let MediaStreams: [Track]?
+    let ChildCount: Int?
+
+    var id: String { Id }
+    var episode: Bool { Type == "Episode" }
+    var series: Bool { Type == "Series" }
+    var showID: String { episode ? SeriesId ?? id : id }
+    var play: Bool { episode || Type == "Movie" }
+    var headline: String { episode ? (SeriesName ?? Name) : Name }
+    var number: String {
+        guard episode, let ep = IndexNumber else { return "" }
+        return (ParentIndexNumber.map { "S\($0) " } ?? "") + "E\(ep)"
+    }
+    var descriptionLine: String {
+        guard let overview = Overview else { return "" }
+        return overview.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    }
+    var duration: Int64 { max(0, RunTimeTicks ?? 0) }
+    var start: Int64 {
+        guard let ticks = UserData?.ticks, ticks > 0, duration == 0 || ticks < duration else { return 0 }
+        return ticks
+    }
+    var remaining: Int64 { max(0, duration - start) }
+    var fraction: Double { duration > 0 ? min(1, Double(start) / Double(duration)) : 0 }
+    var primary: Artwork? { Artwork(id, "Primary", ImageTags?["Primary"]) }
+    var landscape: Artwork? {
+        Artwork(id, "Backdrop", BackdropImageTags?.first)
+            ?? (episode ? primary : nil)
+            ?? Artwork(ParentBackdropItemId, "Backdrop", ParentBackdropImageTags?.first)
+            ?? Artwork(id, "Thumb", ImageTags?["Thumb"])
+    }
+    var poster: Artwork? { Artwork(SeriesId, "Primary", SeriesPrimaryImageTag) ?? primary }
+    var cast: [Credit] { (People ?? []).filter(\.actor) }
+    var director: String? { People?.first { $0.Type == "Director" }?.Name }
+    var parts: [String] {
+        let year = ProductionYear.map(String.init)
+        let length = duration > 0 ? FilmTime.length(duration) : nil
+        let first = episode ? number : Genres?.first
+        return [first, year, length, OfficialRating].compactMap { $0 }.filter { !$0.isEmpty }
+    }
+    var line: String { parts.joined(separator: "   ") }
+}
+
+enum FilmTime {
+    static let unit: Int64 = 10_000_000
+
+    static func stamp(_ ticks: Int64) -> String {
+        let seconds = max(0, ticks) / unit
+        if seconds < 3600 { return String(format: "%lld:%02lld", seconds / 60, seconds % 60) }
+        return String(format: "%lld:%02lld:%02lld", seconds / 3600, seconds / 60 % 60, seconds % 60)
+    }
+
+    static func length(_ ticks: Int64) -> String {
+        let minutes = (max(0, ticks) / unit + 59) / 60
+        return minutes >= 60 ? "\(minutes / 60) hr \(minutes % 60) min" : "\(minutes) min"
+    }
+
+    static func ends(_ ticks: Int64) -> String {
+        guard ticks > 0, ticks < 7 * 86400 * unit else { return "" }
+        return Date(timeIntervalSinceNow: Double(ticks) / Double(unit)).formatted(date: .omitted, time: .shortened)
+    }
+}
+
+struct Shelf: Decodable, Sendable {
+    let Items: [Title]
+    let TotalRecordCount: Int?
+}
+
+struct Tonight: Sendable {
+    let resume: [Title]
+    let next: [Title]
+    let recent: [Title]
+
+    var picks: [Title] {
+        var seen = Set<String>()
+        return (resume + next + recent).filter { seen.insert($0.showID).inserted }
+    }
+    func reason(for item: Title) -> String {
+        if item.start > 0 { return item.episode ? "Continue  ·  \(item.number)  \(item.Name)" : "Continue watching" }
+        if item.episode { return "Up next  ·  \(item.number)  \(item.Name)" }
+        return item.UserData?.seen == true ? "Watch again" : "Recently added"
+    }
+}
+
+struct Library: Sendable {
+    let account: Account
+    let connection: Transport
+    var userID: String { account.viewer.Id }
+
+    func verify() async throws {
+        let info: PublicInfo = try await Transport(server: account.server).get("System/Info/Public")
+        guard info.Id == account.serverID else { throw Failure.identity }
+        let viewer: Viewer = try await connection.get("Users/Me")
+        guard viewer.Id == userID else { throw Failure.identity }
+    }
+
+    func signOut() async {
+        try? await connection.act("Sessions/Logout")
+        connection.close()
+    }
+
+    func image(_ artwork: Artwork, width: Int) async throws -> Data {
+        try await connection.image("Items/\(artwork.id)/Images/\(artwork.type)/\(artwork.index)",
+                                   ["maxWidth": String(width), "tag": artwork.tag, "quality": "90"])
+    }
+
+    func title(_ id: String) async throws -> Title {
+        let item: Title = try await connection.get("Items/\(try id.validID())", ["userId":userID])
+        guard item.id == id else { throw Failure.invalid }
+        return item
+    }
+
+    func home() async throws -> Tonight {
+        let fields = "Overview,People,Genres,PrimaryImageAspectRatio"
+        let query = ["userId":userID, "fields":fields, "limit":"15", "enableUserData":"true", "enableImages":"true"]
+        async let resume: Shelf = connection.get("UserItems/Resume", query.merging(["mediaTypes":"Video", "includeItemTypes":"Movie,Episode"]) { $1 })
+        async let next: Shelf = connection.get("Shows/NextUp", query)
+        async let recent: [Title] = connection.get("Items/Latest", query.merging(["includeItemTypes":"Movie,Series"]) { $1 })
+        let list = try await Tonight(resume: resume.Items, next: next.Items, recent: recent)
+        return list
+    }
+}
+
+extension Library {
+    func favorite(_ item: Title, value: Bool) async throws -> Title {
+        try await connection.act("UserFavoriteItems/\(try item.id.validID())",
+                                 method: value ? "POST" : "DELETE", query: ["userId":userID])
+        return try await title(item.id)
+    }
+}

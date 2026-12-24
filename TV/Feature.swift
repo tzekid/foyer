@@ -1,0 +1,195 @@
+import UIKit
+
+@MainActor
+final class Feature: Screen {
+    var item: Title
+    let library: Library
+    let gallery: Gallery
+    private var favoriteJob: Task<Void, Never>?
+    private let actions = Plane()
+    private let actors = Plane()
+    private var people: [Control] = []
+    private var shelf: Plane?
+    private var selection: Command?
+
+    init(_ item: Title, library: Library, gallery: Gallery) {
+        self.item = item
+        self.library = library
+        self.gallery = gallery
+        super.init()
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        draw()
+    }
+
+    private func draw() {
+        resetStage()
+        stage.place(Tint.room(), 0, 0, 1920, 1080)
+        let ink = UIColor(red: 0.075, green: 0.103, blue: 0.117, alpha: 1)
+        if let backdrop = item.landscape {
+            let wash = stage.place(Picture(), 0, 0, 1920, 1080)
+            wash.display(backdrop, in: gallery, width: 1920)
+            stage.place(Tint([ink, ink.withAlphaComponent(0.94), ink.withAlphaComponent(0.26), .clear],
+                             at: [0, 0.24, 0.62, 0.85], from: CGPoint(x: 0, y: 0.52),
+                             to: CGPoint(x: 1, y: 0.52)), 0, 0, 1920, 1080)
+            stage.place(Tint([.clear, ink], at: [0.42, 0.93]), 0, 0, 1920, 1080)
+        } else if let poster = item.poster {
+            let art = stage.place(Picture(), 1240, 115, 516, 764)
+            art.round(14)
+            art.display(poster, in: gallery, width: 900)
+        }
+        let info = stage.place(Plane(), 80, 0, 1050, 800)
+        var y: CGFloat = 0
+        if item.episode {
+            info.line(item.headline + "   " + item.number, 0, 0, 945, 48, 34, weight: .semibold)
+            y = 55
+        }
+        let name = info.fitted(item.Name, -2, y, 1010, item.Name.count > 23 ? 92 : 108, weight: .bold, title: true)
+        y = name.frame.maxY + 10
+        var line = item.line
+        let ends = FilmTime.ends(item.remaining)
+        if !ends.isEmpty { line += "    Ends " + ends }
+        if !line.isEmpty {
+            info.line(line, 0, y, 1020, 46, 31, weight: .medium)
+            y += 51
+        }
+        let facts = specifications()
+        if !facts.isEmpty {
+            info.line(facts, 0, y, 1080, 42, 30, color: Ink.muted)
+            y += 54
+        }
+        if !item.descriptionLine.isEmpty {
+            let plot = info.fitted(item.descriptionLine, 0, y + 15, 905, 34, lines: 4)
+            y = plot.frame.maxY + 15
+        }
+        let starring = item.cast.prefix(3).map(\.Name).joined(separator: ", ")
+        var by = item.director.map { "Directed by \($0). " } ?? ""
+        if !starring.isEmpty { by += "With \(starring)." }
+        if !by.isEmpty {
+            let names = info.fitted(by, 0, y, 950, 30, lines: 2, color: Ink.muted)
+            y = names.frame.maxY
+        }
+        info.frame.origin.y = max(80, 716 - y)
+        stage.place(actions, 80, max(750, info.frame.origin.y + y + 33), 1700, 76)
+        actions.subviews.forEach { $0.removeFromSuperview() }
+        var x: CGFloat = 0
+        @discardableResult
+        func add(_ text: String, _ id: String, action: @escaping (Feature) -> Void) -> Command {
+            let option = Command(text, id, .pill, size: 31) { [weak self] in if let self { action(self) } }
+            actions.place(option, x, 0, option.idealWidth, 71)
+            x += option.idealWidth + 18
+            return option
+        }
+        let cast = item.cast.filter { $0.Id?.isServiceID == true }
+        if !cast.isEmpty {
+            buildStrip(cast)
+            add("Cast & crew", "Cast") { page in page.focus(page.people.first) }
+        }
+        selection = add(item.UserData?.IsFavorite == true ? "♥  In favorites" : "♡  Favorite", "Favorite") { $0.toggleFavorite() }
+        add("Back", "Back") { _ = $0.back() }
+        preferred = actions.subviews.first
+    }
+
+    private func specifications() -> String {
+        let streams = item.MediaStreams ?? item.MediaSources?.first?.MediaStreams ?? []
+        let video = streams.first(where: { $0.Type == "Video" })
+        let quality = video?.Width.map { $0 >= 3600 ? "4K" : ($0 >= 1200 ? "HD" : "SD") }
+        let voice = streams.first(where: { $0.Type == "Audio" && $0.IsDefault == true }) ?? streams.first(where: { $0.Type == "Audio" })
+        let language = voice?.Language.map { Locale.current.localizedString(forLanguageCode: $0) ?? $0.uppercased() }
+        let captions = streams.contains { $0.Type == "Subtitle" } ? "Subtitles" : nil
+        let rating = item.CommunityRating.map { String(format: "%.1f/10", $0) }
+        return [quality, language, captions, rating].compactMap { $0 }.joined(separator: "    ")
+    }
+
+    private func toggleFavorite() {
+        guard favoriteJob == nil else { return }
+        let value = item.UserData?.IsFavorite != true
+        favoriteJob = Task { [weak self, library, item] in
+            defer { self?.favoriteJob = nil }
+            do {
+                let fresh = try await library.favorite(item, value: value)
+                guard let self, !Task.isCancelled else { return }
+                self.item = fresh
+                let text = fresh.UserData?.IsFavorite == true ? "♥  In favorites" : "♡  Favorite"
+                selection?.name.text = text
+                selection?.accessibilityLabel = text
+            } catch { self?.alert(error) }
+        }
+    }
+
+    private func buildStrip(_ credits: [Credit]) {
+        let rail = stage.place(Plane(), 78, 938, 1764, 278)
+        shelf = rail
+        rail.line("Cast", 2, 0, 440, 53, 34, weight: .semibold)
+        rail.clipsToBounds = true
+        rail.place(actors, 0, 62, CGFloat(credits.count) * 461, 209)
+        actors.subviews.forEach { $0.removeFromSuperview() }
+        people = credits.enumerated().map { index, credit in
+            let key = Portrait(credit, gallery: gallery)
+            key.entered = { [weak self] in self?.position(index: index) }
+            key.activate = { [weak self] in self?.inspect(credit) }
+            actors.place(key, CGFloat(index) * 461, 0, 443, 205)
+            return key
+        }
+    }
+
+    private func position(index: Int?) {
+        guard let shelf else { return }
+        let x = index.map { max(0, min(actors.bounds.width - 1776, CGFloat(max(0, $0 - 1)) * 461)) } ?? 0
+        let y: CGFloat = index == nil ? 938 : 708
+        UIView.animate(withDuration: UIAccessibility.isReduceMotionEnabled ? 0 : 0.2, delay: 0,
+                       options: [.allowUserInteraction, .beginFromCurrentState]) {
+            shelf.frame.origin.y = y
+            self.actors.frame.origin.x = -x
+            self.actions.frame.origin.y = y - 164
+            for child in self.stage.subviews where child !== shelf && child !== self.actions && child is Plane && !(child is Tint) {
+                child.transform = CGAffineTransform(translationX: 0, y: y - 938)
+            }
+        }
+    }
+
+    override func didUpdateFocus(in context: UIFocusUpdateContext, with coordinator: UIFocusAnimationCoordinator) {
+        super.didUpdateFocus(in: context, with: coordinator)
+        if let view = context.nextFocusedView, view.isDescendant(of: actions) { position(index: nil) }
+    }
+
+    private func inspect(_ person: Credit) {
+        show(Profile(person, source: item, library: library, gallery: gallery))
+    }
+}
+
+final class Portrait: Control {
+    let person: Credit
+
+    init(_ person: Credit, gallery: Gallery) {
+        self.person = person
+        super.init("cast." + (person.Id ?? person.Name), label: person.Name)
+        accessibilityValue = person.Role
+        backgroundColor = UIColor(white: 1, alpha: 0.09)
+        round(14)
+        clipsToBounds = true
+        let snap = place(Picture(), 12, 12, 137, 181)
+        snap.round(9)
+        snap.display(person.portrait, in: gallery, width: 320)
+        line(person.Name, 166, 25, 268, 87, 32, weight: .bold, lines: 2)
+        line(person.Role ?? "", 166, 110, 266, 72, 28, color: Ink.muted, lines: 2)
+        paint()
+    }
+
+    override func paint() {
+        layer.borderWidth = isFocused ? 5 : 0
+        layer.borderColor = Ink.chalk.cgColor
+    }
+}
+
+extension Screen {
+    func alert(_ error: Error) {
+        guard navigation?.topViewController === self else { return }
+        if (error as? Failure) == .expired { navigation?.expired(); return }
+        let dialog = UIAlertController(title: "Couldn’t finish", message: Failure.message(error), preferredStyle: .alert)
+        dialog.addAction(UIAlertAction(title: "OK", style: .cancel))
+        present(dialog, animated: true)
+    }
+}
