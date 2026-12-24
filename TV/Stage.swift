@@ -202,8 +202,9 @@ class Screen: UIViewController {
 
     func focus(_ target: UIView?) {
         preferred = target
-        guard let target, view.window != nil, let system = UIFocusSystem.focusSystem(for: self) else { return }
-        system.requestFocusUpdate(to: target)
+        guard target != nil, view.window != nil, let system = UIFocusSystem.focusSystem(for: self) else { return }
+        // Request from the common ancestor. A sibling cannot move the currently focused actor.
+        system.requestFocusUpdate(to: self)
         system.updateFocusIfNeeded()
     }
 

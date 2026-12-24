@@ -57,6 +57,9 @@ struct Media: Decodable, Sendable {
     let Container: String?
     let IsRemote: Bool?
     let SupportsDirectPlay: Bool?
+    let RequiresOpening: Bool?
+    let DefaultAudioStreamIndex: Int?
+    let DefaultSubtitleStreamIndex: Int?
     let MediaStreams: [Track]?
 }
 

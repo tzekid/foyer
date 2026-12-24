@@ -76,7 +76,7 @@ final class Home: Screen {
         cards = list.enumerated().map { number, title in
             let card = WatchCard(title, reason: data.reason(for: title), gallery: gallery)
             card.entered = { [weak self] in self?.move(number) }
-            card.activate = { [weak self] in self?.open(title) }
+            card.activate = { [weak self] in self?.activate(title) }
             shelf.addSubview(card)
             return card
         }
@@ -138,6 +138,9 @@ final class Home: Screen {
             x += key.idealWidth + 4
         }
         add(title.play ? (title.episode ? "About the episode" : "About the film") : "About the series", id: "About") { $0.open(title) }
+        if title.start > 0 {
+            add("Start over", id: "Start over") { $0.activate(title, restart: true) }
+        }
         add("Refresh", id: "Refresh") { $0.refresh() }
     }
 
@@ -152,6 +155,19 @@ final class Home: Screen {
             toActions.preferredFocusEnvironments = view.isDescendant(of: details) ? current : []
             toSections.preferredFocusEnvironments = view === startButton ? current : []
         }
+    }
+
+    override func playPause() -> Bool {
+        guard cards.indices.contains(index), cards[index].isFocused else { return false }
+        activate(cards[index].item)
+        return true
+    }
+
+    private func activate(_ item: Title, restart: Bool = false) {
+        guard item.play else { open(item); return }
+        let player = Player(item, at: restart ? 0 : item.start, library: library, gallery: gallery)
+        player.onReturn = { [weak self] in self?.refresh() }
+        show(player)
     }
 
     private func open(_ item: Title) {

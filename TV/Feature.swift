@@ -82,14 +82,38 @@ final class Feature: Screen {
             x += option.idealWidth + 18
             return option
         }
+        if item.play {
+            let play = item.start > 0 ? "▶  Resume " + FilmTime.stamp(item.start) : "▶  Play"
+            add(play, "Play") { $0.play() }
+        }
         let cast = item.cast.filter { $0.Id?.isServiceID == true }
         if !cast.isEmpty {
             buildStrip(cast)
-            add("Cast & crew", "Cast") { page in page.focus(page.people.first) }
+            add("Cast", "Cast") { page in page.focus(page.people.first) }
         }
         selection = add(item.UserData?.IsFavorite == true ? "♥  In favorites" : "♡  Favorite", "Favorite") { $0.toggleFavorite() }
         add("Back", "Back") { _ = $0.back() }
         preferred = actions.subviews.first
+    }
+
+    override func playPause() -> Bool {
+        guard item.play else { return false }
+        play()
+        return true
+    }
+
+    private func play() {
+        let player = Player(item, at: item.start, library: library, gallery: gallery)
+        player.onReturn = { [weak self] in
+            guard let self else { return }
+            job = Task { [weak self, library, item] in
+                guard let fresh = try? await library.title(item.id), let self else { return }
+                self.item = fresh
+                draw()
+                focus(actions.subviews.first)
+            }
+        }
+        show(player)
     }
 
     private func specifications() -> String {
