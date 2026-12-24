@@ -105,7 +105,7 @@ final class Feature: Screen {
     }
 
     private func play() {
-        let player = Player(item, at: item.start, library: library, gallery: gallery)
+        let player = Player(item, at: nil, library: library, gallery: gallery)
         player.onReturn = { [weak self] in
             guard let self else { return }
             job = Task { [weak self, library, item] in

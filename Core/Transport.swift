@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 /// A request never carries a viewer’s credentials to another address.
 private final class Boundary: NSObject, URLSessionDataDelegate, Sendable {
@@ -30,10 +31,42 @@ final class Transport: Sendable {
         session = URLSession(configuration: options, delegate: Boundary(), delegateQueue: nil)
     }
 
+    // URLSession traps if asked for another task after invalidation. Close admission
+    // and cancel the outstanding requests first. Only the last owner invalidates it.
+    private typealias Transfer = Task<(Data,URLResponse),Error>
+    private let requests = Mutex<[UUID:Transfer]?>([:])
+
     deinit { session.invalidateAndCancel() }
-    func close() { session.invalidateAndCancel() }
+
+    func close() {
+        let pending = requests.withLock { active in
+            defer { active = nil }
+            return active
+        }
+        pending?.values.forEach { $0.cancel() }
+    }
+
+    private func transfer(_ request: URLRequest) async throws -> (Data,URLResponse) {
+        let id = UUID()
+        let transfer: Transfer = try requests.withLock { active in
+            guard active != nil else { throw CancellationError() }
+            let work = Transfer { [session] in
+                try Task.checkCancellation()
+                return try await session.data(for:request)
+            }
+            active?[id] = work
+            return work
+        }
+        defer { requests.withLock { $0?[id] = nil } }
+        let result = try await withTaskCancellationHandler {
+            try await transfer.value
+        } onCancel: { transfer.cancel() }
+        guard !transfer.isCancelled else { throw CancellationError() }
+        return result
+    }
 
     func request(_ path: String, query: [String:String] = [:]) throws -> URLRequest {
+        guard requests.withLock({ $0 != nil }) else { throw CancellationError() }
         #if os(tvOS)
         let label = "Apple TV"
         #elseif os(macOS)
@@ -51,13 +84,16 @@ final class Transport: Sendable {
     private func send(_ path: String, query: [String:String] = [:],
                       method: String = "GET", data: Data? = nil, accept: String = "application/json") async throws -> Data {
         var r = try request(path, query: query)
+        if path.hasPrefix("Sessions/Playing") || path.hasPrefix("UserItems/") || path == "Users/Me" || path == "System/Info/Public" {
+            r.timeoutInterval = 5
+        }
         r.httpMethod = method
         r.httpBody = data
         r.setValue(accept, forHTTPHeaderField: "Accept")
         if data != nil { r.setValue("application/json", forHTTPHeaderField: "Content-Type") }
         do {
             try Task.checkCancellation()
-            let (body, response) = try await session.data(for: r)
+            let (body, response) = try await transfer(r)
             try Task.checkCancellation()
             guard let http = response as? HTTPURLResponse else { throw Failure.invalid }
             switch http.statusCode {

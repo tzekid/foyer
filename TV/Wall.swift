@@ -236,7 +236,7 @@ final class Wall: LibraryPage, UICollectionViewDataSource, UICollectionViewDeleg
         guard filters == nil, let selected, selected.play, grid.indexPathsForVisibleItems.contains(where: {
             $0.item == position && grid.cellForItem(at: $0)?.isFocused == true
         }) else { return false }
-        let player = Player(selected, at: selected.start, library: library, gallery: gallery)
+        let player = Player(selected, at: nil, library: library, gallery: gallery)
         player.onReturn = { [weak self] in
             Task { [weak self] in
                 guard let self, let fresh = try? await library.title(selected.id) else { return }

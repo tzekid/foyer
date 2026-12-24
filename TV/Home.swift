@@ -26,7 +26,8 @@ final class Home: LibraryPage {
             } catch {
                 guard !Task.isCancelled, let self else { return }
                 if (error as? Failure) == .expired { navigation?.expired(); return }
-                status("Can’t open Watch", detail: Failure.message(error))
+                if feed == nil { status("Can’t open Watch", detail: Failure.message(error)) }
+                else if current { alert(error) }
             }
         }
     }
@@ -137,7 +138,7 @@ final class Home: LibraryPage {
 
     private func activate(_ item: Title, restart: Bool = false) {
         guard item.play else { open(item); return }
-        let player = Player(item, at: restart ? 0 : item.start, library: library, gallery: gallery)
+        let player = Player(item, at: restart ? 0 : nil, library: library, gallery: gallery)
         player.onReturn = { [weak self] in self?.refresh() }
         show(player)
     }
@@ -156,7 +157,7 @@ final class Home: LibraryPage {
             } catch {
                 guard !Task.isCancelled else { return }
                 if (error as? Failure) == .expired { navigation?.expired(); return }
-                status("Couldn’t open this title", detail: Failure.message(error))
+                if current { alert(error) }
             }
         }
     }

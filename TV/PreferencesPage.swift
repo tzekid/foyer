@@ -100,10 +100,10 @@ final class PreferencesPage: LibraryPage {
     }
 
     private func refresh() {
-        let name = Preferences.name(value.captions, default:"Off")
+        let name = value.captions == "server" ? "Jellyfin" : Preferences.name(value.captions, default:"Off")
         let labels: [Part:String] = [
             .captions:name + ", " + value.size.rawValue.lowercased(),
-            .audio:Preferences.name(value.audio, default:"Original"),
+            .audio:Preferences.name(value.audio, default:"Jellyfin"),
             .movement:value.reducedMotion || UIAccessibility.isReduceMotionEnabled ? "Reduced" : "Standard",
             .viewer:library.account.viewer.Name, .server:library.account.name, .about:version
         ]
@@ -172,12 +172,12 @@ final class PreferencesPage: LibraryPage {
             image.round(14)
             preview.text = "We made it just in time."
             detail.place(preview, 21, 221, 674, 181)
-            row("Language when available", \.captions, [("Off","")] + languages, at:452)
+            row("Language when available", \.captions, [("Jellyfin","server"),("Off","")] + languages, at:452)
             row("Text size", \.size, Preferences.CaptionSize.allCases.map { ($0.rawValue,$0) }, at:592)
             row("Background", \.shade, [("Dark",true),("None",false)], at:732)
         case .audio:
-            detail.fitted("Choose the language to play first. If it’s missing, the film’s default track plays.",0,132,695,36,lines:4)
-            row("Preferred audio", \.audio, [("Original","")] + languages, at:349)
+            detail.fitted("Use the track remembered by Jellyfin, or choose a preferred language for this TV.",0,132,695,36,lines:4)
+            row("Preferred audio", \.audio, [("Jellyfin","")] + languages, at:349)
             detail.fitted("During playback, pause and choose Sound and subtitles to switch tracks for that title.",0,535,683,32,lines:5,color:Ink.muted)
         case .movement:
             detail.fitted("Reduce movement when browsing and opening titles. Foyer also follows Reduce Motion on your Apple TV.",0,132,699,36,lines:5)

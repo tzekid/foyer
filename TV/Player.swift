@@ -6,10 +6,11 @@ final class Player: Screen {
     private var mode = Mode.opening
     private let library: Library
     private let gallery: Gallery
-    private let item: Title
-    private let requested: Int64
+    private var item: Title
+    private let requested: Int64?
     private let overlay = Plane()
     private let subtitle = Captions()
+    private let graphic = PictureCaptions()
     private var projection: Projection?
     private var viewing: Viewing?
     private var timed: SceneCredits?
@@ -20,21 +21,28 @@ final class Player: Screen {
     private var report: Task<Void, Never>?
     private var seek: Task<Void, Never>?
     private var fade: Task<Void, Never>?
-    private var interrupt: Task<Void, Never>?
+    private var backgroundSave: Task<Void, Never>?
     private var target: Int64 = 0
     private var actual: Int64 = 0
     private var settled = false
     private var wasPlaying = false
     private var wasBare = false
-    private var pausedForInfo = false
+    private var away = false
+    private var disposed = false
+    private var interrupted: LocalPlace?
+    private var saving: LocalPlace?
+    private var whenInactive = false
+    private var pendingFailure: Failure?
+    private var attempt: Int64?
+    private var retryPaused = false
     private var closeAfterReport = false
     private var lastSave: ContinuousClock.Instant = .now
     private var lastPerson: String?
     var onReturn: (() -> Void)?
 
-    init(_ item: Title, at ticks: Int64, library: Library, gallery: Gallery) {
+    init(_ item: Title, at ticks: Int64?, library: Library, gallery: Gallery) {
         self.item = item
-        self.requested = max(0, ticks)
+        self.requested = ticks.map { max(0,$0) }
         self.library = library
         self.gallery = gallery
         super.init()
@@ -46,39 +54,132 @@ final class Player: Screen {
         super.viewDidLoad()
         view.backgroundColor = .black
         stage.backgroundColor = .black
+        stage.place(graphic, 0, 0, 1920, 1080)
+        graphic.isUserInteractionEnabled = false
         stage.place(subtitle, 140, 665, 1640, 289)
         subtitle.apply(Preferences.forViewer(library.account))
         stage.place(overlay, 0, 0, 1920, 1080)
         begin(at: requested)
     }
 
-    private func begin(at start: Int64) {
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        wake()
+    }
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        if isMovingFromParent || navigationController == nil { dispose() }
+    }
+
+    // Nothing should continue to play behind the Home screen or an interruption.
+    func pauseForInterruption() {
+        whenInactive = true
+        if let projection, projection.playing { pause() }
+        if settled && mode == .watching { controls() }
+    }
+
+    func suspend() {
+        guard !disposed, !away else { return }
+        away = true
+        pauseForInterruption()
+        if mode == .leaving { return }
+        if mode == .preview { controls() }
+        let wasBlocked = mode == .blocked
+        let reading = sample()
+        let note = remember()
+        interrupted = note ?? interrupted
+        cancelWork()
+        projection?.close()
+        projection = nil
+        guard !wasBlocked, let viewing, let reading, reading.landed else { return }
+        let task = BackgroundWindow()
+        backgroundSave = Task { [library] in
+            defer { task.end() }
+            let result = await viewing.record(reading,closing:true)
+            if case .saved = result { note?.clear(for:library.account) }
+        }
+    }
+
+    func wake() {
+        whenInactive = false
+        guard away, !disposed, navigation?.topViewController === self else { return }
+        away = false
+        if mode != .leaving { begin(at:attempt, paused:true) }
+    }
+
+    func dispose(revoked: Bool = false) {
+        guard !disposed else { return }
+        pause()
+        if !closeAfterReport { remember() }
+        if let viewing { Task { await viewing.abort(notify: !revoked) } }
+        shutdown()
+    }
+
+    private func shutdown() {
+        disposed = true
         cancelWork()
         projection?.close()
         projection = nil
         viewing = nil
+        overlay.subviews.forEach { $0.removeFromSuperview() }
+    }
+
+    @discardableResult
+    private func remember() -> LocalPlace? {
+        guard let viewing, settled, actual > 0 else { return nil }
+        let note = LocalPlace.hold(library.account,edition:viewing.source.edition,ticks:actual,baseline:viewing.known)
+        if let note { saving = note }
+        return note
+    }
+
+    private func saved() {
+        saving?.clear(for:library.account)
+        saving = nil
+        interrupted = nil
+    }
+
+    private func begin(at start: Int64?, paused: Bool = false) {
+        guard !disposed else { return }
+        cancelWork()
+        let previous = viewing
+        projection?.close()
+        projection = nil
+        viewing = nil
         settled = false
-        actual = start
+        closeAfterReport = false
+        attempt = start
+        retryPaused = paused
+        actual = start ?? interrupted?.ticks ?? 0
         showLoading("Opening " + item.Name)
-        job = Task { [weak self, library, item] in
+        job = Task { [weak self,library,item,backgroundSave] in
             do {
-                async let film = library.direct(item)
+                await backgroundSave?.value
+                if let previous { await previous.abort() }
+                try Task.checkCancellation()
+                let detail = item.People == nil ? try await library.title(item.id) : item
+                async let film = library.direct(detail)
                 async let history = library.position(item.id)
-                let (source, previous) = try await (film, history)
+                let (source, remote) = try await (film,history)
                 try Task.checkCancellation()
-                let credits = await SceneCredits.cached(for: source.edition, title: item)
+                let credits = await SceneCredits.cached(for: source.edition, title: detail)
                 try Task.checkCancellation()
-                guard let self, navigation?.topViewController === self else { return }
+                guard let self, navigation?.topViewController === self, !disposed, !away else { return }
+                self.item = detail
                 timed = credits
-                let projection = try Projection(source, preferences: Preferences.forViewer(library.account))
+                let projection = try Projection(source,preferences:Preferences.forViewer(library.account))
                 self.projection = projection
-                viewing = Viewing(source, library: library, baseline: previous)
+                viewing = Viewing(source,library:library,baseline:remote)
                 projection.surface.frame = stage.bounds
-                stage.insertSubview(projection.surface, at: 0)
-                if start > 0, previous.ticks != start, start == item.start {
-                    chooseOpening(previous.ticks, local: start, projection: projection)
-                } else {
-                    try await load(projection, at: start)
+                stage.insertSubview(projection.surface, at:0)
+                let cached = LocalPlace.pending(library.account,for:source.edition)
+                let held = interrupted ?? cached
+                saving = cached
+                switch LocalPlace.opening(remote,edition:source.edition,explicit:start,interrupted:held) {
+                case .choose(let server,let local):
+                    chooseOpening(server,local:local,projection:projection,seen:remote.seen)
+                case .play(let ticks):
+                    try await load(projection,at:ticks,paused:paused)
                 }
             } catch {
                 if !Task.isCancelled { self?.problem(error as? Failure ?? .interrupted) }
@@ -86,10 +187,15 @@ final class Player: Screen {
         }
     }
 
-    private func chooseOpening(_ other: Int64, local: Int64, projection: Projection) {
+    private func chooseOpening(_ other: Int64, local: Int64, projection: Projection, seen: Bool) {
+        let server = other == 0 && seen ? "Watched on another device" : "Jellyfin   " + FilmTime.stamp(other)
         ask("Your place changed", note: "Choose where to start \(item.Name).", actions: [
-            ("Jellyfin   " + FilmTime.stamp(other), { $0.continueOpening(projection, at: other) }),
-            ("This TV   " + FilmTime.stamp(local), { $0.continueOpening(projection, at: local) }),
+            (server, { page in
+                page.saved()
+                if other == 0 && seen { page.leaveWithoutWriting() }
+                else { page.continueOpening(projection, at:other) }
+            }),
+            ("This TV   " + FilmTime.stamp(local), { $0.continueOpening(projection,at:local) }),
             ("Back", { $0.leaveWithoutWriting() })
         ])
     }
@@ -97,12 +203,13 @@ final class Player: Screen {
     private func continueOpening(_ engine: Projection, at time: Int64) {
         showLoading("Opening " + item.Name)
         job = Task { [weak self] in
-            do { try await self?.load(engine, at: time) }
-            catch { if !Task.isCancelled { self?.problem(error as? Failure ?? .interrupted) } }
+            guard let self else { return }
+            do { try await load(engine,at:time,paused:retryPaused) }
+            catch { if !Task.isCancelled { problem(error as? Failure ?? .interrupted) } }
         }
     }
 
-    private func load(_ engine: Projection, at ticks: Int64) async throws {
+    private func load(_ engine: Projection, at ticks: Int64, paused: Bool) async throws {
         try await engine.open(at: ticks)
         let deadline = ContinuousClock.now.advanced(by: .seconds(18))
         while true {
@@ -119,7 +226,9 @@ final class Player: Screen {
         try Task.checkCancellation()
         actual = engine.ticks
         settled = true
-        bare()
+        interrupted = nil
+        attempt = nil
+        if paused || whenInactive { pause(); controls() } else { bare() }
         startClock()
         publish()
     }
@@ -130,7 +239,6 @@ final class Player: Screen {
         report?.cancel()
         seek?.cancel()
         fade?.cancel()
-        interrupt?.cancel()
         strip?.finish()
         panel?.finish()
     }
@@ -144,7 +252,14 @@ final class Player: Screen {
         panel = nil
         bar = nil
         overlay.subviews.forEach { $0.removeFromSuperview() }
-        subtitle.isHidden = next != .watching
+        subtitle.isHidden = next != .watching && next != .controls
+        graphic.isHidden = subtitle.isHidden
+        if next == .controls, let projection {
+            subtitle.frame = CGRect(x:170,y:491,width:1580,height:217)
+            projection.drawCaptions(text:subtitle,graphics:graphic,controls:true)
+        } else if next == .watching {
+            subtitle.frame = CGRect(x:140,y:665,width:1640,height:289)
+        } else { subtitle.text = "" }
     }
 
     private func showLoading(_ text: String) {
@@ -179,9 +294,8 @@ final class Player: Screen {
         if settled && !engine.activeSeek && mode != .preview {
             actual = engine.ticks
             if mode == .controls { bar?.display(actual) }
-            if mode == .watching {
-                let text = engine.subtitle
-                if subtitle.text != text { subtitle.text = text }
+            if mode == .watching || mode == .controls {
+                engine.drawCaptions(text:subtitle,graphics:graphic,controls:mode == .controls)
             }
         }
         if engine.playing, settled, ContinuousClock.now - lastSave >= .seconds(10) { publish() }
@@ -229,7 +343,9 @@ final class Player: Screen {
         }
         ui.onActor = { [weak self] person in self?.showPerson(person) }
         ui.timeline.direction = { [weak self] direction in self?.preview(direction == .left ? -1 : 1) }
-        let target = ui.subviews.first { $0.accessibilityIdentifier == id && id != nil }
+        let target = id.flatMap { key in
+            ui.names.first { $0.accessibilityIdentifier == key } ?? ui.subviews.first { $0.accessibilityIdentifier == key }
+        }
         focus(target ?? ui.timeline)
         if engine.playing {
             fade = Task { [weak self] in
@@ -243,7 +359,7 @@ final class Player: Screen {
     private func pause() {
         guard let engine = projection else { return }
         engine.pause()
-        if settled && !engine.activeSeek { actual = engine.ticks }
+        if settled && !engine.activeSeek { actual = engine.ended ? engine.length : engine.ticks }
     }
 
     private func toggle() {
@@ -283,7 +399,7 @@ final class Player: Screen {
             if wasPlaying { projection?.play() }
             if wasBare { bare() } else { controls() }
         case .blocked: leaveWithoutWriting()
-        case .leaving: break
+        case .leaving: leaveWithoutWriting()
         }
         return true
     }
@@ -461,15 +577,25 @@ private extension Player {
 
     func handle(_ result: Viewing.Result) {
         switch result {
-        case .saved, .skipped:
+        case .saved(let place):
+            pendingFailure = nil
+            if closeAfterReport || saving?.ticks == place.ticks { saved() }
             if closeAfterReport { finish() }
-        case .blocked(let error): problem(error)
+        case .skipped:
+            if closeAfterReport { problem(.interrupted) }
+        case .blocked(let error):
+            remember()
+            if closeAfterReport || error == .expired || error == .refused || error == .identity { problem(error) }
+            else { pendingFailure = error }
         case .conflict(let other):
             pause()
+            let watched = other.seen && other.ticks == 0
+            let server = watched ? "Watched on another device" : "Jellyfin   " + FilmTime.stamp(other.ticks)
             ask("Your place changed", note: "Choose which position to keep for \(item.Name).", actions: [
-                ("Jellyfin   " + FilmTime.stamp(other.ticks), { page in
+                (server, { page in
+                    page.saved()
                     page.viewing?.accepted(other)
-                    if page.closeAfterReport { page.leaveWithoutWriting() }
+                    if page.closeAfterReport || watched { page.leaveWithoutWriting() }
                     else { page.commitSeek(other.ticks, resume: false) }
                 }),
                 ("This TV   " + FilmTime.stamp(actual), { page in
@@ -485,25 +611,22 @@ private extension Player {
         pause()
         guard mode != .leaving || closeAfterReport else { return }
         let whereStopped = actual > 0 ? "   " + FilmTime.stamp(actual) : ""
-        if error == .expired || error == .refused {
-            projection?.close()
-            projection = nil
-            ask("Sign in again", note: Failure.message(error) + whereStopped, actions: [
-                ("Sign in", { $0.navigation?.expired() }),
-                ("Back", { $0.leaveWithoutWriting() })
-            ])
+        if error == .expired || error == .identity {
+            remember()
+            navigation?.expired()
             return
         }
-        let text = settled ? "Playback paused" : "Couldn’t play this title"
+        if settled { interrupted = remember() }
+        let text = closeAfterReport ? "Couldn’t confirm your place" : (settled ? "Playback paused" : "Couldn’t play this title")
         ask(text, note: Failure.message(error) + whereStopped, actions: [
             ("Try again", { page in
                 if page.closeAfterReport, page.settled { page.leave() }
                 else if page.settled, page.projection?.broken == false {
                     page.controls()
                     page.publish()
-                } else { page.begin(at: page.actual) }
+                } else { page.begin(at:page.attempt,paused:page.retryPaused) }
             }),
-            ("Back", { $0.leaveWithoutWriting() })
+            (closeAfterReport && saving != nil ? "Keep on this TV" : "Back", { $0.leaveWithoutWriting() })
         ])
     }
 
@@ -512,10 +635,16 @@ private extension Player {
         pause()
         guard settled, let viewing, let frame = sample() else { leaveWithoutWriting(); return }
         closeAfterReport = true
+        remember()
         clear(.leaving)
         clock?.cancel()
         let status = overlay.line("Saving your place…", 110, 914, 1532, 78, 35, weight: .semibold)
         status.layer.shadowOpacity = 0.9
+        if saving != nil {
+            let back = Command("Keep on this TV","Keep on this TV",.pill,size:30) { [weak self] in self?.leaveWithoutWriting() }
+            overlay.place(back, 1810-back.idealWidth,915,back.idealWidth,74)
+            focus(back)
+        }
         report = Task { [weak self] in
             let result = await viewing.record(frame, closing: true)
             guard !Task.isCancelled, let self else { return }
@@ -529,10 +658,20 @@ private extension Player {
     }
 
     func finish() {
-        cancelWork()
-        projection?.close()
-        projection = nil
-        _ = navigation?.popViewController(animated: false)
+        guard !disposed else { return }
+        shutdown()
+        if navigation?.topViewController === self { _ = navigation?.popViewController(animated:false) }
         onReturn?()
+    }
+}
+
+@MainActor
+private final class BackgroundWindow {
+    private var id = UIBackgroundTaskIdentifier.invalid
+    init() {
+        id = UIApplication.shared.beginBackgroundTask(withName:"Save playback position") { [weak self] in self?.end() }
+    }
+    func end() {
+        if id != .invalid { UIApplication.shared.endBackgroundTask(id); id = .invalid }
     }
 }

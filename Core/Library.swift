@@ -1,6 +1,6 @@
 import Foundation
 
-struct ProgressMark: Decodable, Equatable, Sendable {
+struct ProgressMark: Codable, Equatable, Sendable {
     let PlaybackPositionTicks: Int64?
     let Played: Bool?
     let IsFavorite: Bool?
@@ -44,6 +44,10 @@ struct Track: Decodable, Sendable {
     let IsDefault: Bool?
     let IsForced: Bool?
     let IsExternal: Bool?
+    let IsHearingImpaired: Bool?
+    let IsTextSubtitleStream: Bool?
+    let IsCommentary: Bool?
+    let AspectRatio: String?
     let Codec: String?
     let Width: Int?
     let Height: Int?
@@ -81,7 +85,8 @@ struct Title: Decodable, Identifiable, Sendable {
     let IndexNumber: Int?
     let SeriesName: String?
     let SeriesId: String?
-    let UserData: ProgressMark?
+    var UserData: ProgressMark?
+    var localTime: Int64? = nil
     let ImageTags: [String:String]?
     let BackdropImageTags: [String]?
     let ParentBackdropItemId: String?
@@ -109,7 +114,7 @@ struct Title: Decodable, Identifiable, Sendable {
     }
     var duration: Int64 { max(0, RunTimeTicks ?? 0) }
     var start: Int64 {
-        guard let ticks = UserData?.ticks, ticks > 0, duration == 0 || ticks < duration else { return 0 }
+        guard let ticks = localTime ?? UserData?.ticks, ticks > 0, duration == 0 || ticks < duration else { return 0 }
         return ticks
     }
     var remaining: Int64 { max(0, duration - start) }
@@ -169,6 +174,7 @@ struct Tonight: Sendable {
         return (resume + next + suggestions + recent).filter { seen.insert($0.showID).inserted }
     }
     func reason(for item: Title) -> String {
+        if item.localTime != nil { return item.episode ? "Continue here  ·  " + item.number : "Continue on this device" }
         if item.start > 0 { return item.episode ? "Continue  ·  \(item.number)  \(item.Name)" : "Continue watching" }
         if item.episode { return "Up next  ·  \(item.number)  \(item.Name)" }
         return item.UserData?.seen == true ? "Watch again" : "Recently added"
@@ -213,8 +219,30 @@ struct Library: Sendable {
             "recursive":"true", "includeItemTypes":"Movie,Series", "isPlaceHolder":"false",
             "sortBy":"DateCreated", "sortOrder":"Descending", "collapseBoxSetItems":"false"
         ]) { $1 })
-        let list = try await Tonight(resume: resume.Items, next: next.Items, recent: recent, suggestions: options.Items)
-        return list
+        var keep: [Title] = []
+        var upcoming: [Title] = []
+        var new: [Title] = []
+        var suggested: [Title] = []
+        var errors: [Error] = []
+        do { keep = try await resume.Items } catch { errors.append(error) }
+        do { upcoming = try await next.Items } catch { errors.append(error) }
+        do { new = try await recent } catch { errors.append(error) }
+        do { suggested = try await options.Items } catch { errors.append(error) }
+        if errors.contains(where: { ($0 as? Failure) == .expired }) { throw Failure.expired }
+        if let error = errors.first, keep.isEmpty && upcoming.isEmpty && new.isEmpty && suggested.isEmpty { throw error }
+        for note in LocalPlace.latest(account).prefix(4).reversed() {
+            if let i = keep.firstIndex(where: { $0.id == note.edition.item }) {
+                if keep[i].start == note.ticks { continue }
+                if keep[i].duration == note.edition.duration && keep[i].UserData?.matches(note.baseline) == true {
+                    keep[i].localTime = note.ticks
+                }
+            } else if var film = try? await title(note.edition.item), film.play,
+                      film.duration == note.edition.duration, film.UserData?.matches(note.baseline) == true {
+                film.localTime = note.ticks
+                keep.insert(film, at:0)
+            }
+        }
+        return Tonight(resume:keep, next:upcoming, recent:new, suggestions:suggested)
     }
 }
 

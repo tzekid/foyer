@@ -179,12 +179,18 @@ final class EntranceScreen: Screen, UITextFieldDelegate {
              previous: { [weak self] in self?.address() })
         perform { page, id in
             do {
+                var misses = 0
                 for _ in 0..<58 {
                     try await Task.sleep(for: .seconds(2))
                     guard page.valid(id) else { return }
-                    if let account = try await login.check(challenge) {
-                        try page.finish(account, token: id)
-                        return
+                    do {
+                        if let account = try await login.check(challenge) {
+                            try page.finish(account, token:id)
+                            return
+                        }
+                        misses = 0
+                    } catch let failure as Failure where [.offline,.unavailable,.busy].contains(failure) && misses < 2 {
+                        misses += 1
                     }
                 }
                 if page.valid(id) { page.retry(login, error: nil) }

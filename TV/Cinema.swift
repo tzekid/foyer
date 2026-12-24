@@ -16,10 +16,70 @@ final class Cinema: UIResponder, UIWindowSceneDelegate {
         navigation.start()
         window.makeKeyAndVisible()
     }
+
+    private var stack: CinemaStack? { window?.rootViewController as? CinemaStack }
+
+    func sceneWillResignActive(_ scene: UIScene) { stack?.willPause() }
+    func sceneDidEnterBackground(_ scene: UIScene) { stack?.hideLibrary() }
+    func sceneDidBecomeActive(_ scene: UIScene) { stack?.returnToViewer() }
+    func sceneDidDisconnect(_ scene: UIScene) { stack?.disconnect() }
 }
 
 final class CinemaStack: UINavigationController {
     private(set) var access: Library?
+    private var guardTask: Task<Void,Never>?
+    private let curtain = UIView()
+    private var player: Player? { viewControllers.compactMap { $0 as? Player }.last }
+
+    func willPause() { player?.pauseForInterruption() }
+
+    func hideLibrary() {
+        guardTask?.cancel()
+        player?.suspend()
+        curtain.frame = view.bounds
+        curtain.backgroundColor = .black
+        curtain.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        view.addSubview(curtain)
+    }
+
+    func returnToViewer() {
+        guard curtain.superview != nil else { player?.wake(); return }
+        guard let access else { curtain.removeFromSuperview(); return }
+        monitor(access, reenter: true)
+    }
+
+    func disconnect() {
+        guardTask?.cancel()
+        player?.dispose()
+        access?.connection.close()
+    }
+
+    private func monitor(_ library: Library, reenter: Bool = false) {
+        guardTask?.cancel()
+        guardTask = Task { [weak self] in
+            var foreground = reenter
+            while !Task.isCancelled {
+                if !foreground { try? await Task.sleep(for:.seconds(30)) }
+                guard !Task.isCancelled, self?.access?.connection === library.connection else { return }
+                if !foreground, self?.player == nil { continue }
+                do { try await library.verify() }
+                catch {
+                    guard !Task.isCancelled, let self, access?.connection === library.connection else { return }
+                    if error as? Failure == .expired || error as? Failure == .identity || error as? Failure == .refused {
+                        expired()
+                        return
+                    }
+                }
+                guard !Task.isCancelled, self?.access?.connection === library.connection else { return }
+                if foreground {
+                    foreground = false
+                    self?.curtain.removeFromSuperview()
+                    if let current = self?.player { current.wake() }
+                    else if let sections = self?.topViewController as? Sections { (sections.current as? Home)?.refresh() }
+                }
+            }
+        }
+    }
 
     func start() {
         let first = EntranceScreen()
@@ -33,7 +93,9 @@ final class CinemaStack: UINavigationController {
         if save { try SignIns.save(account) }
         let last = access
         let library = account.library()
+        player?.dispose()
         access = library
+        monitor(library)
         setViewControllers([Sections(library)], animated: false)
         if let last, last.account.device != account.device { Task { await last.signOut() } }
     }
@@ -55,6 +117,8 @@ final class CinemaStack: UINavigationController {
 
     func signOut() throws {
         try SignIns.forget()
+        guardTask?.cancel()
+        player?.dispose()
         let old = access
         access = nil
         setViewControllers([EntranceScreen()], animated: false)
@@ -63,7 +127,11 @@ final class CinemaStack: UINavigationController {
 
     func expired() {
         guard let old = access else { return }
+        guardTask?.cancel()
         old.connection.close()
+        player?.dispose(revoked: true)
+        curtain.removeFromSuperview()
+        try? SignIns.forget()
         access = nil
         let connect = EntranceScreen()
         setViewControllers([connect], animated: false)

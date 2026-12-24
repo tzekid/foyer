@@ -122,13 +122,25 @@ final class TransportBar: Plane {
         let title = item.number.isEmpty ? item.Name : item.number + "   " + item.Name
         line(title, 80, 793, cast.isEmpty ? 1650 : 1010, 76, 56, weight: .bold, title: true)
         if !cast.isEmpty {
-            let selected = cast.prefix(2)
-            let x = 1840 - CGFloat(selected.count) * 368 + 10
-            line("In this scene", x, 721, 580, 40, 28, weight: .medium)
-            for (i, person) in selected.enumerated() {
+            let width = CGFloat(min(2,cast.count))*368 - 10
+            let x = 1840 - width
+            let heading = line(cast.count > 2 ? "In this scene   ·   \(cast.count) people" : "In this scene",
+                               x, 721, width, 40, 28, weight:.medium)
+            let row = place(UIScrollView(), x, 770, width, 96)
+            row.showsHorizontalScrollIndicator = false
+            row.contentSize = CGSize(width:CGFloat(cast.count)*368-10,height:96)
+            for (i, person) in cast.enumerated() {
                 let key = SceneButton(person, gallery: gallery)
                 key.activate = { [weak self] in self?.onActor?(person) }
-                place(key, x + CGFloat(i)*368, 770, 358, 96)
+                row.place(key, CGFloat(i)*368, 0, 358, 96)
+                key.entered = { [weak self, weak key, weak row, weak heading] in
+                    guard let self, let key else { return }
+                    toCast?.preferredFocusEnvironments = [timeline]
+                    if names.count > 2 {
+                        heading?.text = "In this scene   ·   \(i+1) of \(names.count)"
+                        row?.scrollRectToVisible(key.frame, animated: !UIAccessibility.isReduceMotionEnabled)
+                    }
+                }
                 names.append(key)
             }
             toCast = bridge(75, 868, 1760, 17)
@@ -151,12 +163,6 @@ final class TransportBar: Plane {
             guard let self else { return }
             toCast?.preferredFocusEnvironments = Array(names.prefix(1))
             lower?.preferredFocusEnvironments = playButton.map { [$0] } ?? []
-        }
-        for control in names {
-            control.entered = { [weak self] in
-                guard let self else { return }
-                toCast?.preferredFocusEnvironments = [timeline]
-            }
         }
         for case let button as Command in subviews {
             button.entered = { [weak lower, weak self] in

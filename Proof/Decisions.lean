@@ -1,5 +1,4 @@
-/- Foyer's player has two small decisions worth checking completely.
-   The player uses the table printed by this file. No Lean runtime ships. -/
+/- The player uses the tables generated here. No Lean runtime ships. -/
 
 inductive Report where
   | stopAndSignIn | waitForPicture | retry | ask | send
@@ -63,9 +62,120 @@ def reportName : Report → String
   | .ask => "ask"
   | .send => "send"
 
+/- A single playback has one start, then heartbeats, then a stop.
+   After sending the stop the server may have committed it even if no
+   response arrived. We only read until we know the outcome. Correcting a
+   contested position is a separate, explicit choice. -/
+inductive Phase where
+  | ready | playing | checking | correcting | finished | revoked
+deriving Repr, DecidableEq
+
+inductive Event where
+  | began | sentStop | noReceipt | keepLocal | verified | revoke
+deriving Repr, DecidableEq
+
+inductive Action where
+  | start | progress | stop | inspect | correct | ignore
+deriving Repr, DecidableEq
+
+def step (p : Phase) (e : Event) : Phase :=
+  match p, e with
+  | .revoked, _ => .revoked
+  | .finished, _ => .finished
+  | _, .revoke => .revoked
+  | .ready, .began => .playing
+  | .playing, .sentStop => .checking
+  | .checking, .noReceipt => .playing
+  | .checking, .keepLocal => .correcting
+  | .checking, .verified => .finished
+  | .correcting, .sentStop => .checking
+  | _, _ => p
+
+def action (p : Phase) (closing : Bool) : Action :=
+  match p with
+  | .ready => .start
+  | .playing => if closing then .stop else .progress
+  | .checking => .inspect
+  | .correcting => .correct
+  | .finished | .revoked => .ignore
+
+def run (p : Phase) (history : List Event) : Phase := history.foldl step p
+
+theorem irrevocable (p : Phase) (h : p = .finished ∨ p = .revoked)
+    (history : List Event) (close : Bool) :
+    action (run p history) close = .ignore := by
+  induction history generalizing p with
+  | nil => rcases h with rfl | rfl <;> rfl
+  | cons e rest ih =>
+    apply ih (step p e)
+    rcases h with rfl | rfl <;> cases e <;> decide
+
+theorem no_duplicate_start (p : Phase) (h : p ≠ .ready)
+    (history : List Event) (close : Bool) :
+    action (run p history) close ≠ .start := by
+  induction history generalizing p with
+  | nil => cases p <;> cases close <;> first | contradiction | decide
+  | cons e rest ih =>
+    apply ih (step p e)
+    cases p <;> cases e <;> first | contradiction | decide
+
+theorem correction_needs_choice (p : Phase) (h : p ≠ .correcting)
+    (history : List Event) (absent : Event.keepLocal ∉ history) (close : Bool) :
+    action (run p history) close ≠ .correct := by
+  induction history generalizing p with
+  | nil => cases p <;> cases close <;> first | contradiction | decide
+  | cons e rest ih =>
+    simp at absent
+    have ne := absent.1
+    apply ih (step p e) _ absent.2
+    cases p <;> cases e <;> first | contradiction | decide
+
+theorem wait_before_retry (close : Bool) :
+    action (step .playing .sentStop) close = .inspect := by rfl
+
+theorem local_choice_survives_stop :
+    action (run .playing [.sentStop, .keepLocal]) true = .correct := by rfl
+
+theorem every_correction_is_verified :
+    action (step .correcting .sentStop) true = .inspect := by rfl
+
+def phases : List Phase := [.ready, .playing, .checking, .correcting, .finished, .revoked]
+def events : List Event := [.began, .sentStop, .noReceipt, .keepLocal, .verified, .revoke]
+def acts : List Action := [.start, .progress, .stop, .inspect, .correct, .ignore]
+
+theorem complete_phases (p : Phase) : p ∈ phases ∧ phases.Nodup := by cases p <;> decide
+theorem complete_events (e : Event) : e ∈ events ∧ events.Nodup := by cases e <;> decide
+
+def swiftName [Repr α] (p : α) : String := ((reprStr p).splitOn ".").getLast!
+
+def emitMachine : IO Unit := do
+  IO.println ("    enum Phase: Int, CaseIterable, Sendable { case " ++ String.intercalate ", " (phases.map swiftName) ++ " }")
+  IO.println ("    enum Event: Int, CaseIterable, Sendable { case " ++ String.intercalate ", " (events.map swiftName) ++ " }")
+  IO.println ("    enum Action: Sendable { case " ++ String.intercalate ", " (acts.map swiftName) ++ " }")
+  IO.println "    private static let transitions: [[Phase]] = ["
+  for p in phases do
+    IO.println ("        [" ++ String.intercalate ", " (events.map (fun e => "." ++ swiftName (step p e))) ++ "],")
+  IO.println "    ]"
+  IO.println "    private static let actions: [[Action]] = ["
+  for p in phases do
+    IO.println ("        [." ++ swiftName (action p false) ++ ", ." ++ swiftName (action p true) ++ "],")
+  IO.println "    ]"
+  IO.println "    static func step(_ phase: Phase, _ event: Event) -> Phase {"
+  IO.println "        transitions[phase.rawValue][event.rawValue]"
+  IO.println "    }"
+  IO.println "    static func action(_ phase: Phase, closing: Bool) -> Action {"
+  IO.println "        actions[phase.rawValue][closing ? 1 : 0]"
+  IO.println "    }"
+  IO.println ""
+
 def main (args : List String) : IO Unit := do
   let keys := List.range 16
   if args == ["--examples"] then
+    for p in phases do
+      for e in events do
+        IO.println s!"step {swiftName p} {swiftName e} {swiftName (step p e)}"
+      for b in [false, true] do
+        IO.println s!"action {swiftName p} {b} {swiftName (action p b)}"
     for v in [false, true] do
       for s in [false, true] do
         for r in [false, true] do
@@ -76,6 +186,7 @@ def main (args : List String) : IO Unit := do
   let cast := keys.map (fun k => toString (fromIndex inScene k))
   IO.println "// Generated by Proof/Decisions.lean. Run Proof/check --write after changing a rule."
   IO.println "enum Decisions {"
+  emitMachine
   IO.println "    enum Report { case stopAndSignIn, waitForPicture, retry, ask, send }"
   IO.println "    private static let reports: [Report] = ["
   for row in [0:4] do IO.println ("        " ++ String.intercalate ", " ((points.drop (4 * row)).take 4) ++ ",")

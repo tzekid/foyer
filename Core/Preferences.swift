@@ -11,7 +11,7 @@ struct Preferences: Codable {
     }
 
     var audio = ""
-    var captions = ""
+    var captions = "server"
     var size: CaptionSize = .medium
     var shade = true
     var reducedMotion = false

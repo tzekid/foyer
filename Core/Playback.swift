@@ -5,6 +5,7 @@ struct FilmSource: Sendable {
     let media: Media
     let session: String
     let edition: SceneCredits.Edition
+    let server: Server
     let url: URL
     let authorization: String
 
@@ -48,11 +49,19 @@ extension Library {
         // Jellyfin can count an unknown-length video as completed on the first heartbeat.
         guard edition.duration > 0 else { throw Failure.unsupported }
         return FilmSource(title: title, media: media, session: session, edition: edition,
-                          url: url, authorization: header)
+                          server: account.server, url: url, authorization: header)
     }
 
     func position(_ id: String) async throws -> ProgressMark {
         try await connection.get("UserItems/\(try id.validID())/UserData", ["userId":userID])
+    }
+
+    // Only for the viewer's explicit resolution after the playback session ended.
+    // The partial DTO preserves the server's favorites, play count, tracks and rating.
+    fileprivate func correct(_ id: String, to ticks: Int64) async throws {
+        struct Choice: Encodable { let PlaybackPositionTicks: Int64 }
+        try await connection.act("UserItems/\(try id.validID())/UserData", query: ["userId":userID],
+                                 data: JSONEncoder().encode(Choice(PlaybackPositionTicks: ticks)))
     }
 
     fileprivate func notify(_ source: FilmSource, _ event: PlaybackEvent, ticks: Int64, paused: Bool,
@@ -89,8 +98,7 @@ enum PlaybackEvent {
 
 extension ProgressMark {
     func matches(_ other: ProgressMark) -> Bool {
-        ticks == other.ticks && seen == other.seen && LastPlayedDate == other.LastPlayedDate &&
-        PlayCount == other.PlayCount
+        ticks == other.ticks && seen == other.seen
     }
 }
 
@@ -117,13 +125,26 @@ final class Viewing {
     let library: Library
     private(set) var known: ProgressMark
     private var tail: Task<Result, Never>?
-    private var started = false
-    private var ended = false
+    private var phase = Decisions.Phase.ready
+    private var conflict: ProgressMark?
+    private var pending: Attempt?
 
-    init(_ source: FilmSource, library: Library, baseline: ProgressMark) {
+    private struct Attempt {
+        let action: Decisions.Action
+        let ticks: Int64
+        var replied = false
+    }
+
+    init(_ source: FilmSource, library: Library, baseline: ProgressMark, preserving earlier: Viewing? = nil) {
         self.source = source
         self.library = library
         self.known = baseline
+        if let earlier, earlier.source.edition == source.edition, earlier.library.account.id == library.account.id {
+            known = earlier.known
+            if let sent = earlier.pending, sent.action == .progress, baseline.ticks == sent.ticks {
+                known = baseline
+            }
+        }
     }
 
     func record(_ frame: Frame, closing: Bool = false) async -> Result {
@@ -140,63 +161,107 @@ final class Viewing {
         try await library.position(source.title.id)
     }
 
-    func accepted(_ server: ProgressMark) { known = server }
+    /// The caller has shown both places to the viewer. A later change still needs a new choice.
+    func accepted(_ server: ProgressMark) {
+        guard let conflict, conflict == server else { return }
+        known = server
+        pending = nil
+        self.conflict = nil
+        phase = Decisions.step(phase, .keepLocal)
+    }
 
-    func abort() async {
+    private func disagree(_ place: ProgressMark) -> Result {
+        conflict = place
+        return .conflict(place)
+    }
+
+    func abort(notify: Bool = true) async {
         let previous = tail
-        ended = true
+        let end = phase == .playing || (phase == .ready && pending?.action == .start)
+        phase = Decisions.step(phase, .revoke)
         _ = await previous?.value
-        if started {
+        if notify && end {
             try? await library.notify(source, .abort, ticks: 0, paused: true, audio: nil, subtitle: nil)
-            started = false
         }
     }
 
     private func write(_ frame: Frame, closing: Bool) async -> Result {
-        guard !ended else { return .skipped }
         let viewer = library.account.id == frame.viewer
         let settled = frame.landed && frame.ticks >= 0 && frame.ticks <= source.edition.duration
-        var latest: ProgressMark?
-        if viewer && settled {
-            do { latest = try await check() }
-            catch Failure.expired { return .blocked(.expired) }
-            catch Failure.refused { return .blocked(.refused) }
-            catch { return .blocked((error as? Failure) ?? .offline) }
-        }
-        guard !ended else { return .skipped }
-        let unchanged = latest.map(known.matches) ?? false
-        switch Decisions.report(viewer: viewer, settled: settled, reachable: latest != nil, unchanged: unchanged) {
-        case .stopAndSignIn: return .blocked(.expired)
-        case .waitForPicture: return .skipped
-        case .retry: return .blocked(.offline)
-        case .ask:
-            if let latest { return .conflict(latest) }
-            return .blocked(.offline)
-        case .send: break
-        }
-        // The server exposes no conditional update. Keep the read adjacent to the write
-        // and read back its own completion and minimum-resume decisions afterwards.
+        guard viewer else { return .blocked(.expired) }
+        guard settled else { return .skipped }
+        guard phase != .revoked else { return .skipped }
+        if phase == .finished { return closing ? .saved(known) : .skipped }
+        if let conflict { return .conflict(conflict) }
         do {
-            if !started {
-                try await library.notify(source, .start, ticks: frame.ticks, paused: frame.paused,
-                                         audio: frame.audio, subtitle: frame.subtitle)
-                started = true
-            } else if !closing {
-                try await library.notify(source, .progress, ticks: frame.ticks, paused: frame.paused,
-                                         audio: frame.audio, subtitle: frame.subtitle)
+            // A retry can follow a committed write whose reply never reached this device.
+            var latest = try await check()
+            guard phase != .revoked else { return .skipped }
+            if let attempt = pending {
+                if let result = observe(latest, after: attempt) { return result }
             }
-            if closing {
-                try await library.notify(source, .stop, ticks: frame.ticks, paused: true,
-                                         audio: frame.audio, subtitle: frame.subtitle)
-                ended = true
-                started = false
+            while phase != .revoked {
+                let rule = Decisions.report(viewer: viewer, settled: settled, reachable: true,
+                                            unchanged: known.matches(latest))
+                guard rule == .send else { return disagree(latest) }
+                let action = Decisions.action(phase, closing: closing)
+                switch action {
+                case .ignore: return .skipped
+                case .inspect: return .blocked(.interrupted)
+                case .start, .progress, .stop, .correct: break
+                }
+                let attempt = Attempt(action:action, ticks:frame.ticks)
+                pending = attempt
+                if action == .stop || action == .correct { phase = Decisions.step(phase, .sentStop) }
+                if action == .correct {
+                    try await library.correct(source.title.id, to:frame.ticks)
+                } else {
+                    let event: PlaybackEvent = action == .start ? .start : (action == .progress ? .progress : .stop)
+                    try await library.notify(source,event,ticks:frame.ticks,paused:closing || frame.paused,
+                                             audio:frame.audio,subtitle:frame.subtitle)
+                }
+                guard phase != .revoked else { return .skipped }
+                pending?.replied = true
+                latest = try await check()
+                guard phase != .revoked, let sent = pending else { return .skipped }
+                if let result = observe(latest, after:sent) { return result }
+                // A fast exit might have to start a session, then stop it. A new read separates them.
+                if !closing || action != .start { return .saved(known) }
             }
-            let after = try await check()
-            if after.ticks != 0 && after.ticks != frame.ticks && after.ticks != known.ticks {
-                return .conflict(after)
-            }
-            known = after
-            return .saved(after)
+            return .skipped
         } catch { return .blocked((error as? Failure) ?? .offline) }
+    }
+
+    /// Nil means that we can continue. A different place always stops the writer until the
+    /// person decides. Never replay a start or stop simply because a response was missing.
+    private func observe(_ latest: ProgressMark, after attempt: Attempt) -> Result? {
+        let unchanged = known.matches(latest)
+        let atTarget = latest.ticks == attempt.ticks
+        let acknowledged = attempt.replied
+        switch attempt.action {
+        case .start:
+            // Playing updates dates and play count, not the position on Jellyfin 12.3.
+            if acknowledged || latest.PlayCount != known.PlayCount || latest.LastPlayedDate != known.LastPlayedDate {
+                phase = Decisions.step(phase,.began)
+            }
+            if !unchanged && !atTarget { return disagree(latest) }
+        case .progress:
+            if !atTarget && !unchanged && !(acknowledged && latest.ticks == 0) { return disagree(latest) }
+        case .stop, .correct:
+            // A confirmed stop can normalize to zero at either end or on short clips.
+            if atTarget || (attempt.action == .stop && acknowledged && latest.ticks == 0) {
+                known = latest
+                pending = nil
+                phase = Decisions.step(phase,.verified)
+                return .saved(latest)
+            }
+            if !acknowledged && unchanged {
+                phase = Decisions.step(phase,attempt.action == .stop ? .noReceipt : .keepLocal)
+            } else { return disagree(latest) }
+        case .ignore, .inspect: return .blocked(.interrupted)
+        }
+        pending = nil
+        known = latest
+        return nil
     }
 }
