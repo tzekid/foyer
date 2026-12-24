@@ -9,7 +9,7 @@ final class Player: Screen {
     private let item: Title
     private let requested: Int64
     private let overlay = Plane()
-    private let subtitle = UILabel()
+    private let subtitle = Captions()
     private var projection: Projection?
     private var viewing: Viewing?
     private var timed: SceneCredits?
@@ -46,13 +46,8 @@ final class Player: Screen {
         super.viewDidLoad()
         view.backgroundColor = .black
         stage.backgroundColor = .black
-        stage.place(subtitle, 140, 755, 1640, 199)
-        subtitle.font = Ink.font(52, .semibold)
-        subtitle.textColor = .white
-        subtitle.textAlignment = .center
-        subtitle.numberOfLines = 3
-        subtitle.shadowColor = .black
-        subtitle.shadowOffset = CGSize(width: 2, height: 3)
+        stage.place(subtitle, 140, 665, 1640, 289)
+        subtitle.apply(Preferences.forViewer(library.account))
         stage.place(overlay, 0, 0, 1920, 1080)
         begin(at: requested)
     }
@@ -75,7 +70,7 @@ final class Player: Screen {
                 try Task.checkCancellation()
                 guard let self, navigation?.topViewController === self else { return }
                 timed = credits
-                let projection = try Projection(source)
+                let projection = try Projection(source, preferences: Preferences.forViewer(library.account))
                 self.projection = projection
                 viewing = Viewing(source, library: library, baseline: previous)
                 projection.surface.frame = stage.bounds

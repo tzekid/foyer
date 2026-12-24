@@ -1,25 +1,14 @@
 import UIKit
 
 @MainActor
-final class Home: Screen {
-    let library: Library
-    let gallery: Gallery
+final class Home: LibraryPage {
     private var cards: [WatchCard] = []
     private var details = Plane()
     private var index = 0
     private var firstVisible = 0
-    private weak var startButton: Command?
-    private weak var settings: Command?
     private lazy var toActions = stage.bridge(80, 801, 1760, 9)
-    private lazy var toSections = stage.bridge(80, 118, 1760, 19)
     private var feed: Tonight?
     private var opening = false
-
-    init(_ library: Library) {
-        self.library = library
-        self.gallery = Gallery(library)
-        super.init()
-    }
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -58,7 +47,7 @@ final class Home: Screen {
     }
 
     private func apply(_ data: Tonight) {
-        let list = Array(data.picks.prefix(12))
+        let list = Array(data.picks.prefix(5))
         guard !list.isEmpty else {
             feed = nil
             status("Nothing to watch yet", detail: "No films or series are available for \(library.account.viewer.Name) on \(library.account.name).")
@@ -70,7 +59,6 @@ final class Home: Screen {
         resetStage()
         feed = data
         stage.place(Tint.room(cool: true), 0, 0, 1920, 1080)
-        bar()
         let shelf = stage.place(Plane(), 80, 140, 1760, 660)
         shelf.clipsToBounds = true
         cards = list.enumerated().map { number, title in
@@ -84,20 +72,6 @@ final class Home: Screen {
         layoutCards()
         options()
         focus(cards[index])
-    }
-
-    private func bar() {
-        let watch = Command("Watch", "Watch", .tab, size: 31) { [weak self] in
-            guard let self, cards.indices.contains(index) else { return }
-            focus(cards[index])
-        }
-        watch.current = true
-        startButton = stage.place(watch, 62, 47, watch.idealWidth, 65)
-        let options = Command("Settings", "Settings", .tab, size: 31) { [weak self] in self?.account() }
-        settings = stage.place(options, 1560, 47, options.idealWidth, 65)
-        let time = stage.line(Date().formatted(date: .omitted, time: .shortened), 1710, 47, 134, 65, 31, weight: .medium)
-        time.textAlignment = .right
-        time.adjustsFontSizeToFitWidth = true
     }
 
     private func layoutCards() {
@@ -118,7 +92,7 @@ final class Home: Screen {
         guard n != index, cards.indices.contains(n) else { return }
         index = n
         firstVisible = max(min(firstVisible, index), index - 4)
-        if UIAccessibility.isReduceMotionEnabled { layoutCards() }
+        if navigation?.reduceMotion == true { layoutCards() }
         else {
             UIView.animate(withDuration: 0.26, delay: 0,
                            options: [.allowUserInteraction, .beginFromCurrentState, .curveEaseOut]) {
@@ -137,7 +111,7 @@ final class Home: Screen {
             details.place(key, x, 3, key.idealWidth, 72)
             x += key.idealWidth + 4
         }
-        add(title.play ? (title.episode ? "About the episode" : "About the film") : "About the series", id: "About") { $0.open(title) }
+        add(title.series ? "About the series" : (title.episode ? "About the episode" : "About the film"), id: "About") { $0.open(title) }
         if title.start > 0 {
             add("Start over", id: "Start over") { $0.activate(title, restart: true) }
         }
@@ -149,11 +123,9 @@ final class Home: Screen {
         guard let view = context.nextFocusedView else { return }
         if view is WatchCard {
             toActions.preferredFocusEnvironments = Array(details.subviews.prefix(1))
-            toSections.preferredFocusEnvironments = startButton.map { [$0] } ?? []
         } else {
             let current: [UIFocusEnvironment] = cards.indices.contains(index) ? [cards[index]] : []
             toActions.preferredFocusEnvironments = view.isDescendant(of: details) ? current : []
-            toSections.preferredFocusEnvironments = view === startButton ? current : []
         }
     }
 
@@ -171,7 +143,7 @@ final class Home: Screen {
     }
 
     private func open(_ item: Title) {
-        guard !opening else { return }
+        guard !opening, current else { return }
         opening = true
         job?.cancel()
         job = Task { [weak self, library] in
@@ -179,8 +151,8 @@ final class Home: Screen {
             defer { opening = false }
             do {
                 let result = try await library.title(item.id)
-                guard !Task.isCancelled, navigation?.topViewController === self else { return }
-                show(Feature(result, library: library, gallery: gallery))
+                guard !Task.isCancelled, current else { return }
+                self.details(result)
             } catch {
                 guard !Task.isCancelled else { return }
                 if (error as? Failure) == .expired { navigation?.expired(); return }
@@ -189,25 +161,9 @@ final class Home: Screen {
         }
     }
 
-    private func account() {
-        let card = UIAlertController(title: library.account.viewer.Name, message: library.account.name, preferredStyle: .alert)
-        card.addAction(UIAlertAction(title: "Change server", style: .default) { [weak self] _ in self?.navigation?.changeServer() })
-        card.addAction(UIAlertAction(title: "Sign out", style: .destructive) { [weak self] _ in
-            do { try self?.navigation?.signOut() }
-            catch { self?.status("Couldn’t sign out", detail: Failure.message(error)) }
-        })
-        card.addAction(UIAlertAction(title: "Cancel", style: .cancel))
-        present(card, animated: true)
-    }
+    override var first: UIView? { cards.indices.contains(index) && cards[index].isDescendant(of: stage) ? cards[index] : preferred }
 
-    override var interceptBack: Bool {
-        guard let startButton, startButton.isDescendant(of: stage) else { return false }
-        return !startButton.isFocused
-    }
-
-    override func back() -> Bool {
-        guard let startButton, startButton.isDescendant(of: stage), !startButton.isFocused else { return super.back() }
-        focus(startButton)
-        return true
+    override func update(_ changed: Title) {
+        if cards.contains(where: { $0.item.id == changed.id }) { refresh() }
     }
 }

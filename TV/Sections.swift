@@ -1,0 +1,183 @@
+import UIKit
+
+@MainActor
+class LibraryPage: Screen {
+    let library: Library
+    let gallery: Gallery
+    weak var shell: Sections?
+
+    init(_ library: Library, gallery: Gallery) {
+        self.library = library
+        self.gallery = gallery
+        super.init()
+    }
+
+    var first: UIView? { preferred }
+    var pageBack: Bool { false }
+    var current: Bool { shell?.current === self && shell?.navigation?.topViewController === shell }
+
+    override func focus(_ target: UIView?) {
+        preferred = target
+        if let shell, shell.current === self { shell.arrive(target) }
+    }
+
+    func returnToContent() {
+        if let first { shell?.focus(first) }
+    }
+
+    func update(_ changed: Title) {}
+
+    func details(_ title: Title) {
+        let detail = Feature(title, library: library, gallery: gallery)
+        detail.onChange = { [weak self] item in self?.shell?.update(item) }
+        show(detail)
+    }
+}
+
+final class Sections: Screen {
+    enum Tab: String, CaseIterable {
+        case watch = "Watch", films = "Films", shows = "Shows", search = "Search", settings = "Settings"
+    }
+    private let library: Library
+    private let gallery: Gallery
+    private let host = Plane()
+    private let top = Plane()
+    private let time = UILabel()
+    private var pages: [Tab:LibraryPage] = [:]
+    private var keys: [Tab:Command] = [:]
+    private var selection = Tab.watch
+    private var route: UIFocusGuide?
+    private var entering = true
+    private var switching = false
+    private var timeTask: Task<Void,Never>?
+
+    var current: LibraryPage? { pages[selection] }
+    private var key: Command? { keys[selection] }
+
+    init(_ library: Library) {
+        self.library = library
+        gallery = Gallery(library)
+        super.init()
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        stage.place(host, 0, 0, 1920, 1080)
+        stage.place(top, 0, 40, 1920, 76)
+        var x: CGFloat = 58
+        for selection in Tab.allCases {
+            let item = Command(selection.rawValue, selection.rawValue, .tab, size: 31)
+            item.entered = { [weak self] in self?.display(selection) }
+            item.activate = { [weak self] in
+                guard let self else { return }
+                if selection != self.selection { display(selection) }
+                entering = false
+                current?.returnToContent()
+            }
+            if selection == .settings { x = 1550 }
+            top.place(item, x, 6, item.idealWidth + 6, 65)
+            x += item.idealWidth + 16
+            keys[selection] = item
+        }
+        top.place(time, 1712, 6, 133, 65)
+        time.textColor = Ink.chalk
+        time.font = Ink.font(31, .medium)
+        time.textAlignment = .right
+        time.adjustsFontSizeToFitWidth = true
+        route = stage.bridge(55, 118, 1800, 18)
+        display(.watch)
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        timeTask?.cancel()
+        timeTask = Task { [weak self] in
+            while !Task.isCancelled {
+                self?.time.text = Date().formatted(date: .omitted, time: .shortened)
+                try? await Task.sleep(for: .seconds(15))
+            }
+        }
+    }
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        timeTask?.cancel()
+    }
+
+    private func make(_ section: Tab) -> LibraryPage {
+        switch section {
+        case .watch: Home(library, gallery: gallery)
+        case .films, .shows: Wall(library, gallery: gallery, shows: section == .shows)
+        case .search: Find(library, gallery: gallery)
+        case .settings: PreferencesPage(library, gallery: gallery)
+        }
+    }
+
+    func display(_ section: Tab) {
+        guard !switching, section != selection || current == nil else { return }
+        switching = true
+        if let old = current {
+            entering = false
+            old.willMove(toParent: nil)
+            old.view.removeFromSuperview()
+            old.removeFromParent()
+        }
+        key?.current = false
+        selection = section
+        key?.current = true
+        let child = pages[section] ?? make(section)
+        pages[section] = child
+        child.shell = self
+        addChild(child)
+        host.place(child.view, 0, 0, 1920, 1080)
+        child.didMove(toParent: self)
+        preferred = key
+        switching = false
+        rebuildGuide()
+    }
+
+    private func rebuildGuide() {
+        guard let key else { return }
+        if key.isFocused {
+            route?.preferredFocusEnvironments = current?.first.map { [$0] } ?? []
+        } else { route?.preferredFocusEnvironments = [key] }
+    }
+
+    func arrive(_ view: UIView?) {
+        rebuildGuide()
+        guard let view, !switching else { return }
+        if entering || key?.isFocused != true {
+            entering = false
+            focus(view)
+        }
+    }
+
+    func update(_ title: Title) { for page in pages.values { page.update(title) } }
+
+    func modal(_ active: Bool) {
+        for button in keys.values { button.isEnabled = !active }
+        top.alpha = active ? 0.56 : 1
+        route?.isEnabled = !active
+        updateBackKey()
+    }
+
+    override func didUpdateFocus(in context: UIFocusUpdateContext, with coordinator: UIFocusAnimationCoordinator) {
+        super.didUpdateFocus(in: context, with: coordinator)
+        if let next = context.nextFocusedView, next.isDescendant(of: host) { entering = false }
+        rebuildGuide()
+    }
+
+    override var interceptBack: Bool {
+        guard let key else { return false }
+        return !key.isFocused || selection != .watch
+    }
+
+    override func back() -> Bool {
+        if current?.pageBack == true { return current?.back() ?? false }
+        if let key, !key.isFocused { focus(key); return true }
+        if selection != .watch { focus(keys[.watch]); return true }
+        return super.back()
+    }
+
+    override func playPause() -> Bool { current?.playPause() ?? false }
+}

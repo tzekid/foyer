@@ -34,8 +34,19 @@ final class CinemaStack: UINavigationController {
         let last = access
         let library = account.library()
         access = library
-        setViewControllers([Home(library)], animated: false)
+        setViewControllers([Sections(library)], animated: false)
         if let last, last.account.device != account.device { Task { await last.signOut() } }
+    }
+
+    func changeViewer() {
+        guard let access else { return }
+        let login = EntranceScreen()
+        pushViewController(login, animated: false)
+        login.again(access.account)
+    }
+
+    var reduceMotion: Bool {
+        UIAccessibility.isReduceMotionEnabled || access.map { Preferences.forViewer($0.account).reducedMotion } == true
     }
 
     func changeServer() {

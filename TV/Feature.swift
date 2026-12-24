@@ -3,6 +3,7 @@ import UIKit
 @MainActor
 final class Feature: Screen {
     var item: Title
+    var onChange: ((Title) -> Void)?
     let library: Library
     let gallery: Gallery
     private var favoriteJob: Task<Void, Never>?
@@ -49,6 +50,7 @@ final class Feature: Screen {
         let name = info.fitted(item.Name, -2, y, 1010, item.Name.count > 23 ? 92 : 108, weight: .bold, title: true)
         y = name.frame.maxY + 10
         var line = item.line
+        if item.offline { line += "    Catalog only" }
         let ends = FilmTime.ends(item.remaining)
         if !ends.isEmpty { line += "    Ends " + ends }
         if !line.isEmpty {
@@ -109,6 +111,7 @@ final class Feature: Screen {
             job = Task { [weak self, library, item] in
                 guard let fresh = try? await library.title(item.id), let self else { return }
                 self.item = fresh
+                onChange?(fresh)
                 draw()
                 focus(actions.subviews.first)
             }
@@ -136,6 +139,7 @@ final class Feature: Screen {
                 let fresh = try await library.favorite(item, value: value)
                 guard let self, !Task.isCancelled else { return }
                 self.item = fresh
+                onChange?(fresh)
                 let text = fresh.UserData?.IsFavorite == true ? "♥  In favorites" : "♡  Favorite"
                 selection?.name.text = text
                 selection?.accessibilityLabel = text
@@ -210,7 +214,7 @@ final class Portrait: Control {
 
 extension Screen {
     func alert(_ error: Error) {
-        guard navigation?.topViewController === self else { return }
+        guard navigation?.topViewController === self || (self as? LibraryPage)?.current == true else { return }
         if (error as? Failure) == .expired { navigation?.expired(); return }
         let dialog = UIAlertController(title: "Couldn’t finish", message: Failure.message(error), preferredStyle: .alert)
         dialog.addAction(UIAlertAction(title: "OK", style: .cancel))

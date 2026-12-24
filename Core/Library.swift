@@ -67,6 +67,9 @@ struct Title: Decodable, Identifiable, Sendable {
     let Id: String
     let Name: String
     let `Type`: String
+    let SortName: String?
+    let DateCreated: String?
+    let IsPlaceHolder: Bool?
     let Overview: String?
     let ProductionYear: Int?
     let Genres: [String]?
@@ -93,7 +96,8 @@ struct Title: Decodable, Identifiable, Sendable {
     var episode: Bool { Type == "Episode" }
     var series: Bool { Type == "Series" }
     var showID: String { episode ? SeriesId ?? id : id }
-    var play: Bool { episode || Type == "Movie" }
+    var play: Bool { IsPlaceHolder != true && (episode || Type == "Movie") }
+    var offline: Bool { IsPlaceHolder == true }
     var headline: String { episode ? (SeriesName ?? Name) : Name }
     var number: String {
         guard episode, let ep = IndexNumber else { return "" }
@@ -158,10 +162,11 @@ struct Tonight: Sendable {
     let resume: [Title]
     let next: [Title]
     let recent: [Title]
+    let suggestions: [Title]
 
     var picks: [Title] {
         var seen = Set<String>()
-        return (resume + next + recent).filter { seen.insert($0.showID).inserted }
+        return (resume + next + suggestions + recent).filter { seen.insert($0.showID).inserted }
     }
     func reason(for item: Title) -> String {
         if item.start > 0 { return item.episode ? "Continue  ·  \(item.number)  \(item.Name)" : "Continue watching" }
@@ -204,7 +209,11 @@ struct Library: Sendable {
         async let resume: Shelf = connection.get("UserItems/Resume", query.merging(["mediaTypes":"Video", "includeItemTypes":"Movie,Episode"]) { $1 })
         async let next: Shelf = connection.get("Shows/NextUp", query)
         async let recent: [Title] = connection.get("Items/Latest", query.merging(["includeItemTypes":"Movie,Series"]) { $1 })
-        let list = try await Tonight(resume: resume.Items, next: next.Items, recent: recent)
+        async let options: Shelf = connection.get("Items", query.merging([
+            "recursive":"true", "includeItemTypes":"Movie,Series", "isPlaceHolder":"false",
+            "sortBy":"DateCreated", "sortOrder":"Descending", "collapseBoxSetItems":"false"
+        ]) { $1 })
+        let list = try await Tonight(resume: resume.Items, next: next.Items, recent: recent, suggestions: options.Items)
         return list
     }
 }

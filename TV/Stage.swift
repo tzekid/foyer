@@ -155,6 +155,11 @@ final class Command: Control {
         name.textColor = isFocused ? Ink.dark : (kind != .tab || current ? Ink.chalk : Ink.muted)
         note.textColor = isFocused ? .darkGray : Ink.muted
         backgroundColor = isFocused ? Ink.chalk : (kind == .row || kind == .pill ? UIColor(white: 1, alpha: 0.07) : .clear)
+        if current && kind == .pill {
+            layer.borderColor = Ink.cool.cgColor
+            layer.borderWidth = 3
+            if !isFocused { backgroundColor = Ink.cool.withAlphaComponent(0.23) }
+        } else { layer.borderWidth = 0 }
         mark.backgroundColor = Ink.cool
         mark.isHidden = kind != .tab || !current || isFocused
         accessibilityTraits = current ? [.button, .selected] : .button
@@ -216,7 +221,7 @@ class Screen: UIViewController {
 
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
-        if navigationController == nil || isMovingFromParent { job?.cancel() }
+        if !(self is LibraryPage), navigationController == nil || isMovingFromParent { job?.cancel() }
     }
 
     func resetStage() {
@@ -225,13 +230,13 @@ class Screen: UIViewController {
     }
 
     func show(_ next: Screen) {
-        navigation?.pushViewController(next, animated: !UIAccessibility.isReduceMotionEnabled)
+        navigation?.pushViewController(next, animated: navigation?.reduceMotion != true)
     }
 
     @discardableResult
     func back() -> Bool {
         guard let navigation, navigation.viewControllers.count > 1 else { return false }
-        navigation.popViewController(animated: !UIAccessibility.isReduceMotionEnabled)
+        navigation.popViewController(animated: !navigation.reduceMotion)
         return true
     }
 

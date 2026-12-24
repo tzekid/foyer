@@ -16,7 +16,9 @@ final class Projection {
     let source: FilmSource
     let length: Int64
 
-    init(_ source: FilmSource) throws {
+    private let preferences: Preferences
+    init(_ source: FilmSource, preferences: Preferences) throws {
+        self.preferences = preferences
         self.source = source
         length = source.edition.duration
         engine = try AetherEngine()
@@ -37,6 +39,8 @@ final class Projection {
     func open(at ticks: Int64) async throws {
         var settings = LoadOptions()
         settings.httpHeaders = ["Authorization":source.authorization]
+        settings.preferredAudioLanguages = preferences.audio.isEmpty ? [] : [preferences.audio]
+        settings.preferredSubtitleLanguages = preferences.captions.isEmpty ? [] : [preferences.captions]
         settings.nativeRemoteHLS = false
         settings.displayCriteriaOwner = .engine
         settings.declaredDurationSeconds = source.length

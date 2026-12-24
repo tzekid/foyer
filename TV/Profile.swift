@@ -11,6 +11,9 @@ final class Profile: Screen {
     private let portrait = Picture()
     private let text = Plane()
     private var biography: Title?
+    private var works: [Title] = []
+    private var inside = false
+    private var lastButton: String?
 
     init(_ credit: Credit, source: Title, library: Library, gallery: Gallery) {
         self.credit = credit
@@ -27,10 +30,10 @@ final class Profile: Screen {
         picture.display(source.landscape, in: gallery, width: 1920)
         stage.place(Tint([.black.withAlphaComponent(0.35), .black.withAlphaComponent(0.96)],
                          at: [0.1, 0.9]), 0, 0, 1920, 1080)
-        stage.place(portrait, 116, 331, 404, 546)
+        stage.place(portrait, 88, 231, 451, 647)
         portrait.round(14)
         portrait.display(credit.portrait, in: gallery, width: 800)
-        stage.place(text, 584, 280, 1190, 690)
+        stage.place(text, 604, 199, 1236, 789)
         draw()
         loadPerson()
     }
@@ -38,8 +41,9 @@ final class Profile: Screen {
     private func loadPerson() {
         guard let id = credit.Id else { return }
         job?.cancel()
-        job = Task { [weak self, library] in
+        job = Task { [weak self, library, source] in
             do {
+                async let related = library.credits(id, excluding: source.id)
                 let info = try await library.title(id)
                 guard !Task.isCancelled, let self, info.Type == "Person" else { return }
                 biography = info
@@ -49,6 +53,14 @@ final class Profile: Screen {
                 }
                 if let first = images.first { portrait.display(first, in: gallery, width: 800) }
                 draw()
+                do {
+                    let titles = try await related
+                    guard !Task.isCancelled, !inside else { return }
+                    works = titles
+                    addWorks()
+                } catch {
+                    if !Task.isCancelled, error as? Failure == .expired { navigation?.expired() }
+                }
             } catch {
                 guard !Task.isCancelled else { return }
                 if (error as? Failure) == .expired { self?.navigation?.expired() }
@@ -59,13 +71,15 @@ final class Profile: Screen {
 
     private func draw(error: Error? = nil) {
         text.subviews.forEach { $0.removeFromSuperview() }
-        let role = (credit.Role ?? "").isEmpty ? source.Name : "\(credit.Role ?? "")  ·  \(source.Name)"
+        inside = false
+        let role = source.Type == "Person" ? "In your library" :
+            ((credit.Role ?? "").isEmpty ? source.Name : "\(credit.Role ?? "")  ·  \(source.Name)")
         text.line(role, 0, 0, 1160, 52, 33, weight: .semibold, color: Ink.cool)
         let name = text.fitted(credit.Name, 0, 50, 1190, 87, weight: .bold, title: true)
         let copy = error.map { Failure.message($0) } ?? biography?.descriptionLine ?? ""
         let about = text.fitted(copy, 0, name.frame.maxY + 27, 1050, 34, lines: 7)
         var x: CGFloat = 0
-        let y = max(390, about.frame.maxY + 48)
+        let y = min(566, max(363, about.frame.maxY + 35))
         func add(_ name: String, _ id: String, _ action: @escaping (Profile) -> Void) {
             let item = Command(name, id, .pill) { [weak self] in if let self { action(self) } }
             text.place(item, x, y, item.idealWidth, 74)
@@ -76,10 +90,69 @@ final class Profile: Screen {
            (9...12).contains(imdb.count), imdb.dropFirst(2).allSatisfy({ $0.isASCII && $0.isNumber }) {
             add("IMDb", "IMDb") { $0.showCode(imdb) }
         }
+        if images.count > 0 { add("Enlarge", "Enlarge") { $0.enlarge() } }
         if error != nil { add("Try again", "Retry") { $0.loadPerson() } }
         add("Back", "Back") { _ = $0.back() }
-        focus(text.subviews.first(where: { $0 is Command }))
+        addWorks()
+        let controls = text.subviews.compactMap { $0 as? Command }
+        focus(controls.first { $0.accessibilityIdentifier == lastButton } ?? controls.first)
+        lastButton = nil
         updateBackKey()
+    }
+
+    private func addWorks() {
+        guard !works.isEmpty, !inside, !text.subviews.contains(where: { $0.accessibilityIdentifier == "Filmography" }),
+              !(navigation?.viewControllers.contains(where: { $0 is Player }) ?? false) else { return }
+        let name = works.count == 1 ? works[0].Name : "Films and shows"
+        let button = Command(name, "Filmography", .row,
+                             detail: works.count == 1 ? (works[0].episode ? works[0].number : works[0].ProductionYear.map(String.init)) : "In your library", size:33)
+        button.activate = { [weak self] in
+            guard let self else { return }
+            if works.count == 1 { open(works[0]) } else { filmography() }
+        }
+        let limit = text.subviews.compactMap { $0 as? Command }.map { $0.frame.maxY }.max() ?? 500
+        text.place(button, 0, max(571,limit+38), 1088, 92)
+    }
+
+    private func filmography() {
+        inside = true
+        lastButton = "Filmography"
+        text.subviews.forEach { $0.removeFromSuperview() }
+        text.line(credit.Name, 0, 0, 1112, 88, 67, weight:.bold, title:true)
+        let list = text.place(UIScrollView(), -6, 115, 1130, 637)
+        list.contentInsetAdjustmentBehavior = .never
+        var y: CGFloat = 6
+        var first: Command?
+        for title in works {
+            let item = Command(title.Name, "Work " + title.id, .row, detail: title.episode ? title.number : title.ProductionYear.map(String.init))
+            item.activate = { [weak self] in self?.open(title) }
+            list.place(item, 6, y, 1084, 87)
+            if first == nil { first = item }
+            y += 99
+        }
+        list.contentSize = CGSize(width:1130,height:y)
+        focus(first)
+        updateBackKey()
+    }
+
+    private func open(_ item: Title) {
+        job?.cancel()
+        job = Task { [weak self,library] in
+            do {
+                let fresh = try await library.title(item.id)
+                guard !Task.isCancelled, let self, navigation?.topViewController === self else { return }
+                let detail = Feature(fresh, library:library, gallery:gallery)
+                detail.onChange = { [weak self] changed in
+                    (self?.navigation?.viewControllers.first as? Sections)?.update(changed)
+                }
+                show(detail)
+            } catch { if !Task.isCancelled { self?.alert(error) } }
+        }
+    }
+
+    private func enlarge() {
+        let photo = Photographs(name: credit.Name, images:images, index:photoIndex, gallery:gallery)
+        show(photo)
     }
 
     private func nextPhoto() {
@@ -92,6 +165,7 @@ final class Profile: Screen {
     }
 
     private func showCode(_ id: String) {
+        inside = true
         let value = "https://www.imdb.com/name/\(id)/"
         let filter = CIFilter.qrCodeGenerator()
         filter.message = Data(value.utf8)
@@ -113,10 +187,53 @@ final class Profile: Screen {
         updateBackKey()
     }
 
-    override var interceptBack: Bool { preferred?.accessibilityIdentifier == "Close code" }
+    override var interceptBack: Bool { inside }
 
     override func back() -> Bool {
-        if preferred?.accessibilityIdentifier == "Close code" { draw(); return true }
+        if inside { draw(); return true }
         return super.back()
+    }
+}
+
+final class Photographs: Screen {
+    private let images: [Artwork]
+    private let name: String
+    private var index: Int
+    private let gallery: Gallery
+    private let photo = Picture()
+    private let count = UILabel()
+
+    init(name: String, images: [Artwork], index: Int, gallery: Gallery) {
+        self.images = images
+        self.name = name
+        self.index = index
+        self.gallery = gallery
+        super.init()
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        stage.backgroundColor = .black
+        stage.place(photo, 0, 0, 1920, 952)
+        photo.contentMode = .scaleAspectFit
+        stage.line(name, 86, 952, 1230, 76, 35, weight:.semibold)
+        stage.place(count, 1455, 952, 376, 76)
+        count.font = Ink.font(31,.medium)
+        count.textColor = Ink.muted
+        count.textAlignment = .right
+        let pad = RemotePad(id:"Photograph",label:name,keys:[.left,.right])
+        stage.place(pad,0,0,1920,1080)
+        pad.direction = { [weak self] key in self?.advance(key == .left ? -1 : 1) }
+        pad.activate = { [weak self] in _ = self?.back() }
+        preferred = pad
+        advance(0)
+    }
+
+    private func advance(_ offset: Int) {
+        guard !images.isEmpty else { return }
+        index = (index + images.count + offset) % images.count
+        photo.display(images[index], in:gallery, width:1920)
+        count.text = images.count > 1 ? "‹   \(index+1) of \(images.count)   ›" : ""
+        preferred?.accessibilityValue = count.text
     }
 }

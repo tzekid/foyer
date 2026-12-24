@@ -43,10 +43,10 @@ final class WatchCard: Control {
         let note = item.descriptionLine.isEmpty ? item.line : item.descriptionLine
         let description = story.fitted(note, 44, headline.frame.maxY + 12, 799, 32, lines: 3)
         let y = description.frame.maxY + 25
-        let verb = item.start > 0 ? "Resume" : (item.series ? "Episodes" : "Play")
+        let verb = item.start > 0 ? "Resume" : (item.series ? "Episodes" : item.offline ? "Details" : "Play")
         let width: CGFloat = verb == "Play" ? 166 : 224
         story.place(play, 44, y, width, 66)
-        play.text = (item.series ? "" : "▶  ") + verb
+        play.text = (item.play ? "▶  " : "") + verb
         play.font = Ink.font(30, .bold)
         play.textAlignment = .center
         play.clipsToBounds = true
@@ -61,7 +61,7 @@ final class WatchCard: Control {
             seen.round(4)
             x += 193
         }
-        var when = item.line
+        var when = item.offline ? "Catalog only" : item.line
         if item.remaining > 0 {
             when = FilmTime.length(item.remaining) + (item.start > 0 ? " left" : "")
             let end = FilmTime.ends(item.remaining)
