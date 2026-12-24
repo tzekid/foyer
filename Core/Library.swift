@@ -83,6 +83,7 @@ struct Title: Decodable, Identifiable, Sendable {
     let RunTimeTicks: Int64?
     let ParentIndexNumber: Int?
     let IndexNumber: Int?
+    let SeasonName: String?
     let SeriesName: String?
     let SeriesId: String?
     var UserData: ProgressMark?
@@ -96,6 +97,7 @@ struct Title: Decodable, Identifiable, Sendable {
     let MediaSources: [Media]?
     let MediaStreams: [Track]?
     let ChildCount: Int?
+    let RecursiveItemCount: Int?
 
     var id: String { Id }
     var episode: Bool { Type == "Episode" }
@@ -210,7 +212,7 @@ struct Library: Sendable {
     }
 
     func home() async throws -> Tonight {
-        let fields = "Overview,People,Genres,PrimaryImageAspectRatio"
+        let fields = "Overview,People,Genres,PrimaryImageAspectRatio,RecursiveItemCount"
         let query = ["userId":userID, "fields":fields, "limit":"15", "enableUserData":"true", "enableImages":"true"]
         async let resume: Shelf = connection.get("UserItems/Resume", query.merging(["mediaTypes":"Video", "includeItemTypes":"Movie,Episode"]) { $1 })
         async let next: Shelf = connection.get("Shows/NextUp", query)
@@ -242,7 +244,8 @@ struct Library: Sendable {
                 keep.insert(film, at:0)
             }
         }
-        return Tonight(resume:keep, next:upcoming, recent:new, suggestions:suggested)
+        let (continued, inOrder) = try await ordered(keep,upcoming)
+        return Tonight(resume:continued, next:inOrder, recent:new, suggestions:suggested)
     }
 }
 

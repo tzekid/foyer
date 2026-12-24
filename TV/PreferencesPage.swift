@@ -49,7 +49,7 @@ final class Captions: Plane {
 final class PreferencesPage: LibraryPage {
     enum Part: String, CaseIterable {
         case captions = "Subtitles", audio = "Sound", movement = "Motion", viewer = "Who’s watching"
-        case server = "Server", about = "About Foyer"
+        case server = "Server", episode = "After an episode", about = "About Foyer"
     }
 
     private lazy var value = Preferences.forViewer(library.account)
@@ -193,6 +193,10 @@ final class PreferencesPage: LibraryPage {
             let result = detail.line("",0,439,705,50,31,weight:.medium,color:Ink.cool)
             button("Check connection", at:528) { $0.probe(result) }
             button("Change server", at:640) { $0.navigation?.changeServer() }
+        case .episode:
+            detail.fitted("Choose what happens when the credits end. You can always cancel with Back.",0,132,695,36,lines:4)
+            row("Next episode", \.continueSeries, [("Ask each time",false),("Play after 10s",true)], at:349)
+            detail.fitted("Shuffle follows the order you previewed. Foyer keeps your usual episode ready on this TV.",0,535,683,32,lines:5,color:Ink.muted)
         case .about:
             detail.fitted(version,0,137,702,41)
             detail.fitted("Foyer plays films and episodes from your Jellyfin library. Your server keeps your place.",0,238,689,34,lines:5)

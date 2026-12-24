@@ -113,6 +113,10 @@ final class Home: LibraryPage {
             x += key.idealWidth + 4
         }
         add(title.series ? "About the series" : (title.episode ? "About the episode" : "About the film"), id: "About") { $0.open(title) }
+        if title.episode { add("All episodes", id:"All episodes") { $0.episodes(title) } }
+        if title.episode || (title.series && (title.RecursiveItemCount ?? 0) > 1) {
+            add("Shuffle episodes", id:"Shuffle episodes") { $0.episodes(title,entry:.shuffle) }
+        }
         if title.start > 0 {
             add("Start over", id: "Start over") { $0.activate(title, restart: true) }
         }
@@ -165,6 +169,6 @@ final class Home: LibraryPage {
     override var first: UIView? { cards.indices.contains(index) && cards[index].isDescendant(of: stage) ? cards[index] : preferred }
 
     override func update(_ changed: Title) {
-        if cards.contains(where: { $0.item.id == changed.id }) { refresh() }
+        if changed.episode || cards.contains(where: { $0.item.id == changed.id }) { refresh() }
     }
 }

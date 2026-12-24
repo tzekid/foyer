@@ -2,7 +2,7 @@ import UIKit
 
 @MainActor
 final class Player: Screen {
-    enum Mode { case opening, watching, controls, preview, person, choosing, leaving, blocked }
+    enum Mode { case opening, watching, controls, preview, person, choosing, leaving, blocked, following }
     private var mode = Mode.opening
     private let library: Library
     private let gallery: Gallery
@@ -38,6 +38,15 @@ final class Player: Screen {
     private var closeAfterReport = false
     private var lastSave: ContinuousClock.Instant = .now
     private var lastPerson: String?
+    var order: EpisodeOrder?
+    private var episodeLoad: Task<Void,Never>?
+    var returnEpisodeID: String? {
+        if let order,order.queue != nil { return order.guide.following?.id }
+        if reachedEnd { return continuing?.id ?? order?.next(after:item)?.id }
+        return item.episode ? item.id : nil
+    }
+    private var reachedEnd = false
+    private var continuing: Title?
     var onReturn: (() -> Void)?
 
     init(_ item: Title, at ticks: Int64?, library: Library, gallery: Gallery) {
@@ -59,6 +68,14 @@ final class Player: Screen {
         stage.place(subtitle, 140, 665, 1640, 289)
         subtitle.apply(Preferences.forViewer(library.account))
         stage.place(overlay, 0, 0, 1920, 1080)
+        if order == nil,item.episode,let id = item.SeriesId {
+            episodeLoad = Task { [weak self,library] in
+                guard let guide = try? await library.guide(id),let self,!disposed,
+                      item.SeriesId == id,!Task.isCancelled else { return }
+                order = EpisodeOrder(guide:guide,queue:nil)
+                if settled { order?.remember(item,finished:false,for:library.account) }
+            }
+        }
         begin(at: requested)
     }
 
@@ -75,6 +92,7 @@ final class Player: Screen {
     // Nothing should continue to play behind the Home screen or an interruption.
     func pauseForInterruption() {
         whenInactive = true
+        if mode == .following { cancelCountdown(); return }
         if let projection, projection.playing { pause() }
         if settled && mode == .watching { controls() }
     }
@@ -83,7 +101,7 @@ final class Player: Screen {
         guard !disposed, !away else { return }
         away = true
         pauseForInterruption()
-        if mode == .leaving { return }
+        if mode == .leaving || mode == .following { return }
         if mode == .preview { controls() }
         let wasBlocked = mode == .blocked
         let reading = sample()
@@ -105,7 +123,7 @@ final class Player: Screen {
         whenInactive = false
         guard away, !disposed, navigation?.topViewController === self else { return }
         away = false
-        if mode != .leaving { begin(at:attempt, paused:true) }
+        if mode != .leaving && mode != .following { begin(at:attempt, paused:true) }
     }
 
     func dispose(revoked: Bool = false) {
@@ -118,6 +136,7 @@ final class Player: Screen {
 
     private func shutdown() {
         disposed = true
+        episodeLoad?.cancel()
         cancelWork()
         projection?.close()
         projection = nil
@@ -147,6 +166,8 @@ final class Player: Screen {
         projection = nil
         viewing = nil
         settled = false
+        reachedEnd = false
+        continuing = nil
         closeAfterReport = false
         attempt = start
         retryPaused = paused
@@ -229,6 +250,7 @@ final class Player: Screen {
         interrupted = nil
         attempt = nil
         if paused || whenInactive { pause(); controls() } else { bare() }
+        order?.remember(item,finished:false,for:library.account)
         startClock()
         publish()
     }
@@ -286,6 +308,7 @@ final class Player: Screen {
         guard let engine = projection, mode != .opening, mode != .leaving, mode != .blocked else { return }
         if engine.broken { problem(.interrupted); return }
         if engine.ended {
+            reachedEnd = true
             actual = engine.length
             settled = true
             leave()
@@ -359,7 +382,7 @@ final class Player: Screen {
     private func pause() {
         guard let engine = projection else { return }
         engine.pause()
-        if settled && !engine.activeSeek { actual = engine.ended ? engine.length : engine.ticks }
+        if settled && !engine.activeSeek { actual = reachedEnd || engine.ended ? engine.length : engine.ticks }
     }
 
     private func toggle() {
@@ -377,6 +400,7 @@ final class Player: Screen {
 
     override func playPause() -> Bool {
         switch mode {
+        case .following: playNext()
         case .preview: commitSeek(target, resume: true)
         case .controls, .watching: toggle()
         case .person, .choosing: projection?.play(); bare()
@@ -387,6 +411,7 @@ final class Player: Screen {
 
     override func back() -> Bool {
         switch mode {
+        case .following: finish()
         case .opening: leaveWithoutWriting()
         case .watching: leave()
         case .controls:
@@ -580,7 +605,13 @@ private extension Player {
         case .saved(let place):
             pendingFailure = nil
             if closeAfterReport || saving?.ticks == place.ticks { saved() }
-            if closeAfterReport { finish() }
+            if closeAfterReport {
+                let ended = reachedEnd || (place.seen && place.ticks == 0 && actual > 0)
+                order?.remember(item,finished:ended,for:library.account)
+                if reachedEnd, let next = order?.next(after:item), !whenInactive, !away {
+                    offerNext(next)
+                } else { finish() }
+            }
         case .skipped:
             if closeAfterReport { problem(.interrupted) }
         case .blocked(let error):
@@ -673,5 +704,67 @@ private final class BackgroundWindow {
     }
     func end() {
         if id != .invalid { UIApplication.shared.endBackgroundTask(id); id = .invalid }
+    }
+}
+
+private extension Player {
+    func offerNext(_ next: Title) {
+        clear(.following)
+        closeAfterReport = false
+        settled = false
+        viewing = nil
+        continuing = next
+        projection?.close()
+        projection = nil
+        overlay.place(Tint.room(),0,0,1920,1080)
+        if let frame = next.landscape ?? next.poster {
+            let image = overlay.place(Picture(),0,0,1920,1080)
+            image.display(frame,in:gallery,width:1840)
+            let shade = UIColor(white:0.03,alpha:0.96)
+            overlay.place(Tint([shade,shade.withAlphaComponent(0.67),.clear],at:[0,0.44,0.87],
+                               from:CGPoint(x:0,y:0.5),to:CGPoint(x:1,y:0.5)),0,0,1920,1080)
+        }
+        let prompt = order?.queue == nil ? "Up next" : "Next in shuffle"
+        let countdown = overlay.line(prompt,97,262,1050,62,38,weight:.semibold)
+        countdown.accessibilityIdentifier = "Next countdown"
+        let title = overlay.fitted(next.Name,94,334,975,87,weight:.bold,title:true)
+        title.accessibilityIdentifier = "Next episode"
+        let y = title.frame.maxY+15
+        overlay.line(next.line,98,y,950,54,32,weight:.medium,color:Ink.muted)
+        overlay.fitted(next.descriptionLine,98,y+61,899,32,lines:3)
+        let go = Command("▶  Play now","Play next",.pill,size:32) { [weak self] in self?.playNext() }
+        let stop = Command("Stop here","Stop here",.pill,size:32) { [weak self] in self?.finish() }
+        stop.entered = { [weak self] in self?.cancelCountdown() }
+        overlay.place(go,97,y+211,go.idealWidth,78)
+        overlay.place(stop,113+go.idealWidth,y+211,stop.idealWidth,78)
+        focus(go)
+        guard Preferences.forViewer(library.account).continueSeries,!UIAccessibility.isVoiceOverRunning else { return }
+        fade = Task { [weak self,weak countdown] in
+            for second in (1...10).reversed() {
+                guard !Task.isCancelled else { return }
+                countdown?.text = "\(prompt) in \(second)s"
+                try? await Task.sleep(for:.seconds(1))
+            }
+            guard !Task.isCancelled,let self,navigation?.topViewController === self,!whenInactive,!away else { return }
+            playNext()
+        }
+    }
+
+    func cancelCountdown() {
+        fade?.cancel()
+        let label = overlay.subviews.first { $0.accessibilityIdentifier == "Next countdown" } as? UILabel
+        label?.text = order?.queue == nil ? "Up next" : "Next in shuffle"
+    }
+
+    func playNext() {
+        guard mode == .following,let next = continuing,!whenInactive,!away else { return }
+        cancelCountdown()
+        saving = nil
+        interrupted = nil
+        timed = nil
+        pendingFailure = nil
+        backgroundSave = nil
+        item = next
+        begin(at:nil)
     }
 }

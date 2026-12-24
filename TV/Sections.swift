@@ -27,7 +27,12 @@ class LibraryPage: Screen {
 
     func update(_ changed: Title) {}
 
+    func episodes(_ title: Title, entry: Episodes.Entry = .browse) {
+        show(Episodes(title,library:library,gallery:gallery,entry:entry))
+    }
+
     func details(_ title: Title) {
+        if title.series { episodes(title); return }
         let detail = Feature(title, library: library, gallery: gallery)
         detail.onChange = { [weak self] item in self?.shell?.update(item) }
         show(detail)

@@ -141,6 +141,7 @@ final class Profile: Screen {
             do {
                 let fresh = try await library.title(item.id)
                 guard !Task.isCancelled, let self, navigation?.topViewController === self else { return }
+                if fresh.series { show(Episodes(fresh,library:library,gallery:gallery)); return }
                 let detail = Feature(fresh, library:library, gallery:gallery)
                 detail.onChange = { [weak self] changed in
                     (self?.navigation?.viewControllers.first as? Sections)?.update(changed)

@@ -233,9 +233,11 @@ final class Wall: LibraryPage, UICollectionViewDataSource, UICollectionViewDeleg
     }
 
     override func playPause() -> Bool {
-        guard filters == nil, let selected, selected.play, grid.indexPathsForVisibleItems.contains(where: {
+        guard filters == nil, let selected, grid.indexPathsForVisibleItems.contains(where: {
             $0.item == position && grid.cellForItem(at: $0)?.isFocused == true
         }) else { return false }
+        if selected.series { episodes(selected,entry:.play); return true }
+        guard selected.play else { return false }
         let player = Player(selected, at: nil, library: library, gallery: gallery)
         player.onReturn = { [weak self] in
             Task { [weak self] in

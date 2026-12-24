@@ -1,0 +1,231 @@
+import Foundation
+
+/// A viewer can follow one episode while sampling the rest of the same show.
+/// Keep the ordered place locally. Jellyfin still receives each real viewing.
+struct Following: Codable, Sendable {
+    let series: String
+    let episode: String
+    let when: Date
+    let seen: Bool
+
+    private static func key(_ user: Account) -> String {
+        "following." + user.serverID + "." + user.viewer.Id
+    }
+
+    static func list(_ user: Account) -> [Self] {
+        guard let data = UserDefaults.standard.data(forKey:key(user)),
+              let entries = try? JSONDecoder().decode([Self].self, from:data) else { return [] }
+        return entries.filter { $0.series.isServiceID && $0.episode.isServiceID }
+    }
+
+    func valid(_ item: Title) -> Bool {
+        item.id == episode && item.episode && item.SeriesId == series &&
+        item.play && (seen || item.UserData?.seen != true || item.start > 0)
+    }
+
+    @MainActor static func set(_ item: Title?, series: String, for viewer: Account) {
+        guard series.isServiceID else { return }
+        var entries = list(viewer).filter { $0.series != series }
+        if let item {
+            guard item.episode, item.play, item.SeriesId == series, item.id.isServiceID else { return }
+            entries.insert(Self(series:series,episode:item.id,when:Date(),seen:item.UserData?.seen == true), at:0)
+        }
+        let defaults = UserDefaults.standard
+        if entries.isEmpty { defaults.removeObject(forKey:key(viewer)) }
+        else if let bytes = try? JSONEncoder().encode(Array(entries.prefix(120))) {
+            defaults.set(bytes,forKey:key(viewer))
+        }
+    }
+}
+
+struct EpisodeGuide: Sendable {
+    struct Season: Sendable {
+        let number: Int?
+        let name: String
+        let first: Int
+        let count: Int
+    }
+
+    let series: String
+    let episodes: [Title]
+    let seasons: [Season]
+    let following: Title?
+    let established: Bool
+
+    init(series: String, items: [Title], next: Title?, saved: Following?) {
+        self.series = series
+        var unique = Set<String>()
+        let ordered = items.filter {
+            $0.episode && $0.SeriesId == series && $0.id.isServiceID && unique.insert($0.id).inserted
+        }
+        episodes = ordered
+        let groups = Dictionary(grouping:ordered.indices,by:{ ordered[$0].ParentIndexNumber })
+        seasons = groups.compactMap { number, indices -> Season? in
+            guard let first = indices.first else { return nil }
+            let fallback = number.map { $0 == 0 ? "Specials" : "Season \($0)" } ?? "Other episodes"
+            let name = ordered[first].SeasonName.flatMap { $0.isEmpty ? nil : $0 } ?? fallback
+            return Season(number:number,name:name,first:first,count:indices.count)
+        }.sorted { $0.first < $1.first }
+
+        let all = ordered.filter(\.play)
+        let regular = all.filter { $0.ParentIndexNumber != 0 }
+        let normal = regular.isEmpty ? all : regular
+        let held = saved.flatMap { record in all.first(where:record.valid) }
+        let paused = all.filter { $0.start > 0 }.max { a,b in
+            if (a.localTime != nil) != (b.localTime != nil) { return b.localTime != nil }
+            return (a.UserData?.LastPlayedDate ?? "") < (b.UserData?.LastPlayedDate ?? "")
+        }
+        let upcoming = normal.first { $0.id == next?.id && $0.UserData?.seen != true }
+        let first = normal.first { $0.UserData?.seen != true }
+        following = held ?? paused ?? upcoming ?? first ?? normal.first
+        established = held != nil || paused != nil || (first != nil && normal.contains { $0.UserData?.seen == true })
+    }
+
+    func position(_ id: String?) -> Int? { episodes.firstIndex { $0.id == id } }
+
+    func jump(_ season: Season) -> Int {
+        let entries = episodes.indices.filter { episodes[$0].ParentIndexNumber == season.number && episodes[$0].play }
+        if let next = position(following?.id), entries.contains(next) { return next }
+        return entries.first { episodes[$0].start > 0 } ??
+               entries.first { episodes[$0].UserData?.seen != true } ?? entries.first ?? season.first
+    }
+
+    func candidates(_ scope: Season?) -> [Title] {
+        episodes.filter { title in
+            let inside = scope.map { $0.number == title.ParentIndexNumber } ?? true
+            return Decisions.canShuffle(playable:title.play, inside:inside, started:title.start > 0,
+                                        reserved:established && following?.id == title.id)
+        }
+    }
+
+    func shuffle(_ scope: Season?, avoiding first: String? = nil) -> [Title] {
+        var queue = candidates(scope).shuffled()
+        if queue.count > 1, queue[0].id == first { queue.swapAt(0,Int.random(in:1..<queue.count)) }
+        return queue
+    }
+
+    func after(_ current: Title) -> Title? {
+        guard let index = position(current.id) else { return nil }
+        return episodes.dropFirst(index+1).first {
+            $0.play && ($0.ParentIndexNumber == 0) == (current.ParentIndexNumber == 0)
+        }
+    }
+
+    @MainActor func remember(_ episode: Title, shuffled: Bool, finished: Bool,
+                             chose: Bool = false, for viewer: Account) {
+        guard episode.SeriesId == series, episode.play else { return }
+        let previous = Following.list(viewer).first { $0.series == series }
+        let anchor = previous.flatMap { record in episodes.first(where:record.valid) } ?? following
+        let decision = Decisions.episode(shuffle:shuffled, current:anchor?.id == episode.id,
+                                         finished:finished, chose:chose)
+        switch decision {
+        case .keep:
+            if let anchor, previous?.episode != anchor.id {
+                Following.set(anchor,series:series,for:viewer)
+            }
+        case .advance:
+            Following.set(after(episode),series:series,for:viewer)
+        case .follow:
+            Following.set(episode,series:series,for:viewer)
+        }
+    }
+}
+
+extension Library {
+    func guide(_ series: String) async throws -> EpisodeGuide {
+        let path = "Shows/\(try series.validID())/Episodes"
+        let query = ["userId":userID, "fields":"Overview", "enableImages":"true", "enableUserData":"true",
+                     "isMissing":"false", "imageTypeLimit":"1", "enableTotalRecordCount":"true"]
+        async let server: Shelf = connection.get("Shows/NextUp", ["userId":userID,"seriesId":series,"limit":"1"])
+        var items: [Title] = []
+        let limit = 180
+        var heads = Set<String>()
+        while true {
+            let page: Shelf = try await connection.get(path, query.merging([
+                "startIndex":String(items.count), "limit":String(limit)
+            ]) { $1 })
+            try Task.checkCancellation()
+            guard let head = page.Items.first else { break }
+            guard heads.insert(head.id).inserted else { throw Failure.invalid }
+            items.append(contentsOf:page.Items)
+            if let size = page.TotalRecordCount, size > 0, items.count >= size { break }
+            if (page.TotalRecordCount ?? 0) <= 0, page.Items.count < limit { break }
+        }
+        let next: Title?
+        do { next = try await server.Items.first }
+        catch {
+            if error as? Failure == .expired { throw error }
+            try Task.checkCancellation()
+            next = nil
+        }
+        for note in LocalPlace.latest(account) {
+            if let i = items.firstIndex(where:{ $0.id == note.edition.item }),
+               items[i].duration == note.edition.duration, items[i].UserData?.matches(note.baseline) == true {
+                items[i].localTime = note.ticks
+            }
+        }
+        return EpisodeGuide(series:series,items:items,next:next,
+                            saved:Following.list(account).first { $0.series == series })
+    }
+
+    func markSeen(_ item: Title, value: Bool) async throws -> Title {
+        try await connection.act("UserPlayedItems/\(try item.id.validID())",method:value ? "POST" : "DELETE",
+                                 query:["userId":userID])
+        return try await title(item.id)
+    }
+
+    /// Reconcile both Resume and Next Up. Fetch missing anchors together, with the
+    /// signed-in viewer, so that a removed or restricted item cannot reappear.
+    func ordered(_ resume: [Title], _ next: [Title]) async throws -> ([Title],[Title]) {
+        let pins = Following.list(account)
+        guard !pins.isEmpty else { return (resume,next) }
+        let represented = Set((resume+next).map(\.showID))
+        let relevant = pins.enumerated().compactMap { i,p in
+            i < 8 || represented.contains(p.series) ? p : nil
+        }
+        var found: [String:Title] = [:]
+        for item in next + resume { found[item.id] = item }
+        let missing = relevant.filter { found[$0.episode] == nil }
+        if !missing.isEmpty {
+            do {
+                let fresh: Shelf = try await connection.get("Items",[
+                    "ids":missing.map(\.episode).joined(separator:","), "userId":userID,
+                    "fields":"Overview,Genres,People", "enableImages":"true", "enableUserData":"true"
+                ])
+                for item in fresh.Items { found[item.id] = item }
+            } catch {
+                if error as? Failure == .expired { throw error }
+                try Task.checkCancellation()
+            }
+        }
+        var normal: [String:Title] = [:]
+        for pin in relevant {
+            if let candidate = found[pin.episode], pin.valid(candidate) { normal[pin.series] = candidate }
+        }
+        var used = Set<String>()
+        func orderedItems(_ list: [Title]) -> [Title] {
+            list.compactMap { item in
+                guard used.insert(item.showID).inserted else { return nil }
+                return normal[item.showID] ?? item
+            }
+        }
+        let a = orderedItems(resume)
+        let b = orderedItems(next + relevant.compactMap { normal[$0.series] })
+        return (a,b)
+    }
+}
+
+struct EpisodeOrder: Sendable {
+    let guide: EpisodeGuide
+    let queue: [Title]?
+
+    func next(after item: Title) -> Title? {
+        guard let queue else { return guide.after(item) }
+        guard let i = queue.firstIndex(where:{ $0.id == item.id }),i+1 < queue.count else { return nil }
+        return queue[i+1]
+    }
+
+    @MainActor func remember(_ item: Title, finished: Bool, for user: Account) {
+        guide.remember(item,shuffled:queue != nil,finished:finished,for:user)
+    }
+}

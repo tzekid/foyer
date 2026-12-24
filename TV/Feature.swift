@@ -3,6 +3,8 @@ import UIKit
 @MainActor
 final class Feature: Screen {
     var item: Title
+    var order: EpisodeGuide?
+    var startWithCast = false
     var onChange: ((Title) -> Void)?
     let library: Library
     let gallery: Gallery
@@ -49,7 +51,7 @@ final class Feature: Screen {
         }
         let name = info.fitted(item.Name, -2, y, 1010, item.Name.count > 23 ? 92 : 108, weight: .bold, title: true)
         y = name.frame.maxY + 10
-        var line = item.line
+        var line = item.parts.filter { $0 != item.number }.joined(separator:"   ")
         if item.offline { line += "    Catalog only" }
         let ends = FilmTime.ends(item.remaining)
         if !ends.isEmpty { line += "    Ends " + ends }
@@ -93,9 +95,27 @@ final class Feature: Screen {
             buildStrip(cast)
             add("Cast", "Cast") { page in page.focus(page.people.first) }
         }
+        if item.episode, item.SeriesId != nil {
+            if order == nil {
+                add("All episodes","All episodes") { $0.show(Episodes($0.item,library:$0.library,gallery:$0.gallery)) }
+            } else if order?.following?.id != item.id && item.play {
+                add("Continue from here","Follow episode") { page in
+                    page.order?.remember(page.item,shuffled:false,finished:false,chose:true,for:page.library.account)
+                    page.onChange?(page.item)
+                    _ = page.back()
+                }
+            }
+        }
+        if item.play {
+            add(item.UserData?.seen == true ? "Mark as unwatched" : "Mark as watched","Watch status") { $0.toggleSeen() }
+        }
         selection = add(item.UserData?.IsFavorite == true ? "♥  In favorites" : "♡  Favorite", "Favorite") { $0.toggleFavorite() }
         add("Back", "Back") { _ = $0.back() }
-        preferred = actions.subviews.first
+        if startWithCast,let first = people.first {
+            preferred = first
+            position(index:0)
+            startWithCast = false
+        } else { preferred = actions.subviews.first }
     }
 
     override func playPause() -> Bool {
@@ -106,6 +126,7 @@ final class Feature: Screen {
 
     private func play() {
         let player = Player(item, at: nil, library: library, gallery: gallery)
+        if let order { player.order = EpisodeOrder(guide:order,queue:nil) }
         player.onReturn = { [weak self] in
             guard let self else { return }
             job = Task { [weak self, library, item] in
@@ -128,6 +149,26 @@ final class Feature: Screen {
         let captions = streams.contains { $0.Type == "Subtitle" } ? "Subtitles" : nil
         let rating = item.CommunityRating.map { String(format: "%.1f/10", $0) }
         return [quality, language, captions, rating].compactMap { $0 }.joined(separator: "    ")
+    }
+
+    private func toggleSeen() {
+        guard favoriteJob == nil else { return }
+        let value = item.UserData?.seen != true
+        favoriteJob = Task { [weak self,library,item] in
+            defer { self?.favoriteJob = nil }
+            do {
+                let fresh = try await library.markSeen(item,value:value)
+                guard !Task.isCancelled,let self else { return }
+                if value { order?.remember(item,shuffled:false,finished:true,for:library.account) }
+                if let note = LocalPlace.latest(library.account).first(where:{ $0.edition.item == item.id }) {
+                    note.clear(for:library.account)
+                }
+                self.item = fresh
+                onChange?(fresh)
+                draw()
+                focus(actions.subviews.first { $0.accessibilityIdentifier == "Watch status" })
+            } catch { self?.alert(error) }
+        }
     }
 
     private func toggleFavorite() {

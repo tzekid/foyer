@@ -26,6 +26,16 @@ enum Decisions {
         actions[phase.rawValue][closing ? 1 : 0]
     }
 
+    enum EpisodeStep { case keep, follow, advance }
+    private static let order: [EpisodeStep] = [.keep, .follow, .keep, .follow, .keep, .follow, .advance, .advance, .keep, .keep, .keep, .keep, .keep, .keep, .keep, .keep]
+    private static let offers = [false, false, false, false, false, false, false, false, false, false, false, false, true, false, false, false]
+    static func episode(shuffle: Bool, current: Bool, finished: Bool, chose: Bool) -> EpisodeStep {
+        order[key(shuffle, current, finished, chose)]
+    }
+    static func canShuffle(playable: Bool, inside: Bool, started: Bool, reserved: Bool) -> Bool {
+        offers[key(playable, inside, started, reserved)]
+    }
+
     enum Report { case stopAndSignIn, waitForPicture, retry, ask, send }
     private static let reports: [Report] = [
         .stopAndSignIn, .stopAndSignIn, .stopAndSignIn, .stopAndSignIn,
