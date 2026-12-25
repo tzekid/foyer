@@ -37,6 +37,7 @@ final class Screening {
     private var viewing: Viewing?
     private var note: LocalPlace?
     private var sceneCredits: SceneCredits?
+    private var pictureTime: Int64?
     private var settled = false
     private var ended = false
     private var wasPlaying = false
@@ -157,7 +158,7 @@ final class Screening {
         if screen.broken { fail(Failure.interrupted); return }
         if screen.ended { ended = true; position = length; leave(); return }
         waitText = screen.waiting
-        if !screen.activeSeek { position = screen.ticks }
+        if !screen.activeSeek, screen.playing { position = screen.ticks }
         playing = screen.playing
         let sample = screen.subtitles()
         if subtitle != sample.text { subtitle = sample.text }
@@ -202,15 +203,17 @@ final class Screening {
 
     private func stopClock() {
         guard let screen = projection else { return }
+        let advancing = playing
         screen.pause()
         playing = false
-        if settled && !screen.activeSeek && !ended { position = screen.ticks }
+        if advancing && settled && !screen.activeSeek && !ended { position = screen.ticks }
         dismissControls?.cancel()
         controls = true
     }
 
     private func namesHere() {
         guard let screen = projection, settled, let time = screen.picturePosition else { scene = []; return }
+        pictureTime = time
         scene = sceneCredits?.people(at:time,playing:screen.source.edition) ?? []
     }
 
@@ -297,6 +300,20 @@ final class Screening {
                 if !Task.isCancelled { self?.fail(error) }
             }
         }
+    }
+
+
+    var previously: [SceneCredits.Moment] {
+        guard let screen = projection, let marker = pictureTime else { return [] }
+        return sceneCredits?.earlier(at:marker,playing:screen.source.edition,person:person) ?? []
+    }
+
+    func visit(_ moment: SceneCredits.Moment) {
+        guard moment.start <= position else { return }
+        person = nil
+        panel = nil
+        preview(at:moment.start+min(FilmTime.unit/4,(moment.end-moment.start)/2))
+        commit()
     }
 
     private var closing = false

@@ -68,4 +68,26 @@ struct SceneCredits: Sendable {
             return actor
         }
     }
+    struct Moment: Identifiable {
+        let credit: Credit
+        let start: Int64
+        let end: Int64
+        var id: String { (credit.Id ?? "") + "-" + String(start) }
+    }
+
+    /// The paused picture is the spoiler boundary. A viewer can revisit
+    /// earlier appearances without seeing who turns up later.
+    func earlier(at ticks:Int64, playing current:Edition, person:Credit? = nil) -> [Moment] {
+        guard current == edition, ticks >= 0, ticks < current.duration else { return [] }
+        var seen = Set(people(at:ticks,playing:current).compactMap(\.Id))
+        var result: [Moment] = []
+        for (span,credit) in rows where span.start < ticks && span.end <= ticks {
+            guard credit.Id == span.person else { continue }
+            if let person {
+                guard person.Id == span.person, person.Role == credit.Role else { continue }
+            } else if !seen.insert(span.person).inserted { continue }
+            result.append(Moment(credit:credit,start:span.start,end:span.end))
+        }
+        return result
+    }
 }

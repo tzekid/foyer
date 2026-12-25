@@ -1,0 +1,436 @@
+import SwiftUI
+
+struct PlaybackView: View {
+    @State private var model: Screening
+    @Environment(\.scenePhase) private var phase
+    @Environment(ViewerLink.self) private var viewer
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+    @State private var panelOnRight = false
+
+    init(room:ScreeningRoom, showing: Showing) {
+        _model = State(initialValue:Screening(room:room,showing:showing))
+    }
+
+    init(_ session:Screening) { _model = State(initialValue:session) }
+
+    var body: some View {
+        GeometryReader { proxy in
+            let size = proxy.size
+            let tall = size.height > size.width && size.width < 630
+            let active = model.phase == .playing || model.phase == .preview || model.phase == .seeking
+            let visible = tall || model.controls || voiceOver
+            ZStack {
+                Color.black.ignoresSafeArea()
+                if tall { pocket(size) }
+                else { theater(size,visible:visible) }
+                if let panel = model.panel, active {
+                    overlay(panel,size:size,tall:tall)
+                }
+                if !active { intermission(size) }
+            }
+            .foregroundStyle(Light.paper)
+            .frame(width:size.width,height:size.height)
+            #if os(macOS)
+            .focusable()
+            .focusEffectDisabled()
+            .onContinuousHover { point in
+                if case .active = point { model.reveal() }
+            }
+            .onExitCommand { model.back() }
+            .onKeyPress(.space) {
+                guard model.panel == nil, model.phase == .playing else { return .ignored }
+                model.toggle()
+                return .handled
+            }
+            .onMoveCommand { command in
+                guard model.panel == nil else { return }
+                if command == .left { model.skip(-10) }
+                if command == .right { model.skip(10) }
+            }
+            #endif
+        }
+        .background(.black)
+        .onAppear { model.begin() }
+        .onDisappear { model.disappear() }
+        .onChange(of:viewer.blocked) { _, guardUp in
+            if guardUp { model.suspend() }
+            else if phase == .active { model.wake() }
+        }
+        #if os(iOS)
+        .statusBarHidden(true)
+        .persistentSystemOverlays(.hidden)
+        .onChange(of:phase) { _, moment in
+            if moment == .inactive { model.interrupt() }
+            if moment == .background { model.suspend() }
+            if moment == .active && !viewer.blocked { model.wake() }
+        }
+        #elseif os(macOS)
+        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for:NSWorkspace.willSleepNotification)) { _ in
+            viewer.blocked = true
+            model.suspend()
+        }
+        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for:NSWorkspace.didWakeNotification)) { _ in
+            Task { await viewer.checkViewer() }
+        }
+        #endif
+    }
+
+    private var title: String {
+        model.item.episode ? model.item.number + "  " + model.item.Name : model.item.Name
+    }
+
+    private var timeLabel: String {
+        FilmTime.stamp(model.phase == .preview || model.phase == .seeking ? model.target : model.position)
+    }
+
+    private func image(clearance:CGFloat) -> some View {
+        FilmPicture(model:model)
+            .overlay {
+                CaptionLayer(model:model,clearance:clearance)
+            }
+            .contentShape(.rect)
+            .onTapGesture { model.toggleControls() }
+            .accessibilityLabel(title)
+            .accessibilityAction { model.toggle() }
+    }
+
+    private func theater(_ size:CGSize,visible:Bool) -> some View {
+        let compact = size.height < 500
+        let edge: CGFloat = compact ? 12 : 24
+        let ready = model.phase == .playing || model.phase == .preview || model.phase == .seeking
+        return ZStack {
+            image(clearance: visible && model.panel == nil ? (compact ? 82 : 101) : 14)
+                .ignoresSafeArea()
+            if ready && visible && model.panel == nil {
+                VStack(spacing:0) {
+                    HStack(spacing:13) {
+                        close
+                        Text(title).font(.marquee(compact ? 21 : 26)).lineLimit(1)
+                        Spacer()
+                        if model.warning { saveWarning }
+                    }
+                    .padding(.horizontal,edge)
+                    .padding(.top,compact ? 0 : 13)
+                    .padding(.bottom,22)
+                    .background(LinearGradient(colors:[.black.opacity(0.7),.clear],startPoint:.top,endPoint:.bottom))
+                    Spacer(minLength:0)
+                    Timeline(model:model,portrait:false)
+                    HStack(spacing:compact ? 2 : 12) {
+                        playButton(big:false)
+                        seekButton(-10)
+                        seekButton(10)
+                        Text(timeLabel + " of " + FilmTime.stamp(model.length))
+                            .font(.subheadline.monospacedDigit()).lineLimit(1).minimumScaleFactor(0.75)
+                        Spacer(minLength:0)
+                        if size.width >= 930 {
+                            Text(endTime).font(.subheadline.monospacedDigit()).foregroundStyle(Light.quieter)
+                        }
+                        people(compact:size.width < 760)
+                        tracks(compact:size.width < 855)
+                        #if os(macOS)
+                        circleButton("Full screen",icon:"arrow.up.left.and.arrow.down.right") {
+                            NSApp.keyWindow?.toggleFullScreen(nil)
+                        }
+                        #endif
+                    }
+                    .padding(.bottom,compact ? 0 : 12)
+                }
+                .padding(.horizontal,edge)
+                .background(alignment:.bottom) {
+                    LinearGradient(colors:[.clear,.black.opacity(0.82)],startPoint:.top,endPoint:.bottom)
+                        .frame(height:compact ? 119 : 172).allowsHitTesting(false)
+                }
+            }
+            feedback
+        }
+    }
+
+    private var endTime: String {
+        "Ends " + FilmTime.ends(max(0,model.length - (model.phase == .preview ? model.target : model.position)))
+    }
+
+    private func pocket(_ size: CGSize) -> some View {
+        let small = size.height < 635
+        let width = size.width
+        let pixels = min(width * 9/16, size.height * 0.39)
+        return VStack(spacing:0) {
+            HStack(spacing:12) {
+                close
+                Spacer()
+                people(compact:false)
+                Spacer()
+                tracks(compact:true)
+            }.padding(.horizontal,12)
+            image(clearance:6)
+                .frame(width:width,height:pixels)
+                .overlay { feedback }
+            VStack(alignment:.leading,spacing:small ? 6 : 13) {
+                Text(title).font(.marquee(small ? 26 : 33)).lineLimit(2)
+                Timeline(model:model,portrait:true)
+                HStack {
+                    Text(timeLabel).accessibilityIdentifier("Elapsed")
+                    Spacer()
+                    Text(endTime)
+                }.font(.subheadline.monospacedDigit().weight(.medium))
+                HStack(spacing:30) {
+                    Spacer()
+                    seekButton(-10)
+                    playButton(big:true)
+                    seekButton(10)
+                    Spacer()
+                }
+                .padding(.top,small ? 2 : 10)
+                if model.warning { saveWarning }
+                if !small, let screen = model.projection {
+                    let voice = screen.audio.first { $0.id == model.audioID }?.name
+                    let subtitle = screen.captions.first { $0.id == model.captionID }?.name
+                    Text([voice,subtitle.map { "Subtitles · " + $0 }].compactMap { $0 }.joined(separator:"   "))
+                        .font(.footnote.weight(.medium))
+                        .foregroundStyle(Light.quieter).lineLimit(2)
+                }
+            }
+            .padding(.horizontal,18)
+            .padding(.top,small ? 4 : 16)
+            Spacer(minLength:0)
+        }.background(Color(red:0.014,green:0.047,blue:0.068))
+    }
+
+    private var saveWarning: some View {
+        Label("Saved on this device",systemImage:"exclamationmark.icloud")
+            .font(.caption.weight(.medium)).lineLimit(1).foregroundStyle(.yellow)
+    }
+
+    @ViewBuilder private var feedback: some View {
+        if model.phase == .seeking {
+            Label("Moving to " + timeLabel,systemImage:"clock").padding(14).background(.black.opacity(0.76),in:.capsule)
+        } else if let text = model.waitText,model.phase == .playing {
+            ProgressView(text).padding(14).background(.black.opacity(0.76),in:.rect(cornerRadius:13))
+        }
+    }
+
+    private var close: some View {
+        circleButton("Close player",icon:"xmark",filled:true) { model.leave() }
+    }
+
+    private func circleButton(_ title: String, icon:String, filled:Bool = false, go:@escaping () -> Void) -> some View {
+        Button(action:go) {
+            Image(systemName:icon)
+                .font(.system(size:18,weight:.medium))
+                .frame(width:40,height:40)
+                .background(.white.opacity(filled ? 0.115 : 0),in:.circle)
+                .padding(2)
+                .contentShape(.rect)
+        }.buttonStyle(.plain)
+            .accessibilityLabel(title)
+            .accessibilityIdentifier(title)
+            .help(title)
+    }
+
+    private func seekButton(_ step:Int64) -> some View {
+        circleButton(step > 0 ? "Forward 10 seconds" : "Back 10 seconds",icon:step > 0 ? "goforward.10" : "gobackward.10") {
+            model.skip(step)
+        }.disabled(model.phase != .playing)
+    }
+
+    private func playButton(big:Bool) -> some View {
+        let name = model.playing ? "Pause" : "Play"
+        return Button { model.toggle() } label:{
+            Image(systemName:model.playing ? "pause.fill" : "play.fill")
+                .font(.system(size:big ? 25 : 19,weight:.semibold))
+                .frame(width:big ? 68 : 44,height:big ? 68 : 44)
+                .foregroundStyle(big ? Light.dark : Light.paper)
+                .background(big ? Light.paper : .clear,in:.circle)
+                .contentShape(.rect)
+        }.buttonStyle(.plain)
+            .accessibilityLabel(name).accessibilityIdentifier(name).help(name)
+            .disabled(model.phase != .playing)
+    }
+
+    @ViewBuilder private func people(compact:Bool) -> some View {
+        if !model.item.cast.isEmpty {
+            let text = model.scene.isEmpty ? "Cast" : "Who’s here?"
+            if compact {
+                circleButton(text,icon:"person.2",filled:true) { model.present(.people) }
+            } else {
+                Button(text) { model.present(.people) }.buttonStyle(CinemaButton(compact:true)).accessibilityIdentifier("Cast")
+            }
+        }
+    }
+
+    @ViewBuilder private func tracks(compact:Bool) -> some View {
+        if compact {
+            circleButton("Sound and subtitles",icon:"captions.bubble",filled:true) { model.present(.tracks) }
+        } else {
+            Button { model.present(.tracks) } label: { Label("Sound and subtitles",systemImage:"captions.bubble") }
+                .buttonStyle(CinemaButton(compact:true))
+                .accessibilityIdentifier("Sound and subtitles")
+        }
+    }
+
+    private func overlay(_ panel:Screening.Panel,size:CGSize,tall:Bool) -> some View {
+        let compact = size.height < 500
+        let people = panel == .people
+        let onRight = panelOnRight || !people
+        let alignment:Alignment = tall ? .bottom : (onRight ? .trailing : .leading)
+        let margin:CGFloat = compact || tall ? 10 : 24
+        let width = tall ? size.width - 2*margin : min(size.width*0.52,people ? 379 : 327)
+        let maxHeight = tall ? max(216,size.height - size.width*9/16 - 61) : (size.height - margin*2)
+        return ZStack(alignment:alignment) {
+            Rectangle().fill(.black.opacity(0.001)).contentShape(.rect).ignoresSafeArea()
+                .onTapGesture { model.person = nil; model.panel = nil }
+                .accessibilityHidden(true)
+            VStack(alignment:.leading,spacing:9) {
+                HStack(spacing:8) {
+                    if model.person != nil {
+                        circleButton("Back to cast",icon:"chevron.left",filled:true) { model.person = nil }
+                        Text(FilmTime.stamp(model.position)).font(.caption.monospacedDigit())
+                    } else if people {
+                        Text(FilmTime.stamp(model.position)).font(.callout.weight(.medium).monospacedDigit())
+                    } else {
+                        Text("Sound and subtitles").font(.headline)
+                    }
+                    Spacer(minLength:0)
+                    if !tall && people {
+                        let label = onRight ? "Move left" : "Move right"
+                        Button(label) { panelOnRight.toggle() }.buttonStyle(CinemaButton(compact:true))
+                    }
+                    circleButton("Done",icon:"xmark",filled:true) {
+                        model.person = nil
+                        model.panel = nil
+                        model.reveal()
+                    }
+                }
+                if people { SceneCard(model:model) }
+                else { TrackPanel(model:model) }
+            }
+            .padding(.horizontal,16).padding(.vertical,12)
+            .frame(width:width)
+            .frame(maxHeight:maxHeight)
+            .background(Color(red:0.034,green:0.069,blue:0.088).opacity(0.966),in:.rect(cornerRadius:20))
+            .overlay { RoundedRectangle(cornerRadius:20).stroke(.white.opacity(0.14)) }
+            .padding(margin)
+            .shadow(color:.black.opacity(0.5),radius:11)
+            .accessibilityAddTraits(.isModal)
+        }
+    }
+
+    private func intermission(_ size:CGSize) -> some View {
+        let low = size.height < 470
+        return VStack(spacing:0) {
+            Spacer(minLength:8)
+            ViewThatFits(in:.vertical) {
+                notice
+                ScrollView { notice }
+            }
+            .frame(maxWidth:440)
+            .padding(low ? 14 : 22)
+            .background(Color(red:0.047,green:0.067,blue:0.085).opacity(0.97),in:.rect(cornerRadius:20))
+            .overlay { RoundedRectangle(cornerRadius:20).stroke(.white.opacity(0.14)) }
+        }
+        .padding(low ? 9 : 22)
+        .frame(maxWidth:.infinity,maxHeight:.infinity)
+        .background(.black.opacity(0.28))
+        .accessibilityAddTraits(.isModal)
+    }
+
+    private var notice: some View {
+        VStack(alignment:.leading,spacing:14) {
+            Text(title).font(.subheadline.weight(.medium)).foregroundStyle(Light.quieter).lineLimit(2)
+            if let next = model.upcoming {
+                let text = model.countdown.map { "Up next in \($0)" } ?? "Up next"
+                Text(text).font(.headline.monospacedDigit())
+                HStack {
+                    ArtworkView(next.primary,in:model.room.gallery,width:320)
+                        .frame(width:118,height:70).clipShape(.rect(cornerRadius:8))
+                    VStack(alignment:.leading) {
+                        Text(next.number).foregroundStyle(Light.blue)
+                        Text(next.Name).font(.marquee(24)).lineLimit(2)
+                    }
+                }
+                HStack {
+                    Button("Play now") { model.playNext() }.buttonStyle(CinemaButton(primary:true))
+                    Button(model.countdown == nil ? "Done" : "Cancel") { model.back() }.buttonStyle(CinemaButton())
+                }
+            } else if let other = model.other, let local = model.local {
+                Text("Your place changed").font(.marquee(32))
+                Text("Which position should you keep?").foregroundStyle(Light.quieter)
+                Button(other.seen && other.ticks == 0 ? "Watched on another device" : "Jellyfin   " + FilmTime.stamp(other.ticks)) {
+                    model.choose(server:true)
+                }.buttonStyle(CinemaButton(primary:true))
+                #if os(macOS)
+                let device = "This Mac"
+                #else
+                let device = "This iPhone"
+                #endif
+                Button(device + "   " + FilmTime.stamp(local)) { model.choose(server:false) }.buttonStyle(CinemaButton())
+                Button("Decide later") { model.leave() }.buttonStyle(.plain)
+            } else if let fault = model.fault {
+                Text("Playback stopped").font(.marquee(31))
+                Text(fault).fixedSize(horizontal:false,vertical:true)
+                if model.position > 0 { Text("At " + FilmTime.stamp(model.position)).foregroundStyle(Light.quieter) }
+                HStack {
+                    Button("Try again") { model.retry() }.buttonStyle(CinemaButton(primary:true))
+                    Button("Go back") { model.leave() }.buttonStyle(CinemaButton())
+                }
+            } else {
+                HStack {
+                    ProgressView().controlSize(.small)
+                    Text(model.phase == .saving ? "Saving your place…" : "Opening video…").font(.headline)
+                    Spacer()
+                    if model.phase != .saving { Button("Cancel") { model.leave() }.buttonStyle(CinemaButton()) }
+                }
+            }
+        }
+        .frame(maxWidth:.infinity,alignment:.leading)
+    }
+}
+
+private struct TrackPanel: View {
+    let model: Screening
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment:.leading,spacing:5) {
+                if let screen = model.projection {
+                    section("Subtitles")
+                    option("Off",model.captionID == nil) { model.changeCaptions(nil) }
+                    ForEach(screen.captions,id:\.id) { item in
+                        option(item.name,model.captionID == item.id) { model.changeCaptions(item.id) }
+                    }
+                    if screen.captions.isEmpty {
+                        Text("This copy has no subtitle tracks.").font(.callout).foregroundStyle(Light.quieter).padding(.vertical,8)
+                    }
+                    section("Sound").padding(.top,13)
+                    ForEach(screen.audio,id:\.id) { item in
+                        option(item.name,model.audioID == item.id) { model.changeAudio(item.id) }
+                    }
+                    if screen.audio.isEmpty {
+                        Text("This copy has no audio track.").font(.callout).foregroundStyle(Light.quieter)
+                    }
+                }
+            }
+            .frame(maxWidth:.infinity,alignment:.leading)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+    }
+
+    private func section(_ text:String) -> some View {
+        Text(text).font(.headline).foregroundStyle(Light.quieter).accessibilityAddTraits(.isHeader)
+    }
+
+    private func option(_ title:String,_ chosen:Bool,choose:@escaping ()->Void) -> some View {
+        Button(action:choose) {
+            HStack(spacing:11) {
+                Image(systemName:"checkmark").opacity(chosen ? 1 : 0)
+                Text(title).multilineTextAlignment(.leading)
+                Spacer(minLength:0)
+            }.font(.body.weight(.medium)).padding(.horizontal,9)
+                .frame(minHeight:43)
+                .foregroundStyle(chosen ? Light.dark : Light.paper)
+                .background(chosen ? Light.blue : .clear,in:.rect(cornerRadius:9))
+                .contentShape(.rect)
+        }.buttonStyle(.plain)
+            .accessibilityLabel(title)
+            .accessibilityAddTraits(chosen ? .isSelected : [])
+    }
+}
