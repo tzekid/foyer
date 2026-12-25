@@ -23,6 +23,7 @@ targets:
     platform: tvOS
     sources:
       - TV
+      - Playback
       - Core
       - path: Licenses
         type: folder

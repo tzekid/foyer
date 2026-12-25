@@ -245,20 +245,8 @@ final class Player: Screen, UIGestureRecognizerDelegate {
     }
 
     private func load(_ engine: Projection, at ticks: Int64, paused: Bool) async throws {
-        try await engine.open(at: ticks)
-        let deadline = ContinuousClock.now.advanced(by: .seconds(18))
-        while true {
-            try Task.checkCancellation()
-            guard projection === engine, mode == .opening else { return }
-            if engine.broken || .now > deadline { throw Failure.interrupted }
-            let now = engine.ticks
-            if !engine.activeSeek && now >= max(0, ticks - FilmTime.unit) && now < ticks + FilmTime.unit * 12 &&
-                (engine.ready || now > ticks) {
-                if await engine.rendered() { break }
-            }
-            try await Task.sleep(for: .milliseconds(90))
-        }
-        try Task.checkCancellation()
+        try await engine.open(at:ticks)
+        guard projection === engine, mode == .opening, !away, !disposed else { return }
         actual = engine.ticks
         settled = true
         interrupted = nil
@@ -523,20 +511,16 @@ final class Player: Screen, UIGestureRecognizerDelegate {
         let wait = overlay.line("Seeking to " + FilmTime.stamp(ticks), 250, 848, 1420, 80, 46, weight: .bold)
         wait.textAlignment = .center
         seek = Task { [weak self] in
-            await engine.seek(ticks)
-            let until = ContinuousClock.now.advanced(by: .seconds(10))
-            while !Task.isCancelled && ContinuousClock.now < until {
-                if !engine.activeSeek, abs(engine.ticks - ticks) < 2 * FilmTime.unit, await engine.rendered() {
-                    guard let self, !Task.isCancelled, projection === engine else { return }
-                    settled = true
-                    actual = engine.ticks
-                    if resume { engine.play(); bare() } else { pause(); controls() }
-                    publish()
-                    return
-                }
-                try? await Task.sleep(for: .milliseconds(100))
+            do {
+                try await engine.seek(ticks)
+                guard let self, !Task.isCancelled, projection === engine else { return }
+                settled = true
+                actual = engine.ticks
+                if resume { engine.play(); bare() } else { pause(); controls() }
+                publish()
+            } catch {
+                if !Task.isCancelled { self?.problem(.interrupted) }
             }
-            if !Task.isCancelled { self?.problem(.interrupted) }
         }
     }
 

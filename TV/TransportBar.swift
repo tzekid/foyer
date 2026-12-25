@@ -241,7 +241,7 @@ final class Filmstrip: Plane {
                 guard !Task.isCancelled, let frame = self?.frames[i], !frame.isHidden else { continue }
                 let image = await projection.frame(near: target + Int64(i)*10*FilmTime.unit)
                 guard !Task.isCancelled else { return }
-                frame.image = image
+                frame.image = image.map { UIImage(cgImage:$0) }
                 frame.isHidden = image == nil
             }
         }

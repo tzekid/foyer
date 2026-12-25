@@ -1,5 +1,10 @@
+#if os(macOS)
+import AppKit
+#else
 import UIKit
+#endif
 import AetherEngine
+import Combine
 
 @MainActor
 final class Projection {
@@ -26,7 +31,7 @@ final class Projection {
         self.source = source
         length = source.edition.duration
         engine = try AetherEngine()
-        #if targetEnvironment(simulator)
+        #if targetEnvironment(simulator) || FOYER_SILENT_TESTING
         engine.volume = 0
         engine.nativeAudioSessionActivationEnabled = false
         engine.rendererAudioSessionActivationEnabled = false
@@ -61,6 +66,16 @@ final class Projection {
         settings.declaredDurationSeconds = source.length
         let start = ticks > 0 && ticks < length ? Double(ticks) / Double(FilmTime.unit) : nil
         _ = try await engine.load(url: source.url, startPosition:start, options:settings, audioSourceStreamIndex:audio)
+        let deadline = ContinuousClock.now.advanced(by:.seconds(18))
+        while true {
+            try Task.checkCancellation()
+            guard !released else { throw CancellationError() }
+            if broken || .now > deadline { throw Failure.interrupted }
+            let now = self.ticks
+            if !activeSeek && now >= max(0,ticks-FilmTime.unit) && now < ticks+FilmTime.unit*12 &&
+                (ready || now > ticks), await rendered() { break }
+            try await Task.sleep(for:.milliseconds(90))
+        }
         try Task.checkCancellation()
     }
 
@@ -87,19 +102,57 @@ final class Projection {
     func rendered() async -> Bool { await engine.hasRenderedVideoFrame() }
     func play() { if !released { engine.play() } }
     func pause() { if !released { engine.pause() } }
-    func seek(_ ticks: Int64) async {
-        guard !released else { return }
-        await engine.seek(to: Double(min(length, max(0, ticks))) / Double(FilmTime.unit), exact: true)
+    var waiting: String? {
+        switch engine.playbackPhase {
+        case .rebuffering: "Buffering…"
+        case .stalled(let reconnecting): reconnecting ? "Reconnecting…" : "Waiting for video…"
+        default: nil
+        }
     }
 
-    func frame(near time: Int64) async -> UIImage? {
+    /// The clock can move before the picture. Only a landing for this seek
+    /// releases the writer, including when a later seek supersedes this one.
+    func seek(_ ticks: Int64) async throws {
+        guard !released else { throw CancellationError() }
+        let seconds = Double(min(length,max(0,ticks))) / Double(FilmTime.unit)
+        var attempt: UInt64?
+        var landed = false
+        var failed = false
+        // Aether publishes ordered seek events on the main actor.
+        let observation = engine.seekEvents.sink { event in
+            if attempt == nil {
+                guard event.origin == .programmatic || event.origin == .deferred else { return }
+                attempt = event.id
+            }
+            guard event.id == attempt else { return }
+            switch event.outcome {
+            case .landed: landed = true
+            case .superseded, .rejected: failed = true
+            case .began, .stalled: break
+            }
+        }
+        defer { observation.cancel() }
+        await engine.seek(to:seconds,exact:true)
+        let deadline = ContinuousClock.now.advanced(by:.seconds(12))
+        while !Task.isCancelled && !released {
+            if failed || broken || .now > deadline { throw Failure.interrupted }
+            if landed, !activeSeek, await rendered() {
+                try Task.checkCancellation()
+                return
+            }
+            try await Task.sleep(for:.milliseconds(75))
+        }
+        throw CancellationError()
+    }
+
+    func frame(near time: Int64) async -> CGImage? {
         guard !released, !Task.isCancelled else { return nil }
         let seconds = Double(max(0, min(time, length))) / Double(FilmTime.unit)
         if extractor == nil { extractor = engine.makeFrameExtractor() }
         guard let extractor else { return nil }
         for _ in 0..<4 {
             switch await extractor.thumbnailOutcome(at: seconds, maxWidth: 512) {
-            case .image(let frame): return released || Task.isCancelled ? nil : UIImage(cgImage: frame)
+            case .image(let frame): return released || Task.isCancelled ? nil : frame
             case .yielded: try? await Task.sleep(for: .milliseconds(200))
             default: return nil
             }
@@ -149,7 +202,9 @@ final class Projection {
         else { engine.clearSubtitle() }
     }
 
-    func drawCaptions(text: Captions, graphics: PictureCaptions, controls: Bool) {
+    var videoTrack: Track? { tracks.video }
+
+    func subtitles() -> (text: String, images: [SubtitleImage]) {
         let now = engine.sourceTime
         var strings: [String] = []
         var pictures: [SubtitleImage] = []
@@ -160,8 +215,7 @@ final class Projection {
             case .image(let frame): pictures.append(frame)
             }
         }
-        text.text = strings.joined(separator:"\n")
-        graphics.display(pictures,video:tracks.video,controls:controls)
+        return (strings.joined(separator:"\n"),pictures)
     }
 
     isolated deinit { close() }
@@ -176,46 +230,5 @@ final class Projection {
         surface.removeFromSuperview()
         protected.forEach { EngineLog.unregisterSecret($0) }
         protected.removeAll()
-    }
-}
-
-/// PGS and VobSub carry pictures, often on a slightly taller canvas than the video.
-/// Keep their intended placement even for a cropped or anamorphic source.
-final class PictureCaptions: Plane {
-    private var samples: [SubtitleImage] = []
-    private var controls = false
-
-    func display(_ images: [SubtitleImage], video:Track?, controls:Bool) {
-        if self.controls == controls, images.count == samples.count,
-           zip(images,samples).allSatisfy({ a,b in a.cgImage === b.cgImage && a.position == b.position &&
-                                            a.canvasSize == b.canvasSize }) { return }
-        self.controls = controls
-        samples = images
-        subviews.forEach { $0.removeFromSuperview() }
-        guard !images.isEmpty, bounds.width > 0 else { return }
-        let width = CGFloat(max(1,video?.Width ?? Int(bounds.width)))
-        let height = CGFloat(max(1,video?.Height ?? Int(bounds.height)))
-        let parts = video?.AspectRatio?.split(separator:":").compactMap { Double($0) } ?? []
-        let aspect = parts.count == 2 && parts[0] > 0 && parts[1] > 0 ? parts[0]/parts[1] : width/height
-        let w = min(bounds.width,bounds.height * aspect)
-        let h = w/aspect
-        var bottom: CGFloat = 0
-        for image in images {
-            let frame = image.position
-            let canvas = image.canvasSize
-            let high = canvas.width > 0 && canvas.height > 0 ? h * (width/height) * (canvas.height/canvas.width) : h
-            let target = CGRect(x:(bounds.width-w)/2 + w*frame.minX,
-                                y:bounds.midY + high*(frame.minY-0.5),
-                                width:frame.width*w,height:frame.height*high)
-            guard target.width.isFinite, target.height.isFinite, target.minX.isFinite,
-                  target.minY.isFinite, target.intersects(bounds) else { continue }
-            let layer = UIImageView(image:UIImage(cgImage:image.cgImage))
-            layer.frame = target
-            addSubview(layer)
-            bottom = max(bottom,target.maxY)
-        }
-        if controls && bottom > 708 {
-            for layer in subviews { layer.frame.origin.y = max(4,layer.frame.minY-(bottom-708)) }
-        }
     }
 }
