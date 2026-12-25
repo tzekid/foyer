@@ -1,4 +1,6 @@
-Foyer plays video using AetherEngine 7.85.0, used without modifications.
+Foyer plays video using AetherEngine 7.85.0.
+On 25 December 2026 Foyer changed HLSLocalServer.swift to restrict video playback
+to 127.0.0.1. Tools/prepare reproduces the modification and the exact source.
 https://github.com/superuser404notfound/AetherEngine/tree/7.85.0
 LGPL version 3 with an Apple Store / DRM exception. See AetherEngine.txt and GPL-3.0.txt.
 

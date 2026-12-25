@@ -143,6 +143,7 @@
 		8DACA58F7B06764B3BF9FD7C /* ScenePanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScenePanel.swift; sourceTree = "<group>"; };
 		912CA6A453104C6FEEC606F0 /* EpisodeGuide.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EpisodeGuide.swift; sourceTree = "<group>"; };
 		93BAAB1615D59290C670747F /* Artwork.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Artwork.swift; sourceTree = "<group>"; };
+		941C7E780F8E2855B8A815C6 /* AetherEngine */ = {isa = PBXFileReference; lastKnownFileType = folder; name = AetherEngine; path = Dependencies/AetherEngine; sourceTree = SOURCE_ROOT; };
 		99B01911B647D1FF6BAB318A /* Decisions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Decisions.swift; sourceTree = "<group>"; };
 		9A47AF26A866C5B2B19CBCE5 /* Transport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Transport.swift; sourceTree = "<group>"; };
 		9DCBDAF058811B4F551A4DB9 /* FoyerPhone.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FoyerPhone.swift; sourceTree = "<group>"; };
@@ -203,12 +204,21 @@
 				C4CC9325624DB602CB899E65 /* Licenses */,
 				6838E067B6AE4A5A79B7D0B6 /* Core */,
 				53D860C4F654CDBACFC3BBAC /* Mac */,
+				41896B6AD23C4F67E0A514F1 /* Packages */,
 				49C5D54A3E0EC6BC14697688 /* Phone */,
 				74276B72086437EAF41C7B1E /* Playback */,
 				C3039ED6817274D3A5D3EDDF /* Screens */,
 				5441EE0C52BDD47957A05AB9 /* TV */,
 				8CD51B9B4CB6D3A9FFB09E81 /* Products */,
 			);
+			sourceTree = "<group>";
+		};
+		41896B6AD23C4F67E0A514F1 /* Packages */ = {
+			isa = PBXGroup;
+			children = (
+				941C7E780F8E2855B8A815C6 /* AetherEngine */,
+			);
+			name = Packages;
 			sourceTree = "<group>";
 		};
 		49C5D54A3E0EC6BC14697688 /* Phone */ = {
@@ -410,7 +420,7 @@
 			mainGroup = 0E2E0697D2C1C8701A55ADE7;
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
-				272F8AF642E33F874F134141 /* XCRemoteSwiftPackageReference "AetherEngine" */,
+				3F41FBA61B01873B4ED7EB66 /* XCLocalSwiftPackageReference "Dependencies/AetherEngine" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = 8CD51B9B4CB6D3A9FFB09E81 /* Products */;
@@ -576,6 +586,7 @@
 				COMBINE_HIDPI_IMAGES = YES;
 				ENABLE_APP_SANDBOX = YES;
 				ENABLE_HARDENED_RUNTIME = YES;
+				ENABLE_INCOMING_NETWORK_CONNECTIONS = YES;
 				ENABLE_OUTGOING_NETWORK_CONNECTIONS = YES;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = Mac/Info.plist;
@@ -789,6 +800,7 @@
 				COMBINE_HIDPI_IMAGES = YES;
 				ENABLE_APP_SANDBOX = YES;
 				ENABLE_HARDENED_RUNTIME = YES;
+				ENABLE_INCOMING_NETWORK_CONNECTIONS = YES;
 				ENABLE_OUTGOING_NETWORK_CONNECTIONS = YES;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = Mac/Info.plist;
@@ -861,31 +873,24 @@
 		};
 /* End XCConfigurationList section */
 
-/* Begin XCRemoteSwiftPackageReference section */
-		272F8AF642E33F874F134141 /* XCRemoteSwiftPackageReference "AetherEngine" */ = {
-			isa = XCRemoteSwiftPackageReference;
-			repositoryURL = "https://github.com/superuser404notfound/AetherEngine";
-			requirement = {
-				kind = exactVersion;
-				version = 7.85.0;
-			};
+/* Begin XCLocalSwiftPackageReference section */
+		3F41FBA61B01873B4ED7EB66 /* XCLocalSwiftPackageReference "Dependencies/AetherEngine" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Dependencies/AetherEngine;
 		};
-/* End XCRemoteSwiftPackageReference section */
+/* End XCLocalSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
 		1CF5A74DF113E425361186C5 /* AetherEngine */ = {
 			isa = XCSwiftPackageProductDependency;
-			package = 272F8AF642E33F874F134141 /* XCRemoteSwiftPackageReference "AetherEngine" */;
 			productName = AetherEngine;
 		};
 		5BB034B1B7B2F8663D4EEDA9 /* AetherEngine */ = {
 			isa = XCSwiftPackageProductDependency;
-			package = 272F8AF642E33F874F134141 /* XCRemoteSwiftPackageReference "AetherEngine" */;
 			productName = AetherEngine;
 		};
 		C4AE14555BDE0C5450402D37 /* AetherEngine */ = {
 			isa = XCSwiftPackageProductDependency;
-			package = 272F8AF642E33F874F134141 /* XCRemoteSwiftPackageReference "AetherEngine" */;
 			productName = AetherEngine;
 		};
 /* End XCSwiftPackageProductDependency section */

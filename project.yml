@@ -7,8 +7,7 @@ options:
     iOS: "18.0"
 packages:
   AetherEngine:
-    url: https://github.com/superuser404notfound/AetherEngine
-    exactVersion: 7.85.0
+    path: Dependencies/AetherEngine
 settings:
   base:
     SWIFT_VERSION: "6.0"
@@ -59,6 +58,7 @@ targets:
         GENERATE_INFOPLIST_FILE: NO
         ENABLE_APP_SANDBOX: YES
         ENABLE_OUTGOING_NETWORK_CONNECTIONS: YES
+        ENABLE_INCOMING_NETWORK_CONNECTIONS: YES
         ENABLE_HARDENED_RUNTIME: YES
     dependencies:
       - package: AetherEngine

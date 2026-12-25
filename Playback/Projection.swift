@@ -30,6 +30,9 @@ final class Projection {
         tracks = Tracks(source, externalBase:AetherEngine.externalSubtitleTrackIDBase)
         self.source = source
         length = source.edition.duration
+        // A stock player would bind its HLS server to the LAN. Tools/prepare
+        // provides the only listener we accept, including in simulator builds.
+        guard FoyerLocalRelay.address == "127.0.0.1" else { throw Failure.insecure }
         engine = try AetherEngine()
         #if targetEnvironment(simulator) || FOYER_SILENT_TESTING
         engine.volume = 0

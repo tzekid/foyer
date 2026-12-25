@@ -1,0 +1,54 @@
+#!/bin/bash
+# Prepare the exact upstream player for personal builds. The only change is
+# in HLSLocalServer.swift. See Licenses/AetherEngine.txt for the upstream terms.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+commit=7e0235fae75e58f2ba6c9ff0fa9aefaca74a5c66
+repo=https://github.com/superuser404notfound/AetherEngine
+dest=Dependencies/AetherEngine
+swift=Sources/AetherEngine/Network/HLSLocalServer.swift
+mkdir -p Dependencies
+scratch=$(mktemp -d "Dependencies/.prepare.XXXXXXXX")
+trap 'python3 -c "import shutil,sys;shutil.rmtree(sys.argv[1])" "$scratch"' EXIT
+
+if [[ -e "$dest" ]]; then
+    if [[ -f "$dest/$swift" ]] && [[ $(shasum -a 256 "$dest/$swift" | cut -d' ' -f1) = 9484cdbbacdd57dcaf9a8e53400d43b31b67daa51ac10cf6b3d21d026a59d52e ]]; then
+        echo 'AetherEngine 7.85.0 is ready for local playback.'
+        exit 0
+    fi
+    echo "A different copy exists at $dest. Move it aside before preparing this version." >&2
+    exit 1
+fi
+if [[ $# = 0 ]]; then
+    src="$scratch/upstream"
+    git clone --quiet --depth=1 --single-branch --branch 7.85.0 --no-checkout "$repo" "$src"
+elif [[ $# = 1 ]]; then
+    src="$1"
+else
+    echo 'Usage: Tools/prepare [existing AetherEngine checkout]' >&2
+    exit 1
+fi
+test "$(git -C "$src" rev-parse --verify "$commit^{commit}")" = "$commit"
+mkdir "$scratch/engine"
+git -C "$src" archive "$commit" | tar -xf - -C "$scratch/engine"
+python3 - "$scratch/engine/$swift" <<'PY'
+from pathlib import Path
+import hashlib,sys
+source=Path(sys.argv[1])
+data=source.read_bytes()
+if hashlib.sha256(data).hexdigest() != '0f9984398f6ce07ab5992dd8c7065ed7a1fc42c8c61591d57a79fe511371dccb':
+    raise SystemExit("Unexpected upstream listener source")
+start=data.index(b"        // Bind all interfaces")
+end=data.index(b"\n",data.index(b'addr.sin_addr.s_addr = inet_addr("0.0.0.0")',start))
+data=data[:start]+b"""        // Foyer, 2026-12-25. This stream stays on the playback device.
+        addr.sin_addr.s_addr = inet_addr(FoyerLocalRelay.address)"""+data[end:]
+data+=b"""
+// Foyer, 2026-12-25. Compile-time marker required by the app on all three platforms.
+public enum FoyerLocalRelay { public static let address = "127.0.0.1" }
+"""
+if hashlib.sha256(data).hexdigest() != '9484cdbbacdd57dcaf9a8e53400d43b31b67daa51ac10cf6b3d21d026a59d52e':
+    raise SystemExit("Unexpected prepared listener source")
+source.write_bytes(data)
+PY
+mv "$scratch/engine" "$dest"
+echo 'AetherEngine 7.85.0 is ready for local playback.'

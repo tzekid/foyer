@@ -9,3 +9,4 @@ DerivedData/
 *.ipa
 *.xcarchive/
 *.xcresult/
+Dependencies/
