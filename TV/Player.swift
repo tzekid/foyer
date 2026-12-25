@@ -21,7 +21,7 @@ final class Player: Screen {
     private var report: Task<Void, Never>?
     private var seek: Task<Void, Never>?
     private var fade: Task<Void, Never>?
-    private var backgroundSave: Task<Void, Never>?
+    private var backgroundSave: Task<LocalPlace.Receipt?, Never>?
     private var target: Int64 = 0
     private var actual: Int64 = 0
     private var settled = false
@@ -115,7 +115,9 @@ final class Player: Screen {
         backgroundSave = Task { [library] in
             defer { task.end() }
             let result = await viewing.record(reading,closing:true)
-            if case .saved = result { note?.clear(for:library.account) }
+            guard case .saved(let place) = result, let note else { return nil }
+            note.clear(for:library.account)
+            return LocalPlace.Receipt(id:note.id,saved:place)
         }
     }
 
@@ -175,7 +177,7 @@ final class Player: Screen {
         showLoading("Opening " + item.Name)
         job = Task { [weak self,library,item,backgroundSave] in
             do {
-                await backgroundSave?.value
+                let receipt = await backgroundSave?.value
                 if let previous { await previous.abort() }
                 try Task.checkCancellation()
                 let detail = item.People == nil ? try await library.title(item.id) : item
@@ -196,7 +198,7 @@ final class Player: Screen {
                 let cached = LocalPlace.pending(library.account,for:source.edition)
                 let held = interrupted ?? cached
                 saving = cached
-                switch LocalPlace.opening(remote,edition:source.edition,explicit:start,interrupted:held) {
+                switch LocalPlace.opening(remote,edition:source.edition,explicit:start,interrupted:held,receipt:receipt) {
                 case .choose(let server,let local):
                     chooseOpening(server,local:local,projection:projection,seen:remote.seen)
                 case .play(let ticks):

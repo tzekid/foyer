@@ -26,8 +26,14 @@ enum Decisions {
         actions[phase.rawValue][closing ? 1 : 0]
     }
 
+    enum Resume { case remote, localFrame, ask }
+    private static let times: [Resume] = [.ask, .localFrame, .localFrame, .localFrame, .ask, .localFrame, .localFrame, .localFrame, .remote, .remote, .remote, .remote, .localFrame, .localFrame, .localFrame, .localFrame]
+    static func resume(saved: Bool, sameReceipt: Bool, equalTime: Bool, baseline: Bool) -> Resume {
+        times[key(saved, sameReceipt, equalTime, baseline)]
+    }
+
     enum EpisodeStep { case keep, follow, advance }
-    private static let order: [EpisodeStep] = [.keep, .follow, .keep, .follow, .keep, .follow, .advance, .advance, .keep, .keep, .keep, .keep, .keep, .keep, .keep, .keep]
+    private static let order: [EpisodeStep] = [.keep, .follow, .keep, .advance, .keep, .follow, .advance, .advance, .keep, .keep, .keep, .keep, .keep, .keep, .keep, .keep]
     private static let offers = [false, false, false, false, false, false, false, false, false, false, false, false, true, false, false, false]
     static func episode(shuffle: Bool, current: Bool, finished: Bool, chose: Bool) -> EpisodeStep {
         order[key(shuffle, current, finished, chose)]

@@ -249,7 +249,11 @@ final class Viewing {
             if !atTarget && !unchanged && !(acknowledged && latest.ticks == 0) { return disagree(latest) }
         case .stop, .correct:
             // A confirmed stop can normalize to zero at either end or on short clips.
-            if atTarget || (attempt.action == .stop && acknowledged && latest.ticks == 0) {
+            // When the last heartbeat already saved this exact frame, that same
+            // value alone cannot tell us whether the server saw the stop.
+            let unconfirmed = attempt.action == .stop && !acknowledged && unchanged &&
+                latest.PlayCount == known.PlayCount && latest.LastPlayedDate == known.LastPlayedDate
+            if (atTarget && !unconfirmed) || (attempt.action == .stop && acknowledged && latest.ticks == 0) {
                 known = latest
                 pending = nil
                 phase = Decisions.step(phase,.verified)

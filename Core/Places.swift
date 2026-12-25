@@ -48,15 +48,51 @@ struct LocalPlace: Codable, Equatable, Sendable {
         }
     }
 
+    /// Watch and Details use the same local time. If the server caught up after
+    /// a lost reply, retire that particular note before another device moves on.
+    func applying(to title: Title, for user: Account) async -> Title {
+        guard title.play, title.id == edition.item, edition.server == user.serverID,
+              title.duration == edition.duration, let mark = title.UserData else { return title }
+        if let candidates = title.MediaSources, !candidates.isEmpty {
+            guard candidates.contains(where:{
+                $0.Id == edition.source && ($0.Size ?? 0) == edition.size &&
+                ($0.ETag ?? "") == edition.tag && ($0.RunTimeTicks ?? title.duration) == edition.duration
+            }) else { return title }
+        }
+        if mark.ticks == ticks {
+            await clear(for:user)
+            return title
+        }
+        guard mark.matches(baseline) else { return title }
+        var copy = title
+        copy.localTime = ticks
+        return copy
+    }
+
+    // A verified stop belongs to this interruption alone. Jellyfin can round the first
+    // and last moments of a film to zero, so the exact paused picture lives in memory.
+    struct Receipt: Sendable {
+        let id: UUID
+        let saved: ProgressMark
+    }
+
     /// The client asks only for a conflict observed during this viewing or an unsaved return.
     /// A card might have been rendered much earlier and never authorizes a position.
     static func opening(_ server: ProgressMark, edition: SceneCredits.Edition, explicit: Int64?,
-                        interrupted: LocalPlace?) -> Opening {
+                        interrupted: LocalPlace?, receipt: Receipt? = nil) -> Opening {
         let remote = server.ticks < edition.duration ? server.ticks : 0
         if let explicit { return .play(max(0, min(explicit, edition.duration-1))) }
         guard let note = interrupted, note.edition == edition else { return .play(remote) }
-        if remote == note.ticks || server.matches(note.baseline) { return .play(note.ticks) }
-        return .choose(remote, note.ticks)
+        let same = receipt.map { stop in
+            server.matches(stop.saved) && server.PlayCount == stop.saved.PlayCount &&
+                server.LastPlayedDate == stop.saved.LastPlayedDate
+        } ?? false
+        switch Decisions.resume(saved:receipt?.id == note.id, sameReceipt:same,
+                                equalTime:remote == note.ticks, baseline:server.matches(note.baseline)) {
+        case .remote: return .play(remote)
+        case .localFrame: return .play(note.ticks)
+        case .ask: return .choose(remote, note.ticks)
+        }
     }
 
     enum Opening: Equatable { case play(Int64), choose(Int64,Int64) }

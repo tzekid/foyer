@@ -208,9 +208,12 @@ struct Library: Sendable {
                                    ["maxWidth": String(width), "tag": artwork.tag, "quality": "90"])
     }
 
-    func title(_ id: String) async throws -> Title {
+    func title(_ id: String, includingLocal: Bool = true) async throws -> Title {
         let item: Title = try await connection.get("Items/\(try id.validID())", ["userId":userID])
         guard item.id == id else { throw Failure.invalid }
+        if includingLocal, let note = LocalPlace.latest(account).first(where:{ $0.edition.item == id }) {
+            return await note.applying(to:item,for:account)
+        }
         return item
     }
 
@@ -237,14 +240,15 @@ struct Library: Sendable {
         if let error = errors.first, keep.isEmpty && upcoming.isEmpty && new.isEmpty && suggested.isEmpty { throw error }
         for note in LocalPlace.latest(account).prefix(4).reversed() {
             if let i = keep.firstIndex(where: { $0.id == note.edition.item }) {
-                if keep[i].start == note.ticks { continue }
-                if keep[i].duration == note.edition.duration && keep[i].UserData?.matches(note.baseline) == true {
-                    keep[i].localTime = note.ticks
+                keep[i] = await note.applying(to:keep[i],for:account)
+            } else {
+                do {
+                    let film = try await title(note.edition.item)
+                    if film.localTime != nil || film.start == note.ticks { keep.insert(film, at:0) }
+                } catch {
+                    if error as? Failure == .expired { throw error }
+                    try Task.checkCancellation()
                 }
-            } else if var film = try? await title(note.edition.item), film.play,
-                      film.duration == note.edition.duration, film.UserData?.matches(note.baseline) == true {
-                film.localTime = note.ticks
-                keep.insert(film, at:0)
             }
         }
         let (continued, inOrder) = try await ordered(keep,upcoming)

@@ -7,6 +7,8 @@ struct Following: Codable, Sendable {
     let episode: String
     let when: Date
     let seen: Bool
+    let playCount: Int?
+    let lastPlayed: String?
 
     private static func key(_ user: Account) -> String {
         "following." + user.serverID + "." + user.viewer.Id
@@ -19,8 +21,11 @@ struct Following: Codable, Sendable {
     }
 
     func valid(_ item: Title) -> Bool {
-        item.id == episode && item.episode && item.SeriesId == series &&
-        item.play && (seen || item.UserData?.seen != true || item.start > 0)
+        guard item.id == episode, item.episode, item.SeriesId == series, item.play else { return false }
+        if item.start > 0 || item.UserData?.seen != true { return true }
+        // A replay can be selected before it starts. Retire that selection once
+        // a newer completed viewing is visible on the server.
+        return seen && item.UserData?.PlayCount == playCount && item.UserData?.LastPlayedDate == lastPlayed
     }
 
     @MainActor static func set(_ item: Title?, series: String, for viewer: Account) {
@@ -28,7 +33,8 @@ struct Following: Codable, Sendable {
         var entries = list(viewer).filter { $0.series != series }
         if let item {
             guard item.episode, item.play, item.SeriesId == series, item.id.isServiceID else { return }
-            entries.insert(Self(series:series,episode:item.id,when:Date(),seen:item.UserData?.seen == true), at:0)
+            entries.insert(Self(series:series,episode:item.id,when:Date(),seen:item.UserData?.seen == true,
+                                playCount:item.UserData?.PlayCount,lastPlayed:item.UserData?.LastPlayedDate), at:0)
         }
         let defaults = UserDefaults.standard
         if entries.isEmpty { defaults.removeObject(forKey:key(viewer)) }
@@ -159,9 +165,8 @@ extension Library {
             next = nil
         }
         for note in LocalPlace.latest(account) {
-            if let i = items.firstIndex(where:{ $0.id == note.edition.item }),
-               items[i].duration == note.edition.duration, items[i].UserData?.matches(note.baseline) == true {
-                items[i].localTime = note.ticks
+            if let i = items.firstIndex(where:{ $0.id == note.edition.item }) {
+                items[i] = await note.applying(to:items[i],for:account)
             }
         }
         return EpisodeGuide(series:series,items:items,next:next,
@@ -171,7 +176,7 @@ extension Library {
     func markSeen(_ item: Title, value: Bool) async throws -> Title {
         try await connection.act("UserPlayedItems/\(try item.id.validID())",method:value ? "POST" : "DELETE",
                                  query:["userId":userID])
-        return try await title(item.id)
+        return try await title(item.id,includingLocal:false)
     }
 
     /// Reconcile both Resume and Next Up. Fetch missing anchors together, with the
@@ -226,6 +231,8 @@ struct EpisodeOrder: Sendable {
     }
 
     @MainActor func remember(_ item: Title, finished: Bool, for user: Account) {
-        guide.remember(item,shuffled:queue != nil,finished:finished,for:user)
+        // Called once an actual frame is visible. Browsing, preflight and a
+        // failed decoder never get here. All items in a shuffle remain samples.
+        guide.remember(item,shuffled:queue != nil,finished:finished,chose:queue == nil,for:user)
     }
 }
