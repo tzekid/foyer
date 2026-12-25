@@ -173,7 +173,10 @@ struct Tonight: Sendable {
 
     var picks: [Title] {
         var seen = Set<String>()
-        return (resume + next + suggestions + recent).filter { seen.insert($0.showID).inserted }
+        return (resume + next + suggestions + recent).filter {
+            // Latest may include offline disc entries even when the main browse request excludes them.
+            !$0.offline && ($0.play || $0.series) && seen.insert($0.showID).inserted
+        }
     }
     func reason(for item: Title) -> String {
         if item.localTime != nil { return item.episode ? "Continue here  ·  " + item.number : "Continue on this device" }

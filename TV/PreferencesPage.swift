@@ -187,6 +187,14 @@ final class PreferencesPage: LibraryPage {
             detail.fitted("Progress, favorites and preferences belong to this viewer.",0,289,697,33,lines:4)
             button("Switch viewer", at:505) { $0.navigation?.changeViewer() }
             button("Sign out", at:611) { $0.confirm() }
+            if !HiddenFromWatch.list(library.account).isEmpty {
+                button("Restore hidden titles", at:717) { page in
+                    HiddenFromWatch.restore(page.library.account)
+                    page.shell?.reloadWatch()
+                    page.display(.viewer)
+                    page.focus(page.selectedButton)
+                }
+            }
         case .server:
             detail.fitted(library.account.name,0,120,717,54,weight:.semibold)
             detail.fitted(library.account.server.display,0,287,706,30,lines:3,color:Ink.muted)

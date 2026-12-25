@@ -2,13 +2,17 @@ import UIKit
 
 @MainActor
 final class Home: LibraryPage {
-    private var cards: [WatchCard] = []
-    private var details = Plane()
-    private var index = 0
-    private var firstVisible = 0
-    private lazy var toActions = stage.bridge(80, 801, 1760, 9)
+    private let stream = UIScrollView()
+    private var shelves: [WatchLane] = []
+    private var active = 0
     private var feed: Tonight?
+    private var below: [WatchShelf] = []
     private var opening = false
+    private var undo: Title?
+    private var undoRow = 0
+    private var topGuide: UIFocusGuide?
+    private var selected: WatchLane? { shelves.indices.contains(active) ? shelves[active] : nil }
+    private var switchingShelf = false
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -22,7 +26,12 @@ final class Home: LibraryPage {
             do {
                 let fresh = try await library.home()
                 guard !Task.isCancelled, let self else { return }
-                apply(fresh)
+                let later = feed != nil && active > 0
+                if !later { apply(fresh,more:[]) }
+                let more = try await library.browseAfter(fresh)
+                guard !Task.isCancelled else { return }
+                if later { apply(fresh,more:more) }
+                else if active == 0 { addLower(fresh,more:more) }
             } catch {
                 guard !Task.isCancelled, let self else { return }
                 if (error as? Failure) == .expired { navigation?.expired(); return }
@@ -33,6 +42,9 @@ final class Home: LibraryPage {
     }
 
     private func status(_ text: String, detail: String? = nil) {
+        shelves.removeAll()
+        stream.subviews.compactMap { $0 as? WatchLane }.forEach { $0.removeFromSuperview() }
+        topGuide?.isEnabled = false
         resetStage()
         stage.place(Tint.room(cool: true), 0, 0, 1920, 1080)
         stage.line("Foyer", 130, 414, 760, 49, 36, weight: .semibold, color: Ink.cool)
@@ -47,96 +59,154 @@ final class Home: LibraryPage {
         }
     }
 
-    private func apply(_ data: Tonight) {
-        let list = Array(data.picks.prefix(5))
-        guard !list.isEmpty else {
+    private func apply(_ data: Tonight, more: [WatchShelf], restore: String? = nil) {
+        let hidden = HiddenFromWatch.list(library.account)
+        let rows = data.shelves(more:more,hidden:hidden)
+        guard !data.picks.isEmpty || !rows.isEmpty else {
             feed = nil
-            status("Nothing to watch yet", detail: "No films or series are available for \(library.account.viewer.Name) on \(library.account.name).")
+            status("Nothing to watch yet",detail:"No films or series are available for \(library.account.viewer.Name) on \(library.account.name).")
             return
         }
-        let previous = cards.indices.contains(index) ? cards[index].item.id : nil
-        index = list.firstIndex(where: { $0.id == previous }) ?? 0
-        firstVisible = max(0, min(index, list.count - 5))
-        resetStage()
+        let previous = restore ?? selected?.title.showID
+        let last = selected?.name
         feed = data
-        stage.place(Tint.room(cool: true), 0, 0, 1920, 1080)
-        let shelf = stage.place(Plane(), 80, 140, 1760, 660)
-        shelf.clipsToBounds = true
-        cards = list.enumerated().map { number, title in
-            let card = WatchCard(title, reason: data.reason(for: title), gallery: gallery)
-            card.entered = { [weak self] in self?.move(number) }
-            card.activate = { [weak self] in self?.activate(title) }
-            shelf.addSubview(card)
-            return card
+        below = more
+        let restored = rows.firstIndex { row in row.items.contains { $0.showID == previous } }
+        let old = rows.firstIndex { $0.name == last }
+        active = restored ?? old ?? min(active,max(0,rows.count-1))
+        if let undo {
+            if !hidden.contains(undo.showID) { self.undo = nil }
+            undoRow = min(undoRow,max(0,rows.count-1))
         }
-        details = stage.place(Plane(), 58, 808, 1780, 88)
-        layoutCards()
-        options()
-        focus(cards[index])
+        switchingShelf = true
+        resetStage()
+        shelves.forEach { $0.removeFromSuperview() }
+        shelves.removeAll()
+        stage.place(Tint.room(cool:active == 0),0,0,1920,1080)
+        guard !rows.isEmpty else {
+            let about = stage.fitted("Everything is hidden",97,392,1419,78,weight:.bold,title:true)
+            stage.line("Your viewing history is still in Jellyfin.",100,about.frame.maxY+25,1420,68,35)
+            let restore = Command("Show all again","Restore",.pill) { [weak self] in self?.restoreAll() }
+            stage.place(restore,98,673,restore.idealWidth,78)
+            topGuide?.isEnabled = false
+            switchingShelf = false
+            focus(restore)
+            return
+        }
+        stage.place(stream,0,135,1920,925)
+        stream.contentInsetAdjustmentBehavior = .never
+        stream.showsVerticalScrollIndicator = false
+        stream.isScrollEnabled = false
+        if topGuide == nil { topGuide = stage.bridge(74,149,1768,44) }
+        for row in rows { add(row,feed:data,selected:previous) }
+        scroll()
+        switchingShelf = false
+        focus(selected?.card)
     }
 
-    private func layoutCards() {
-        let amount = min(5, cards.count)
-        let open: CGFloat = amount == 1 ? 1174 : 912
-        let closed = min(420, (1760 - open) / CGFloat(max(1, amount - 1)) - 16)
-        var x = -CGFloat(firstVisible) * (closed + 16)
-        for (n, card) in cards.enumerated() {
-            let width = n == index ? open : closed
-            card.frame = CGRect(x: x, y: 0, width: width, height: 660)
-            card.layout(open: n == index)
-            card.layoutIfNeeded()
-            x += width + 16
+    private func addLower(_ data: Tonight,more: [WatchShelf]) {
+        guard !shelves.isEmpty else { return }
+        below = more
+        let rows = data.shelves(more:more,hidden:HiddenFromWatch.list(library.account))
+        guard shelves.first?.cards.map(\.item.id) == rows.first?.items.map(\.id) else { return }
+        if shelves.dropFirst().map({ $0.cards.map(\.item.id) }) == rows.dropFirst().map({ $0.items.map(\.id) }) { return }
+        for shelf in shelves.dropFirst() { shelf.removeFromSuperview() }
+        shelves = Array(shelves.prefix(1))
+        for row in rows.dropFirst() { add(row,feed:data,selected:nil) }
+        scroll()
+    }
+
+    private func add(_ row: WatchShelf,feed: Tonight,selected: String?) {
+        guard !row.items.isEmpty else { return }
+        let lane = WatchLane(row,home:feed,gallery:gallery,selected:selected)
+        lane.reduced = Preferences.forViewer(library.account).reducedMotion
+        lane.onMove = { [weak self] shelf in
+            guard let self,let i = shelves.firstIndex(where:{ $0 === shelf }) else { return }
+            if active != i { active = i }
+            actions(shelf)
+        }
+        lane.perform = { [weak self] title,secondary in
+            if secondary { self?.open(title) }
+            else { self?.activate(title) }
+        }
+        let y = (shelves.last?.frame.maxY ?? -28) + 32
+        stream.place(lane,0,y,1920,lane.inset+745)
+        shelves.append(lane)
+        actions(lane)
+    }
+
+    private func scroll() {
+        guard let current = selected,let bottom = shelves.last else { return }
+        stream.contentSize = CGSize(width:1920,height:bottom.frame.minY+925)
+        stream.contentOffset = CGPoint(x:0,y:max(0,current.frame.minY-4))
+        for (i,lane) in shelves.enumerated() { lane.preload(abs(active-i)<=1) }
+        topGuide?.isEnabled = active > 0
+        if active > 0 {
+            topGuide?.preferredFocusEnvironments = Array(shelves[active-1].actions.subviews.prefix(1))
         }
     }
 
-    private func move(_ n: Int) {
-        guard n != index, cards.indices.contains(n) else { return }
-        index = n
-        firstVisible = max(min(firstVisible, index), index - 4)
-        if navigation?.reduceMotion == true { layoutCards() }
-        else {
-            UIView.animate(withDuration: 0.26, delay: 0,
-                           options: [.allowUserInteraction, .beginFromCurrentState, .curveEaseOut]) {
-                self.layoutCards()
-            }
-        }
-        options()
-    }
-
-    private func options() {
+    private func actions(_ lane: WatchLane) {
+        let details = lane.actions
         details.subviews.forEach { $0.removeFromSuperview() }
-        let title = cards[index].item
+        let title = lane.title
         var x: CGFloat = 0
-        func add(_ name: String, id: String, action: @escaping (Home) -> Void) {
-            let key = Command(name, id, .quiet, size: 30) { [weak self] in if let self { action(self) } }
-            details.place(key, x, 3, key.idealWidth, 72)
-            x += key.idealWidth + 4
+        func add(_ text: String,_ id: String,_ action: @escaping (Home) -> Void) {
+            let identifier = lane.name.isEmpty || id == "Undo hide" ? id : title.id + "." + id
+            let key = Command(text,identifier,.quiet,size:29) { [weak self] in if let self { action(self) } }
+            details.place(key,x,0,key.idealWidth,72)
+            x += key.idealWidth+4
         }
-        add(title.series ? "About the series" : (title.episode ? "About the episode" : "About the film"), id: "About") { $0.open(title) }
-        if title.episode { add("All episodes", id:"All episodes") { $0.episodes(title) } }
-        if title.episode || (title.series && (title.RecursiveItemCount ?? 0) > 1) {
-            add("Shuffle episodes", id:"Shuffle episodes") { $0.episodes(title,entry:.shuffle) }
+        add(title.series ? "About the series" : (title.episode ? "About the episode" : "About the film"),"About") { $0.open(title) }
+        if title.episode { add("All episodes","All episodes") { $0.episodes(title) } }
+        if title.episode || (title.series && (title.RecursiveItemCount ?? 0)>1) {
+            add("Shuffle episodes","Shuffle episodes") { $0.episodes(title,entry:.shuffle) }
         }
-        if title.start > 0 {
-            add("Start over", id: "Start over") { $0.activate(title, restart: true) }
-        }
-        add("Refresh", id: "Refresh") { $0.refresh() }
+        if title.start > 0 { add("Start over","Start over") { $0.activate(title,restart:true) } }
+        add("Hide from Watch","Hide") { $0.hide(title) }
+        if let undo, shelves.indices.contains(undoRow), shelves[undoRow] === lane { add("Undo hide","Undo hide") { $0.restore(undo) } }
+        if lane.name.isEmpty { add("Refresh","Refresh") { $0.refresh() } }
+    }
+
+    private func hide(_ item: Title) {
+        guard let feed else { return }
+        job?.cancel()
+        HiddenFromWatch.hide(item.showID,for:library.account)
+        undo = item
+        undoRow = active
+        apply(feed,more:below)
+    }
+
+    private func restore(_ item: Title) {
+        guard let feed else { return }
+        HiddenFromWatch.show(item.showID,for:library.account)
+        undo = nil
+        apply(feed,more:below,restore:item.showID)
+    }
+
+    private func restoreAll() {
+        HiddenFromWatch.restore(library.account)
+        undo = nil
+        if let feed { apply(feed,more:below) }
     }
 
     override func didUpdateFocus(in context: UIFocusUpdateContext, with coordinator: UIFocusAnimationCoordinator) {
-        super.didUpdateFocus(in: context, with: coordinator)
-        guard let view = context.nextFocusedView else { return }
-        if view is WatchCard {
-            toActions.preferredFocusEnvironments = Array(details.subviews.prefix(1))
-        } else {
-            let current: [UIFocusEnvironment] = cards.indices.contains(index) ? [cards[index]] : []
-            toActions.preferredFocusEnvironments = view.isDescendant(of: details) ? current : []
+        super.didUpdateFocus(in:context,with:coordinator)
+        guard !switchingShelf,let next = context.nextFocusedView,
+              let i = shelves.firstIndex(where:{ next.isDescendant(of:$0) }) else { return }
+        let was = context.previouslyFocusedView.flatMap { view in shelves.firstIndex { view.isDescendant(of:$0) } }
+        active = i
+        if was != i {
+            if navigation?.reduceMotion == true { scroll() }
+            else {
+                coordinator.addCoordinatedAnimations({ [weak self] in self?.scroll() },completion:nil)
+            }
         }
     }
 
     override func playPause() -> Bool {
-        guard cards.indices.contains(index), cards[index].isFocused else { return false }
-        activate(cards[index].item)
+        guard let key = selected?.card,key.isFocused else { return false }
+        if key.item.series { episodes(key.item,entry:.play) } else { activate(key.item) }
         return true
     }
 
@@ -166,9 +236,10 @@ final class Home: LibraryPage {
         }
     }
 
-    override var first: UIView? { cards.indices.contains(index) && cards[index].isDescendant(of: stage) ? cards[index] : preferred }
+    override var first: UIView? { selected?.card ?? preferred }
 
     override func update(_ changed: Title) {
-        if changed.episode || cards.contains(where: { $0.item.id == changed.id }) { refresh() }
+        undo = nil
+        refresh()
     }
 }

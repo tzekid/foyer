@@ -180,7 +180,6 @@ final class Episodes: Screen, UICollectionViewDataSource, UICollectionViewDelega
             configuration = configuration.applying(UIImage.SymbolConfiguration(scale:.medium))
             key.name.text = "    Shuffle episodes"
             let symbol = UIImageView(image:UIImage(systemName:"shuffle",withConfiguration:configuration))
-            symbol.tintColor = .white
             symbol.contentMode = .scaleAspectFit
             key.place(symbol,22,17,30,34)
             side.place(key,0,controlsY,321,70)

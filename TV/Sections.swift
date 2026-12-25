@@ -159,6 +159,8 @@ final class Sections: Screen {
 
     func update(_ title: Title) { for page in pages.values { page.update(title) } }
 
+    func reloadWatch() { (pages[.watch] as? Home)?.refresh() }
+
     func modal(_ active: Bool) {
         for button in keys.values { button.isEnabled = !active }
         top.alpha = active ? 0.56 : 1

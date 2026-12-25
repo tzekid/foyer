@@ -23,11 +23,17 @@ extension Tonight {
         seen.formUnion(top.map(\.showID))
         var rows: [WatchShelf] = []
         if !top.isEmpty { rows.append(WatchShelf(name:"",subtitle:"",items:top)) }
+        var singles: [Title] = []
         for row in more {
             let entries = unique(row.items)
-            if !entries.isEmpty { rows.append(WatchShelf(name:row.name,subtitle:row.subtitle,items:entries)) }
+            if entries.count == 1 && row.name != "Favorites" { singles.append(contentsOf:entries) }
+            else if !entries.isEmpty { rows.append(WatchShelf(name:row.name,subtitle:row.subtitle,items:entries)) }
         }
         let additions = unique(recent+suggestions)
+        if !singles.isEmpty {
+            rows.append(WatchShelf(name:"More to watch",subtitle:"",items: singles+additions))
+            return rows
+        }
         if !additions.isEmpty {
             rows.append(WatchShelf(name:"Recently added",subtitle:"",items:additions))
         }
@@ -96,9 +102,9 @@ enum HiddenFromWatch {
     }
 
     @MainActor static func show(_ id: String, for user: Account) {
-        let hidden = list(user)
-        if hidden.contains(id) {
-            UserDefaults.standard.set(Array(hidden.subtracting([id])),forKey:key(user))
+        let existing = UserDefaults.standard.stringArray(forKey:key(user)) ?? []
+        if existing.contains(id) {
+            UserDefaults.standard.set(existing.filter { $0 != id },forKey:key(user))
         }
     }
 

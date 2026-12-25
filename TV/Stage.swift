@@ -153,6 +153,7 @@ final class Command: Control {
 
     override func paint() {
         name.textColor = isFocused ? Ink.dark : (kind != .tab || current ? Ink.chalk : Ink.muted)
+        tintColor = name.textColor
         note.textColor = isFocused ? .darkGray : Ink.muted
         backgroundColor = isFocused ? Ink.chalk : (kind == .row || kind == .pill ? UIColor(white: 1, alpha: 0.07) : .clear)
         if current && kind == .pill {

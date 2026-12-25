@@ -44,6 +44,7 @@
 		D97A4AF754499E0057469B21 /* Find.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4B6E543F3656B23BD2E9A4A5 /* Find.swift */; };
 		F16758AD34C20EDAD2CE5F1E /* Licenses in Resources */ = {isa = PBXBuildFile; fileRef = C4CC9325624DB602CB899E65 /* Licenses */; };
 		F2DAB140DD49D0DBB7EDDFBF /* Entrance.swift in Sources */ = {isa = PBXBuildFile; fileRef = A13FE4CCFA0D7C247F6A9526 /* Entrance.swift */; };
+		FE27D14F32543F0919D7CC37 /* WatchLane.swift in Sources */ = {isa = PBXBuildFile; fileRef = BDB2A316411B872403379D16 /* WatchLane.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -77,6 +78,7 @@
 		A13FE4CCFA0D7C247F6A9526 /* Entrance.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Entrance.swift; sourceTree = "<group>"; };
 		BA16D59AE25ECB9BBE4097AF /* Artwork.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Artwork.swift; sourceTree = "<group>"; };
 		BA8347F9E63E10D223A93AE3 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		BDB2A316411B872403379D16 /* WatchLane.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchLane.swift; sourceTree = "<group>"; };
 		BE0EAC553840E79953B0A319 /* Places.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Places.swift; sourceTree = "<group>"; };
 		BECD2F170C18D2B0028B66CD /* Watch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Watch.swift; sourceTree = "<group>"; };
 		C4CC9325624DB602CB899E65 /* Licenses */ = {isa = PBXFileReference; lastKnownFileType = folder; path = Licenses; sourceTree = SOURCE_ROOT; };
@@ -135,6 +137,7 @@
 				549F9CE60752755E57DE9CC8 /* TransportBar.swift */,
 				C515F622765CEA0C60663760 /* Wall.swift */,
 				8804A2E407A4743FD00A6BC8 /* WatchCard.swift */,
+				BDB2A316411B872403379D16 /* WatchLane.swift */,
 			);
 			path = TV;
 			sourceTree = "<group>";
@@ -277,6 +280,7 @@
 				2C15659DCF557AB4340C9B70 /* Wall.swift in Sources */,
 				10C466767310424B61F09248 /* Watch.swift in Sources */,
 				55B33F58A074B49A3BF41162 /* WatchCard.swift in Sources */,
+				FE27D14F32543F0919D7CC37 /* WatchLane.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

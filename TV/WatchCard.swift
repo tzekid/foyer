@@ -3,6 +3,10 @@ import UIKit
 final class WatchCard: Control {
     let item: Title
     private let picture = Picture()
+    private let gallery: Gallery
+    private var loaded = false
+    private let inset = Picture()
+    private var sideBySide = false
     private let shade = Tint([.clear, Ink.dark.withAlphaComponent(0.35), .black.withAlphaComponent(0.89)],
                              at: [0.1, 0.53, 1])
     private let story = Plane()
@@ -12,7 +16,9 @@ final class WatchCard: Control {
     private let play: UILabel
     private var active = false
 
-    init(_ item: Title, reason: String, gallery: Gallery) {
+    init(_ item: Title, reason: String, gallery: Gallery, secondary: Bool = false) {
+        self.gallery = gallery
+        sideBySide = (secondary || item.landscape == nil) && item.poster != nil && !item.episode
         self.item = item
         name = UILabel()
         foot = UILabel()
@@ -27,9 +33,16 @@ final class WatchCard: Control {
         addSubview(shade)
         addSubview(story)
         addSubview(caption)
-        picture.display(item.landscape, in: gallery, fallback: item.primary)
+        if sideBySide {
+            backgroundColor = UIColor(red:0.18,green:0.105,blue:0.078,alpha:1)
+            inset.contentMode = .scaleAspectFit
+            addSubview(inset)
+        }
         name.text = item.headline
-        name.font = Ink.font(31, .bold)
+        name.font = Ink.font(32, .bold, title:true)
+        name.adjustsFontSizeToFitWidth = true
+        name.minimumScaleFactor = 0.79
+        name.lineBreakMode = .byTruncatingTail
         name.textColor = Ink.chalk
         name.numberOfLines = 4
         caption.addSubview(name)
@@ -37,22 +50,23 @@ final class WatchCard: Control {
         foot.font = Ink.font(28, .medium)
         foot.textColor = Ink.muted
         caption.addSubview(foot)
-        story.line(reason, 44, 0, 818, 43, 31, weight: .semibold)
+        let space: CGFloat = sideBySide ? 420 : 814
+        story.line(reason, 44, 0, space, 43, 30, weight: .semibold)
         let fontSize: CGFloat = item.headline.count > 23 ? 72 : 86
-        let headline = story.fitted(item.headline, 41, 46, 824, fontSize, lines: 2, weight: .bold, title: true)
+        let headline = story.fitted(item.headline,41,46,space+9,sideBySide ? 61 : fontSize,lines:sideBySide ? 3 : 2,weight:.bold,title:true)
         let note = item.descriptionLine.isEmpty ? item.line : item.descriptionLine
-        let description = story.fitted(note, 44, headline.frame.maxY + 12, 799, 32, lines: 3)
+        let description = story.fitted(note,44,headline.frame.maxY+12,space-10,sideBySide ? 30 : 32,lines:sideBySide ? 4 : 3)
         let y = description.frame.maxY + 25
-        let verb = item.start > 0 ? "Resume" : (item.series ? "Episodes" : item.offline ? "Details" : "Play")
+        let verb = secondary ? "Open" : (item.start > 0 ? "Resume" : (item.series ? "Episodes" : item.offline ? "Details" : "Play"))
         let width: CGFloat = verb == "Play" ? 166 : 224
         story.place(play, 44, y, width, 66)
-        play.text = (item.play ? "▶  " : "") + verb
+        play.text = (item.play && !secondary ? "▶  " : "") + verb
         play.font = Ink.font(30, .bold)
         play.textAlignment = .center
         play.clipsToBounds = true
         play.round(33)
         var x = 44 + width + 24
-        if item.start > 0 && item.duration > 0 {
+        if !sideBySide && item.start > 0 && item.duration > 0 {
             let bar = story.place(UIView(), x, y + 29, 171, 8)
             bar.round(4)
             bar.backgroundColor = UIColor(white: 1, alpha: 0.38)
@@ -67,15 +81,30 @@ final class WatchCard: Control {
             let end = FilmTime.ends(item.remaining)
             if !end.isEmpty { when += ", ends " + end }
         }
-        let noteLabel = story.line(when, x, y, max(0, 890 - x), 66, 29, weight: .medium)
+        if sideBySide && item.series,let number = item.RecursiveItemCount {
+            when = number == 1 ? "1 episode" : "\(number) episodes"
+        }
+        let noteLabel = story.line(when,sideBySide ? 44 : x,sideBySide ? y+68 : y,sideBySide ? space : max(0,874-x),
+                                  sideBySide ? 49 : 66,29,weight:.medium)
         noteLabel.adjustsFontSizeToFitWidth = true
         noteLabel.minimumScaleFactor = 0.84
-        story.bounds.size = CGSize(width: 912, height: y + 66)
+        story.bounds.size = CGSize(width:912,height:y + (sideBySide ? 116 : 66))
         layout(open: false)
         paint()
     }
 
+    func prepare(_ near: Bool) {
+        guard loaded != near else { return }
+        loaded = near
+        let image = sideBySide ? item.poster : item.landscape
+        let fallback = near ? item.primary : nil
+        picture.display(near ? image : nil,in:gallery,width:sideBySide ? 680 : 1210,fallback:fallback)
+        if sideBySide { inset.display(near ? image : nil,in:gallery,width:680) }
+    }
+
     func layout(open: Bool) {
+        inset.alpha = open ? 1 : 0
+        picture.alpha = open && sideBySide ? 0.07 : 1
         active = open
         story.alpha = open ? 1 : 0
         caption.alpha = open ? 0 : 1
@@ -90,7 +119,12 @@ final class WatchCard: Control {
         let w = bounds.width, h = bounds.height
         picture.frame = CGRect(x: (w - 1174)/2, y: 0, width: 1174, height: h)
         shade.frame = bounds
-        story.frame.origin = CGPoint(x: 0, y: h - 40 - story.bounds.height)
+        if sideBySide {
+            picture.frame = bounds
+            inset.frame = CGRect(x:39,y:37,width:366,height:h-74)
+        }
+        story.frame.origin = sideBySide ? CGPoint(x:394,y:max(19,(h-story.bounds.height)/2)) :
+                                          CGPoint(x:0,y:h-40-story.bounds.height)
         let width = max(80, w - 30)
         let height = ceil(name.sizeThatFits(CGSize(width: width, height: 190)).height)
         let next: CGFloat = (foot.text ?? "").isEmpty ? 0 : 38

@@ -250,6 +250,7 @@ final class Player: Screen {
         interrupted = nil
         attempt = nil
         if paused || whenInactive { pause(); controls() } else { bare() }
+        HiddenFromWatch.show(item.showID,for:library.account)
         order?.remember(item,finished:false,for:library.account)
         startClock()
         publish()
