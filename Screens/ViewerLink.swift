@@ -1,0 +1,135 @@
+import Foundation
+import Observation
+#if os(macOS)
+import Security
+#endif
+
+/// Everything owned by one open library is replaced together on a viewer change.
+@MainActor @Observable
+final class ViewerLink {
+    private(set) var room: ScreeningRoom?
+    private var access: Library? {
+        get { room?.library }
+        set { room = newValue.map(ScreeningRoom.init) }
+    }
+    private(set) var busy = true
+    private(set) var problem: String?
+    private(set) var saved: Account?
+    var blocked = false
+    var switching = false
+    var message: String?
+    let canRemember: Bool
+    private var started = false
+    private var generation = 0
+
+    init() {
+        #if os(macOS)
+        // Data protection keychain items require a provisioned application ID.
+        if let task = SecTaskCreateFromSelf(nil) {
+            canRemember = SecTaskCopyValueForEntitlement(task,"com.apple.application-identifier" as CFString,nil) != nil
+        } else { canRemember = false }
+        #else
+        canRemember = true
+        #endif
+    }
+
+    func restore() async {
+        guard !started else { return }
+        started = true
+        await retry()
+    }
+
+    func retry() async {
+        generation += 1
+        let request = generation
+        busy = true
+        problem = nil
+        defer { if request == generation { busy = false } }
+        do {
+            if saved == nil && canRemember { saved = try SignIns.saved() }
+            guard let saved else { return }
+            let candidate = saved.library()
+            try await candidate.verify()
+            guard request == generation else { candidate.connection.close(); return }
+            access = candidate
+        } catch {
+            guard request == generation else { return }
+            if error as? Failure == .expired { expire() }
+            else { problem = Failure.message(error) }
+        }
+    }
+
+    func canEnter(_ account: Account, remember: Bool) async throws {
+        let candidate = account.library()
+        let current = generation
+        do {
+            try await candidate.verify()
+            try Task.checkCancellation()
+            guard current == generation else { throw CancellationError() }
+            if remember && canRemember { try SignIns.save(account) }
+            else if saved != nil { try SignIns.forget() }
+        } catch {
+            await candidate.signOut()
+            throw error
+        }
+        let old = access
+        generation += 1
+        access = candidate
+        saved = remember && canRemember ? account : nil
+        busy = false
+        blocked = false
+        switching = false
+        problem = nil
+        message = nil
+        if let old, old.account.device != account.device { Task { await old.signOut() } }
+    }
+
+    func expire() {
+        generation += 1
+        access?.connection.close()
+        access = nil
+        busy = false
+        blocked = false
+        switching = false
+        problem = nil
+        message = Failure.expired.errorDescription
+        if saved != nil {
+            do { try SignIns.forget(); saved = nil }
+            catch { problem = Failure.storage.errorDescription }
+        }
+    }
+
+    func signOut() {
+        do { if saved != nil { try SignIns.forget() } }
+        catch {
+            if access != nil { message = Failure.message(error) }
+            else { problem = Failure.message(error) }
+            return
+        }
+        generation += 1
+        let old = access ?? saved?.library()
+        saved = nil
+        access = nil
+        switching = false
+        busy = false
+        blocked = false
+        problem = nil
+        message = nil
+        if let old { Task { await old.signOut() } }
+    }
+
+    func checkViewer() async {
+        guard let access else { return }
+        let turn = generation
+        blocked = true
+        problem = nil
+        do {
+            try await access.verify()
+            if generation == turn { blocked = false }
+        } catch {
+            guard generation == turn else { return }
+            if error as? Failure == .expired { expire() }
+            else { problem = Failure.message(error) }
+        }
+    }
+}
