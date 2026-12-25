@@ -49,6 +49,7 @@ final class ScreeningRoom {
     var now: Showing?
     var issue: String?
     var expire: (() -> Void)?
+    var verify: (() -> Void)?
 
     func present(_ item: Title) {
         open(Route(item))

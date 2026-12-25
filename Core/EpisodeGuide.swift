@@ -9,6 +9,24 @@ struct Following: Codable, Sendable {
     let seen: Bool
     let playCount: Int?
     let lastPlayed: String?
+    // The newest server activity already considered. This includes a shuffle
+    // we started ourselves, even if it wasn't the episode we're following.
+    var considered: Date? = nil
+
+    func changed(since item: Title?) -> Bool {
+        guard let item, item.SeriesId == series, let remote = item.UserData?.lastPlayed else { return false }
+        let stored = considered ?? ServerClock.date(lastPlayed) ?? when
+        return remote > stored
+    }
+
+    static func latest(_ items: [Title]) -> Title? {
+        var recent: (date:Date, item:Title)?
+        for item in items where item.episode && item.play {
+            guard let date = item.UserData?.lastPlayed else { continue }
+            if recent == nil || date > (recent?.date ?? .distantPast) { recent = (date,item) }
+        }
+        return recent?.item
+    }
 
     private static func key(_ user: Account) -> String {
         "following." + user.serverID + "." + user.viewer.Id
@@ -28,13 +46,14 @@ struct Following: Codable, Sendable {
         return seen && item.UserData?.PlayCount == playCount && item.UserData?.LastPlayedDate == lastPlayed
     }
 
-    @MainActor static func set(_ item: Title?, series: String, for viewer: Account) {
+    @MainActor static func set(_ item: Title?, series: String, for viewer: Account, considering activity: Date? = nil) {
         guard series.isServiceID else { return }
         var entries = list(viewer).filter { $0.series != series }
         if let item {
             guard item.episode, item.play, item.SeriesId == series, item.id.isServiceID else { return }
             entries.insert(Self(series:series,episode:item.id,when:Date(),seen:item.UserData?.seen == true,
-                                playCount:item.UserData?.PlayCount,lastPlayed:item.UserData?.LastPlayedDate), at:0)
+                                playCount:item.UserData?.PlayCount,lastPlayed:item.UserData?.LastPlayedDate,
+                                considered:activity ?? item.UserData?.lastPlayed), at:0)
         }
         let defaults = UserDefaults.standard
         if entries.isEmpty { defaults.removeObject(forKey:key(viewer)) }
@@ -76,15 +95,26 @@ struct EpisodeGuide: Sendable {
         let all = ordered.filter(\.play)
         let regular = all.filter { $0.ParentIndexNumber != 0 }
         let normal = regular.isEmpty ? all : regular
-        let held = saved.flatMap { record in all.first(where:record.valid) }
+        let recent = Following.latest(all)
+        let updatedElsewhere = saved?.changed(since:recent) == true
+        let held = updatedElsewhere ? nil : saved.flatMap { record in all.first(where:record.valid) }
         let paused = all.filter { $0.start > 0 }.max { a,b in
             if (a.localTime != nil) != (b.localTime != nil) { return b.localTime != nil }
-            return (a.UserData?.LastPlayedDate ?? "") < (b.UserData?.LastPlayedDate ?? "")
+            return (a.UserData?.lastPlayed ?? .distantPast) < (b.UserData?.lastPlayed ?? .distantPast)
         }
         let upcoming = normal.first { $0.id == next?.id && $0.UserData?.seen != true }
         let first = normal.first { $0.UserData?.seen != true }
-        following = held ?? paused ?? upcoming ?? first ?? normal.first
-        established = held != nil || paused != nil || (first != nil && normal.contains { $0.UserData?.seen == true })
+        // A completed replay may have no entry in either Resume or Next Up.
+        // Follow the episode that actually finished before older partial samples.
+        var handoff: Title?
+        if updatedElsewhere, let recent {
+            if recent.start > 0 { handoff = recent }
+            else if recent.UserData?.seen == true, let index = normal.firstIndex(where:{ $0.id == recent.id }) {
+                handoff = normal.dropFirst(index + 1).first
+            }
+        }
+        following = held ?? handoff ?? paused ?? upcoming ?? first ?? normal.first
+        established = held != nil || handoff != nil || paused != nil || (first != nil && normal.contains { $0.UserData?.seen == true })
     }
 
     func position(_ id: String?) -> Int? { episodes.firstIndex { $0.id == id } }
@@ -118,21 +148,24 @@ struct EpisodeGuide: Sendable {
     }
 
     @MainActor func remember(_ episode: Title, shuffled: Bool, finished: Bool,
-                             chose: Bool = false, for viewer: Account) {
+                             chose: Bool = false, for viewer: Account, receipt: ProgressMark? = nil) {
         guard episode.SeriesId == series, episode.play else { return }
         let previous = Following.list(viewer).first { $0.series == series }
-        let anchor = previous.flatMap { record in episodes.first(where:record.valid) } ?? following
+        let latest = Following.latest(episodes)
+        let current = previous.flatMap { $0.changed(since:latest) ? nil : $0 }
+        let anchor = current.flatMap { record in episodes.first(where:record.valid) } ?? following
+        let serverTime = [latest?.UserData?.lastPlayed, current?.considered, receipt?.lastPlayed].compactMap { $0 }.max()
         let decision = Decisions.episode(shuffle:shuffled, current:anchor?.id == episode.id,
                                          finished:finished, chose:chose)
         switch decision {
         case .keep:
-            if let anchor, previous?.episode != anchor.id {
-                Following.set(anchor,series:series,for:viewer)
+            if let anchor, current?.episode != anchor.id || current?.considered != serverTime {
+                Following.set(anchor,series:series,for:viewer,considering:serverTime)
             }
         case .advance:
-            Following.set(after(episode),series:series,for:viewer)
+            Following.set(after(episode),series:series,for:viewer,considering:serverTime)
         case .follow:
-            Following.set(episode,series:series,for:viewer)
+            Following.set(episode,series:series,for:viewer,considering:serverTime)
         }
     }
 }
@@ -188,6 +221,13 @@ extension Library {
         let relevant = pins.enumerated().compactMap { i,p in
             i < 8 || represented.contains(p.series) ? p : nil
         }
+        // A completed episode vanishes from Resume. Fetch one small history
+        // page across all shows, then ask for a full guide only on a handoff.
+        async let played: Shelf = connection.get("Items",[
+            "userId":userID, "recursive":"true", "includeItemTypes":"Episode", "filters":"IsPlayed",
+            "sortBy":"DatePlayed", "sortOrder":"Descending", "limit":"32", "enableImages":"false",
+            "enableUserData":"true", "enableTotalRecordCount":"false"
+        ])
         var found: [String:Title] = [:]
         for item in next + resume { found[item.id] = item }
         let missing = relevant.filter { found[$0.episode] == nil }
@@ -203,9 +243,27 @@ extension Library {
                 try Task.checkCancellation()
             }
         }
+        let completed: [Title]
+        do { completed = try await played.Items }
+        catch {
+            if error as? Failure == .expired { throw error }
+            try Task.checkCancellation()
+            completed = []
+        }
+        let evidence = Dictionary(grouping:resume + next + completed,by:\.showID)
         var normal: [String:Title] = [:]
         for pin in relevant {
-            if let candidate = found[pin.episode], pin.valid(candidate) { normal[pin.series] = candidate }
+            let recent = Following.latest(evidence[pin.series] ?? [])
+            if let recent, pin.changed(since:recent) {
+                if recent.start > 0 { normal[pin.series] = recent }
+                else if recent.UserData?.seen == true {
+                    do { normal[pin.series] = try await guide(pin.series).following }
+                    catch {
+                        if error as? Failure == .expired { throw error }
+                        try Task.checkCancellation()
+                    }
+                }
+            } else if let candidate = found[pin.episode], pin.valid(candidate) { normal[pin.series] = candidate }
         }
         var used = Set<String>()
         func orderedItems(_ list: [Title]) -> [Title] {
@@ -230,9 +288,9 @@ struct EpisodeOrder: Sendable {
         return queue[i+1]
     }
 
-    @MainActor func remember(_ item: Title, finished: Bool, for user: Account) {
+    @MainActor func remember(_ item: Title, finished: Bool, for user: Account, receipt: ProgressMark? = nil) {
         // Called once an actual frame is visible. Browsing, preflight and a
         // failed decoder never get here. All items in a shuffle remain samples.
-        guide.remember(item,shuffled:queue != nil,finished:finished,chose:queue == nil,for:user)
+        guide.remember(item,shuffled:queue != nil,finished:finished,chose:queue == nil,for:user,receipt:receipt)
     }
 }

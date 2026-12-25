@@ -1,5 +1,14 @@
 import Foundation
 
+/// Jellyfin can omit the fraction, vary its precision or return a UTC offset.
+/// The lexicographic order of those strings is not the order of the instants.
+enum ServerClock {
+    static func date(_ string: String?) -> Date? {
+        guard let string, !string.isEmpty else { return nil }
+        return try? Date.ISO8601FormatStyle(includingFractionalSeconds:string.contains(".")).parse(string)
+    }
+}
+
 struct ProgressMark: Codable, Equatable, Sendable {
     let PlaybackPositionTicks: Int64?
     let Played: Bool?
@@ -7,6 +16,7 @@ struct ProgressMark: Codable, Equatable, Sendable {
     let LastPlayedDate: String?
     let PlayCount: Int?
 
+    var lastPlayed: Date? { ServerClock.date(LastPlayedDate) }
     var ticks: Int64 { max(0, PlaybackPositionTicks ?? 0) }
     var seen: Bool { Played == true }
 }

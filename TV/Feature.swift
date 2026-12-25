@@ -159,7 +159,7 @@ final class Feature: Screen {
             do {
                 let fresh = try await library.markSeen(item,value:value)
                 guard !Task.isCancelled,let self else { return }
-                if value { order?.remember(item,shuffled:false,finished:true,for:library.account) }
+                if value { order?.remember(item,shuffled:false,finished:true,for:library.account,receipt:fresh.UserData) }
                 if let note = LocalPlace.latest(library.account).first(where:{ $0.edition.item == item.id }) {
                     note.clear(for:library.account)
                 }

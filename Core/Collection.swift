@@ -42,7 +42,9 @@ struct Selection: Sendable, Equatable {
         // Keep Jellyfin's ordering for equal values, including article and language rules.
         switch order {
         case .title: return eligible
-        case .added: return eligible.sorted { ($0.DateCreated ?? "") > ($1.DateCreated ?? "") }
+        case .added:
+            return eligible.map { (item:$0,created:ServerClock.date($0.DateCreated) ?? .distantPast) }
+                .sorted { $0.created > $1.created }.map(\.item)
         case .newest: return eligible.sorted { ($0.ProductionYear ?? 0) > ($1.ProductionYear ?? 0) }
         case .oldest: return eligible.sorted { ($0.ProductionYear ?? Int.max) < ($1.ProductionYear ?? Int.max) }
         case .shortest:

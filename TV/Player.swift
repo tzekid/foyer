@@ -649,10 +649,13 @@ private extension Player {
         switch result {
         case .saved(let place):
             pendingFailure = nil
+            if let order, order.queue != nil, !closeAfterReport {
+                order.remember(item,finished:false,for:library.account,receipt:place)
+            }
             if closeAfterReport || saving?.ticks == place.ticks { saved() }
             if closeAfterReport {
                 let ended = reachedEnd || (place.seen && place.ticks == 0 && actual > 0)
-                order?.remember(item,finished:ended,for:library.account)
+                order?.remember(item,finished:ended,for:library.account,receipt:place)
                 if reachedEnd, let next = order?.next(after:item), !whenInactive, !away {
                     offerNext(next)
                 } else { finish() }
@@ -738,17 +741,6 @@ private extension Player {
         shutdown()
         if navigation?.topViewController === self { _ = navigation?.popViewController(animated:false) }
         onReturn?()
-    }
-}
-
-@MainActor
-private final class BackgroundWindow {
-    private var id = UIBackgroundTaskIdentifier.invalid
-    init() {
-        id = UIApplication.shared.beginBackgroundTask(withName:"Save playback position") { [weak self] in self?.end() }
-    }
-    func end() {
-        if id != .invalid { UIApplication.shared.endBackgroundTask(id); id = .invalid }
     }
 }
 
