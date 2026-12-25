@@ -1,7 +1,7 @@
 import UIKit
 
 @MainActor
-final class Player: Screen {
+final class Player: Screen, UIGestureRecognizerDelegate {
     enum Mode { case opening, watching, controls, preview, person, choosing, leaving, blocked, following }
     private var mode = Mode.opening
     private let library: Library
@@ -21,6 +21,8 @@ final class Player: Screen {
     private var report: Task<Void, Never>?
     private var seek: Task<Void, Never>?
     private var fade: Task<Void, Never>?
+    private var scan: Task<Void, Never>?
+    private weak var heldPad: RemotePad?
     private var backgroundSave: Task<LocalPlace.Receipt?, Never>?
     private var target: Int64 = 0
     private var actual: Int64 = 0
@@ -68,6 +70,16 @@ final class Player: Screen {
         stage.place(subtitle, 140, 665, 1640, 289)
         subtitle.apply(Preferences.forViewer(library.account))
         stage.place(overlay, 0, 0, 1920, 1080)
+        // The pad is replaced by the filmstrip on the first step. Own the hold
+        // here so removing the pad cannot lose the release event.
+        for press in [UIPress.PressType.leftArrow, .rightArrow] {
+            let hold = UILongPressGestureRecognizer(target:self, action:#selector(held(_:)))
+            hold.minimumPressDuration = 0.38
+            hold.allowedTouchTypes = []
+            hold.allowedPressTypes = [NSNumber(value:press.rawValue)]
+            hold.delegate = self
+            stage.addGestureRecognizer(hold)
+        }
         if order == nil,item.episode,let id = item.SeriesId {
             episodeLoad = Task { [weak self,library] in
                 guard let guide = try? await library.guide(id),let self,!disposed,
@@ -263,6 +275,7 @@ final class Player: Screen {
         clock?.cancel()
         report?.cancel()
         seek?.cancel()
+        scan?.cancel()
         fade?.cancel()
         strip?.finish()
         panel?.finish()
@@ -270,6 +283,7 @@ final class Player: Screen {
 
     private func clear(_ next: Mode) {
         mode = next
+        scan?.cancel()
         fade?.cancel()
         strip?.finish()
         strip = nil
@@ -432,24 +446,68 @@ final class Player: Screen {
         return true
     }
 
-    private func preview(_ step: Int64) {
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive press: UIPress) -> Bool {
+        guard settled, !away, !disposed, navigation?.topViewController === self else { return false }
+        return mode == .watching || ((mode == .controls || mode == .preview) && bar?.timeline.isFocused == true)
+    }
+
+    @objc private func held(_ gesture: UILongPressGestureRecognizer) {
+        switch gesture.state {
+        case .began:
+            guard mode == .watching || bar?.timeline.isFocused == true,
+                  let length = projection?.length else { return }
+            let direction: Int64 = gesture.allowedPressTypes.first?.intValue == UIPress.PressType.leftArrow.rawValue ? -1 : 1
+            scan?.cancel()
+            preview(direction, holding:true)
+            let maximum = min(12,max(1,length / FilmTime.unit / 450))
+            scan = Task { [weak self] in
+                var count: Int64 = 0
+                while !Task.isCancelled {
+                    do { try await Task.sleep(for:.milliseconds(190)) } catch { return }
+                    guard let self, mode == .preview, !away, !disposed else { return }
+                    count += 1
+                    let stride = min(maximum, count < 4 ? 1 : (count < 11 ? 3 : 12))
+                    let before = target
+                    preview(direction*stride)
+                    if before == target { return }
+                }
+            }
+        case .ended, .failed, .cancelled:
+            scan?.cancel()
+            if let pad = heldPad, mode == .preview {
+                heldPad = nil
+                pad.removeFromSuperview()
+                focus(bar?.timeline)
+            }
+        default: break
+        }
+    }
+
+    private func preview(_ step: Int64, holding: Bool = false) {
         guard settled, let engine = projection else { return }
         if mode != .preview {
             wasBare = mode == .watching
             wasPlaying = engine.playing
             pause()
             target = actual
-            clear(.preview)
-            let ui = TransportBar(item: item, length: engine.length, gallery: gallery, cast: [],
-                                  paused: true, hasTracks: false, preview: true)
-            bar = overlay.place(ui, 0, 0, 1920, 1080)
+            mode = .preview
+            fade?.cancel()
+            subtitle.isHidden = true
+            graphic.isHidden = true
+            if wasBare, let pad = overlay.subviews.first as? RemotePad {
+                if holding { heldPad = pad } else { pad.removeFromSuperview() }
+            }
+            let ui = bar ?? TransportBar(item:item, length:engine.length, gallery:gallery, cast:[],
+                                         paused:true, hasTracks:false, preview:true)
+            if bar == nil { bar = overlay.place(ui,0,0,1920,1080) }
+            ui.beginPreview(from:actual)
             strip = overlay.place(Filmstrip(), 0, 0, 1920, 1080)
             ui.timeline.direction = { [weak self] dir in self?.preview(dir == .left ? -1 : 1) }
             ui.onAction = { [weak self] _ in
                 guard let self else { return }
                 commitSeek(target, resume: wasPlaying)
             }
-            focus(ui.timeline)
+            if !holding { focus(ui.timeline) }
         }
         target = min(max(0, engine.length - FilmTime.unit), max(0, target + step * 10 * FilmTime.unit))
         bar?.display(target, preview: true)

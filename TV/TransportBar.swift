@@ -113,12 +113,9 @@ final class TransportBar: Plane {
         end.textColor = Ink.chalk
         end.font = Ink.font(31, .medium)
         end.textAlignment = .right
-        if preview {
-            let help = line("Left or right to look around     Select to seek     Back to cancel",
-                            365, 937, 1190, 44, 28, weight: .medium, color: Ink.muted)
-            help.textAlignment = .center
-            return
-        }
+        if preview { return }
+        let primary = subviews.count
+        defer { details = Array(subviews.dropFirst(primary)) }
         let title = item.number.isEmpty ? item.Name : item.number + "   " + item.Name
         line(title, 80, 793, cast.isEmpty ? 1650 : 1010, 76, 56, weight: .bold, title: true)
         if !cast.isEmpty {
@@ -172,11 +169,30 @@ final class TransportBar: Plane {
         }
     }
 
+    private var details: [UIView] = []
+
+    func beginPreview(from ticks: Int64) {
+        // Keep the focused timeline alive until the remote button is released.
+        for view in details { view.isHidden = true }
+        for case let guide as UIFocusGuide in layoutGuides { guide.isEnabled = false }
+        let help = line("Hold to scan     Select to seek     Back to cancel",
+                        365, 937, 1190, 44, 28, weight:.medium, color:Ink.muted)
+        help.textAlignment = .center
+        elapsed.text = "From " + FilmTime.stamp(ticks)
+        let amount = CGFloat(min(length,max(0,ticks))) / CGFloat(max(length,1))
+        let marker = timeline.place(UIView(),8 + 1748*amount,6,8,27)
+        marker.round(4)
+        marker.backgroundColor = Ink.cool
+        marker.layer.borderColor = Ink.dark.cgColor
+        marker.layer.borderWidth = 2
+        timeline.bringSubviewToFront(cursor)
+    }
+
     func display(_ position: Int64, preview: Bool = false) {
         let amount = CGFloat(min(length, max(0, position))) / CGFloat(max(length, 1))
         played.frame.size.width = 1748 * amount
         cursor.center.x = 12 + 1748 * amount
-        elapsed.text = FilmTime.stamp(position)
+        if !preview { elapsed.text = FilmTime.stamp(position) }
         let when = FilmTime.ends(max(0, length-position))
         end.text = preview || when.isEmpty ? FilmTime.stamp(length) : "Ends " + when
         timeline.accessibilityValue = FilmTime.stamp(position) + " of " + FilmTime.stamp(length)
