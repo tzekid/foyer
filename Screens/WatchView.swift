@@ -98,10 +98,10 @@ struct WatchView: View {
     @ViewBuilder private func selection(_ items: [Title],width:CGFloat) -> some View {
         let active = items.first(where:{ $0.showID == selected }) ?? items[0]
         #if os(macOS)
-        let amount = min(items.count,5)
-        let open = amount == 1 ? width : max(485,width*0.54)
+        let amount = min(items.count,width < 971 ? 3 : width < 1070 ? 4 : 5)
+        let open = amount == 1 ? width : max(480,width*0.53)
         let gap: CGFloat = 9
-        let passive = max(76,(width-open)/CGFloat(max(1,amount-1))-gap)
+        let passive = max(116,(width-open)/CGFloat(max(1,amount-1))-gap)
         let height = min(455,max(308,width*0.33))
         ScrollViewReader { reader in
             ScrollView(.horizontal) {
@@ -205,7 +205,7 @@ private struct CompactStory: View {
             .overlay(alignment:.bottomLeading) {
                 #if os(macOS)
                 VStack(alignment:.leading,spacing:5) {
-                    Text(title.headline).font(.headline).lineLimit(4)
+                    Text(title.headline).font(.headline).lineLimit(4).minimumScaleFactor(0.82)
                     Text(subtitle).font(.caption).foregroundStyle(Light.quieter).lineLimit(2)
                 }.padding(11)
                 #else

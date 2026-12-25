@@ -65,6 +65,7 @@ struct Track: Decodable, Sendable {
 
 struct Media: Decodable, Sendable {
     let Id: String?
+    let Name: String?
     let ETag: String?
     let Size: Int64?
     let RunTimeTicks: Int64?
@@ -75,6 +76,12 @@ struct Media: Decodable, Sendable {
     let DefaultAudioStreamIndex: Int?
     let DefaultSubtitleStreamIndex: Int?
     let MediaStreams: [Track]?
+}
+
+struct Chapter: Decodable, Sendable {
+    let Name: String?
+    let ImageTag: String?
+    let StartPositionTicks: Int64?
 }
 
 struct Title: Decodable, Identifiable, Sendable {
@@ -106,6 +113,7 @@ struct Title: Decodable, Identifiable, Sendable {
     let People: [Credit]?
     let MediaSources: [Media]?
     let MediaStreams: [Track]?
+    let Chapters: [Chapter]?
     let ChildCount: Int?
     let RecursiveItemCount: Int?
 

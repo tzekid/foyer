@@ -104,34 +104,62 @@ extension Library {
         return result.Items.map(\.Name)
     }
 
-    func titles(in genre: String) async throws -> [Title] {
-        let result: Shelf = try await connection.get("Items", ["userId":userID, "genres":genre,
+    func titles(in genre: String,year:String? = nil) async throws -> [Title] {
+        var query = ["userId":userID, "genres":genre,
             "includeItemTypes":"Movie,Series", "recursive":"true", "fields":"Genres,Overview",
-            "sortBy":"ProductionYear", "sortOrder":"Descending", "limit":"65"])
+            "sortBy":"ProductionYear", "sortOrder":"Descending", "limit":"65"]
+        if let year { query["years"] = year }
+        let result: Shelf = try await connection.get("Items",query)
         return result.Items
     }
 
-    func find(_ phrase: String, genres: [String]) async throws -> [Title] {
+    func find(_ text: String, genres: [String]) async throws -> [Title] {
+        let phrase = text.split(whereSeparator:\.isWhitespace).joined(separator:" ")
         if phrase.isEmpty {
             let people = try await people()
             return people.filter { $0.primary != nil } + people.filter { $0.primary == nil }
         }
+        let words = phrase.split(separator:" ").map(String.init)
+        let candidate = words.first { $0.count == 4 && (1870...2200).contains(Int($0) ?? 0) }
+        let rest = words.filter { $0 != candidate }.joined(separator:" ")
+        let genre = genres.first(where:{ $0.localizedCaseInsensitiveCompare(rest) == .orderedSame })
         async let named = search(phrase)
         async let cast = people(phrase)
-        let movies = try await named
-        let people: [Title]
-        do { people = try await cast }
-        catch {
-            if movies.isEmpty || error as? Failure == .expired { throw error }
-            people = []
-        }
-        let related: [Title]
-        if let genre = genres.first(where: { $0.localizedCaseInsensitiveCompare(phrase) == .orderedSame }) {
-            related = try await titles(in: genre)
-        } else { related = [] }
+        async let extra: [Title] = {
+            if let genre { return try await self.titles(in:genre,year:candidate) }
+            if let year = candidate {
+                if rest.isEmpty { return try await self.named(phrase) }
+                return try await self.named(rest,year:year)
+            }
+            return []
+        }()
+        var movies: [Title] = []
+        var people: [Title] = []
+        var related: [Title] = []
+        var failures: [Error] = []
+        do { movies = try await named } catch { failures.append(error) }
+        do { people = try await cast } catch { failures.append(error) }
+        do { related = try await extra } catch { failures.append(error) }
+        try Task.checkCancellation()
+        if failures.contains(where:{ $0 as? Failure == .expired }) { throw Failure.expired }
+        if movies.isEmpty && people.isEmpty && related.isEmpty,let error = failures.first { throw error }
         var seen = Set<String>()
         let exact = people.filter { $0.Name.localizedCaseInsensitiveCompare(phrase) == .orderedSame }
-        let combined = exact + Array(movies.prefix(6)) + people + movies + related
+        let literal = (movies+related).filter { $0.Name.localizedCaseInsensitiveCompare(phrase) == .orderedSame }
+        var combined = exact + literal
+        combined += Array(movies.prefix(6))
+        combined += people
+        combined += related
+        combined += movies
         return combined.filter { seen.insert($0.id).inserted }
+    }
+
+    private func named(_ term:String,year:String? = nil) async throws -> [Title] {
+        var query = ["userId":userID, "recursive":"true", "fields":"Overview,Genres,People",
+                     "includeItemTypes":"Movie,Series,Episode", "limit":"65", "collapseBoxSetItems":"false",
+                     "searchTerm":term]
+        if let year { query["years"] = year }
+        let matches: Shelf = try await connection.get("Items",query)
+        return matches.Items
     }
 }

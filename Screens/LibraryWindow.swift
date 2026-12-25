@@ -2,11 +2,11 @@ import SwiftUI
 
 struct LibraryWindow: View {
     @Environment(ViewerLink.self) private var viewer
-    let room: ScreeningRoom
+    @Bindable var room: ScreeningRoom
 
     var body: some View {
         ZStack {
-            WatchView(room:room)
+            navigation
                 .opacity(room.now == nil ? 1 : 0)
                 .allowsHitTesting(room.now == nil)
                 .accessibilityHidden(room.now != nil)
@@ -16,13 +16,172 @@ struct LibraryWindow: View {
         }
         .onAppear { [weak room,weak viewer] in
             guard let room,let viewer else { return }
-            room.expire = { [weak viewer,weak room] in
-                if viewer?.room === room { viewer?.expire() }
-            }
-            room.verify = { [weak viewer,weak room] in
-                guard let viewer,viewer.room === room else { return }
-                Task { await viewer.checkViewer() }
+            viewer.attach(room)
+        }
+        .sheet(isPresented:$room.settings) {
+            SettingsPanel(room:room)
+                #if os(macOS)
+                .frame(minWidth:535,idealWidth:570,minHeight:455,idealHeight:629)
+                #endif
+                .preferredColorScheme(.dark)
+        }
+        .alert("Foyer",isPresented:Binding(get:{ room.issue != nil },set:{ if !$0 { room.issue = nil } })) {
+            Button("OK") { room.issue = nil }
+        } message: { Text(room.issue ?? "") }
+        .task(id:room.now?.id) {
+            guard room.now != nil else { return }
+            while !Task.isCancelled {
+                do { try await Task.sleep(for:.seconds(30)) } catch { return }
+                if !viewer.blocked && room.now != nil {
+                    await viewer.checkIn(room)
+                }
             }
         }
+    }
+
+    @ViewBuilder private var navigation: some View {
+        #if os(iOS)
+        TabView(selection:$room.section) {
+            ForEach(RoomSection.allCases,id:\.self) { tab in
+                NavigationStack(path:path(tab)) {
+                    top(tab)
+                        .toolbar(.hidden,for:.navigationBar)
+                        .navigationDestination(for:Route.self) { target in
+                            RoomDestination(room:room,target:target)
+                                .navigationBarTitleDisplayMode(.inline)
+                                .toolbarBackground(.hidden,for:.navigationBar)
+                                .toolbar(.hidden,for:.tabBar)
+                        }
+                }
+                .toolbarBackground(.visible,for:.tabBar)
+                .tabItem { Label(tab.rawValue,systemImage:tab.icon) }
+                .tag(tab)
+            }
+        }
+        #else
+        VStack(spacing:0) {
+            WindowTop(room:room)
+            Divider()
+            ZStack {
+                let route = room.path[room.section] ?? []
+                top(room.section)
+                    .id(room.section)
+                    .opacity(route.isEmpty ? 1 : 0)
+                    .allowsHitTesting(route.isEmpty)
+                    .accessibilityHidden(!route.isEmpty)
+                if let target = route.last {
+                    RoomDestination(room:room,target:target)
+                        .id(target)
+                        .frame(maxWidth:.infinity,maxHeight:.infinity)
+                        .background(Light.dark)
+                }
+            }.frame(maxWidth:.infinity,maxHeight:.infinity)
+        }
+        .background(Light.backdrop(cool:room.section == .watch))
+        #endif
+    }
+
+    private func path(_ tab:RoomSection) -> Binding<[Route]> {
+        Binding(get:{ room.path[tab] ?? [] },set:{ room.path[tab] = $0 })
+    }
+
+    @ViewBuilder private func top(_ tab:RoomSection) -> some View {
+        switch tab {
+        case .watch: WatchView(room:room)
+        case .films: CollectionView(room:room,shows:false)
+        case .shows: CollectionView(room:room,shows:true)
+        case .search: LookupView(room:room)
+        }
+    }
+}
+
+#if os(macOS)
+private struct WindowTop: View {
+    @Bindable var room: ScreeningRoom
+    @FocusState private var typing: Bool
+    var body: some View {
+        HStack(spacing:9) {
+            if room.path[room.section]?.isEmpty == false || room.section == .search {
+                Button { room.back() } label:{
+                    Image(systemName:"chevron.left").font(.body.weight(.semibold))
+                        .frame(width:32,height:31).background(.white.opacity(0.1),in:.rect(cornerRadius:8))
+                }.buttonStyle(.plain)
+                    .help("Back").accessibilityLabel("Back").keyboardShortcut("[",modifiers:.command)
+            }
+            ForEach(Array(RoomSection.allCases.dropLast().enumerated()),id:\.offset) { i,tab in
+                Button {
+                    if room.section == tab { room.path[tab] = [] }
+                    room.section = tab
+                    typing = false
+                } label: {
+                    Text(tab.rawValue).font(.system(.body,weight:.semibold))
+                        .padding(.horizontal,13).frame(height:31)
+                        .background(.white.opacity(tab == room.section ? 0.145 : 0),in:.rect(cornerRadius:7))
+                        .contentShape(.rect)
+                }.buttonStyle(.plain)
+                    .accessibilityAddTraits(tab == room.section ? .isSelected : [])
+                    .keyboardShortcut(KeyEquivalent(Character(String(i+1))),modifiers:.command)
+            }
+            Spacer(minLength:12)
+            HStack(spacing:7) {
+                Image(systemName:"magnifyingglass").foregroundStyle(Light.quieter)
+                TextField("Search",text:$room.search)
+                    .textFieldStyle(.plain)
+                    .focused($typing)
+                    .onChange(of:typing) { _, value in
+                        if value { room.toSearch() }
+                    }
+                    .onChange(of:room.search) { _, _ in
+                        if typing { room.toSearch() }
+                    }
+                    .onSubmit { room.toSearch(); typing = false }
+                    .onExitCommand { typing = false; room.back() }
+                if !room.search.isEmpty {
+                    Button { room.search = ""; typing = true } label:{
+                        Image(systemName:"xmark.circle.fill")
+                    }.buttonStyle(.plain).accessibilityLabel("Clear search")
+                }
+            }
+            .padding(.horizontal,11)
+            .frame(width:249,height:32)
+            .background(.white.opacity(0.09),in:.rect(cornerRadius:8))
+            .overlay { RoundedRectangle(cornerRadius:8).strokeBorder(typing ? Light.blue : .clear,lineWidth:2) }
+            .background {
+                Button("Search") { room.toSearch(); typing = true }
+                    .keyboardShortcut("f",modifiers:.command)
+                    .frame(width:0,height:0).opacity(0).accessibilityHidden(true)
+            }
+            Button { room.settings = true } label: {
+                Image(systemName:"gearshape.fill").font(.title3).frame(width:35,height:33).contentShape(.rect)
+            }.buttonStyle(.plain).accessibilityLabel("Settings").help("Settings")
+                .keyboardShortcut(",",modifiers:.command)
+        }
+        .padding(.horizontal,18)
+        .padding(.vertical,9)
+        .frame(height:51)
+    }
+}
+#endif
+
+struct RoomDestination: View {
+    let room: ScreeningRoom
+    let target: Route
+
+    var body: some View {
+        Group {
+            if let credit = target.person {
+                PersonPage(room:room,person:credit)
+            } else if let title = target.preview {
+                if title.series {
+                    EpisodeBrowser(room:room,show:title)
+                } else if title.Type == "Person" {
+                    PersonPage(room:room,person:Credit(person:title))
+                } else {
+                    FeaturePage(room:room,preview:title)
+                }
+            }
+        }
+        .frame(maxWidth:.infinity,maxHeight:.infinity)
+        .background(Light.backdrop(cool:false))
     }
 }

@@ -133,3 +133,28 @@ final class ViewerLink {
         }
     }
 }
+
+extension ViewerLink {
+    func attach(_ room:ScreeningRoom) {
+        room.expire = { [weak self,weak room] in
+            if self?.room === room { self?.expire() }
+        }
+        room.verify = { [weak self,weak room] in
+            guard let self, self.room === room else { return }
+            Task { await self.checkViewer() }
+        }
+    }
+
+    func checkIn(_ session:ScreeningRoom) async {
+        guard room === session else { return }
+        do { try await session.library.verify() }
+        catch {
+            guard !Task.isCancelled, room === session else { return }
+            if error as? Failure == .expired { expire() }
+            else if error as? Failure == .identity || error as? Failure == .refused {
+                blocked = true
+                problem = Failure.accessError(error)
+            }
+        }
+    }
+}

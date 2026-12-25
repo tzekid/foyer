@@ -42,6 +42,10 @@ final class ScreeningRoom {
     var preferences: Preferences {
         didSet { preferences.save(for:library.account) }
     }
+    var beforeSearch: RoomSection = .watch
+    let shows = Shelves()
+    let films = Shelves()
+    var shuffleID: String?
     var section: RoomSection = .watch
     var path: [RoomSection:[Route]] = [:]
     var search = ""
