@@ -255,6 +255,15 @@ final class EntranceScreen: Screen, UITextFieldDelegate {
         visit(previous.server, expecting: previous.serverID)
     }
 
+    func restricted(_ account: Account) {
+        loadViewIfNeeded()
+        server.text = account.server.display
+        draw("Viewing isn’t available", caption:account.name, explanation:Failure.accessMessage,
+             actions:[button("Try again","Try again") { $0.restore(account) },
+                      button("Switch viewer","Switch viewer") { $0.again(account) },
+                      button("Change server","Change server") { $0.address() }])
+    }
+
     func restore(_ account: Account) {
         loadViewIfNeeded()
         server.text = account.server.display
@@ -268,6 +277,7 @@ final class EntranceScreen: Screen, UITextFieldDelegate {
             } catch {
                 guard page.valid(id) else { return }
                 if (error as? Failure) == .expired { page.again(account); return }
+                if (error as? Failure) == .refused { page.restricted(account); return }
                 page.draw("Can’t open your library", caption: account.name, explanation: account.server.display, error: error,
                           actions: [page.button("Try again", "Try again") { $0.restore(account) },
                                     page.button("Change server", "Change server") { $0.address() }])

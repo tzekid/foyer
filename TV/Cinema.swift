@@ -65,7 +65,11 @@ final class CinemaStack: UINavigationController {
                 do { try await library.verify() }
                 catch {
                     guard !Task.isCancelled, let self, access?.connection === library.connection else { return }
-                    if error as? Failure == .expired || error as? Failure == .identity || error as? Failure == .refused {
+                    if error as? Failure == .refused {
+                        restricted(library)
+                        return
+                    }
+                    if error as? Failure == .expired || error as? Failure == .identity {
                         expired()
                         return
                     }
@@ -123,6 +127,20 @@ final class CinemaStack: UINavigationController {
         access = nil
         setViewControllers([EntranceScreen()], animated: false)
         if let old { Task { await old.signOut() } }
+    }
+
+    /// A valid sign-in can be outside the viewer’s allowed hours. Remove the
+    /// entire protected stack, keep the Keychain entry, then verify on retry.
+    private func restricted(_ library: Library) {
+        guard access?.connection === library.connection else { return }
+        guardTask?.cancel()
+        library.connection.close()
+        player?.dispose(revoked:true)
+        access = nil
+        let gate = EntranceScreen()
+        setViewControllers([gate], animated:false)
+        gate.restricted(library.account)
+        curtain.removeFromSuperview()
     }
 
     func expired() {

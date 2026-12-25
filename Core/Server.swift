@@ -4,6 +4,11 @@ enum Failure: Error, Equatable, LocalizedError {
     case address, insecure, unavailable, invalid, redirect, identity, signIn, refused
     case expired, missing, busy, offline, storage, unsupported, interrupted, changed
 
+    static let accessMessage = "Jellyfin isn’t allowing this account to watch right now. Check your viewing hours or try again later."
+    static func accessError(_ error: Error) -> String {
+        error as? Failure == .refused ? accessMessage : message(error)
+    }
+
     var errorDescription: String? {
         switch self {
         case .address: "Enter the address of your Jellyfin server. Leave out any username, password or search terms."

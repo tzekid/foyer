@@ -55,7 +55,7 @@ final class ViewerLink {
         } catch {
             guard request == generation else { return }
             if error as? Failure == .expired { expire() }
-            else { problem = Failure.message(error) }
+            else { problem = Failure.accessError(error) }
         }
     }
 
@@ -103,7 +103,7 @@ final class ViewerLink {
         do { if saved != nil { try SignIns.forget() } }
         catch {
             if access != nil { message = Failure.message(error) }
-            else { problem = Failure.message(error) }
+            else { problem = Failure.accessError(error) }
             return
         }
         generation += 1
@@ -129,7 +129,7 @@ final class ViewerLink {
         } catch {
             guard generation == turn else { return }
             if error as? Failure == .expired { expire() }
-            else { problem = Failure.message(error) }
+            else { problem = Failure.accessError(error) }
         }
     }
 }

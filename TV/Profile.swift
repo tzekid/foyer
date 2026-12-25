@@ -26,10 +26,8 @@ final class Profile: Screen {
     override func viewDidLoad() {
         super.viewDidLoad()
         stage.place(Tint.room(cool: true), 0, 0, 1920, 1080)
-        let picture = stage.place(Picture(), 0, 0, 1920, 1080)
-        picture.display(source.landscape, in: gallery, width: 1920)
-        stage.place(Tint([.black.withAlphaComponent(0.35), .black.withAlphaComponent(0.96)],
-                         at: [0.1, 0.9]), 0, 0, 1920, 1080)
+        // A film backdrop may show a different person. Only photos from
+        // this credit or the matching Jellyfin person belong on a profile.
         stage.place(portrait, 88, 231, 451, 647)
         portrait.round(14)
         portrait.display(credit.portrait, in: gallery, width: 800)
