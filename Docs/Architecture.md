@@ -34,6 +34,14 @@ A `.strm` entry can point to an HTTP file. Jellyfin calls the source remote beca
 
 The application builds authenticated media requests from the server you chose. [Transport](../Core/Transport.swift) rejects redirects and uses an ephemeral session. [Tools/prepare](../Tools/prepare) checks a pinned engine source, applies a loopback-only listener change and checks the result. The local relay should stay on the playing device. AirPlay and playback through external receivers have not been qualified.
 
+### When you take a title offline
+
+[DeviceTransfer](../Screens/DeviceCopy.swift) asks Jellyfin for the selected item. An ordinary file can resume at a completed byte range when the edition, length and HTTP validator still match. A managed stream can have a tiny pointer file, so Foyer checks completion and takes the length from the authenticated static media response. A partial response with the wrong range never gets appended. Foyer checks the resulting size and probes the video with the playback engine before a rename makes it visible as ready.
+
+[DeviceShelf](../Screens/DeviceShelf.swift) separates files by server, viewer and sign-in. A disconnected launch with saved credentials can open only that shelf. The [permission check](../Proof/Decisions.lean) needs an enabled account with playback, downloads and unrestricted hours. The manifest contains the title and track metadata. It has no authorization header, access token or remote source URL.
+
+[Screening](../Screens/Screening.swift) opens local video and subtitles without a playback session. The device saves the playhead beside the file and keeps a separate [resume note](../Core/Places.swift) for that edition. Returning to the library uses the normal position check. Playing a local copy to the end does not silently mark the title watched on Jellyfin.
+
 ### Browsing while the server is busy
 
 [Watch](../TV/Home.swift) draws the first usable row while recommendations load. If the viewer has moved down, later results can add rows below, without inserting a card in front of the remote. [Gallery](../Playback/Gallery.swift) combines simultaneous image requests and decodes at the requested size away from the screen update. The Mac and phone [catalog](../Screens/Shelves.swift) indexes entries for local filtering. A changed favorite or played item invalidates its entry instead of making both catalogs download every page again.

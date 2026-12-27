@@ -47,12 +47,22 @@ struct Showing: Identifiable {
     let item: Title
     let from: Int64?
     let order: EpisodeOrder?
+    var copy: DeviceCopy?
 }
 
 @MainActor @Observable
 final class ScreeningRoom {
     let library: Library
     let gallery: Gallery
+    let copies: DeviceShelf
+    var offlineOnly = false
+    var showCopies = false
+    var permitted = false
+
+    func playCopy(_ copy: DeviceCopy, from: Int64? = nil) {
+        guard now == nil else { return }
+        now = Showing(item:copy.title,from:from,order:nil,copy:copy)
+    }
     var id: String { library.account.id }
     var preferences: Preferences {
         didSet { preferences.save(for:library.account) }
@@ -159,6 +169,7 @@ final class ScreeningRoom {
 
     init(_ library: Library) {
         self.library = library
+        self.copies = DeviceShelf(library)
         self.gallery = Gallery(library)
         #if FOYER_HOUSEHOLD
         downloadsFlow = HouseholdFlow(library.household)

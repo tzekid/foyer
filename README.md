@@ -34,6 +34,8 @@ open Foyer.xcodeproj
 
 </details>
 
+**Going offline?** [Download a film or episode](Docs/Setup.md#watch-offline) on iPhone or Mac before you leave. Open the down arrow on Watch to see what’s ready to play without a connection.
+
 ## A closer look
 
 ![Foyer on Mac. Open a film to read the story, see its cast and choose how to play it.](Docs/Watch.jpg)

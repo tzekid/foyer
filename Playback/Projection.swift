@@ -92,7 +92,7 @@ final class Projection {
         self.preferences = preferences
         tracks = Tracks(source, externalBase:AetherEngine.externalSubtitleTrackIDBase)
         self.source = source
-        stills = VideoStills(source.title,source:source.edition.source,connection:source.connection)
+        stills = source.url.isFileURL ? nil : VideoStills(source.title,source:source.edition.source,connection:source.connection)
         length = source.edition.duration
         // A stock player would bind its HLS server to the LAN. Tools/prepare
         // provides the only listener we accept, including in simulator builds.
@@ -115,7 +115,7 @@ final class Projection {
 
     func open(at ticks: Int64) async throws {
         var settings = LoadOptions()
-        settings.httpHeaders = ["Authorization":source.authorization]
+        if !source.url.isFileURL { settings.httpHeaders = ["Authorization":source.authorization] }
         settings.preferredAudioLanguages = preferences.audio.isEmpty ? [] : [preferences.audio]
         settings.externalSubtitles = tracks.files.map { file in
             let track = file.track
@@ -284,7 +284,7 @@ final class Projection {
         }
         guard !released, !Task.isCancelled else { return nil }
         if extractor == nil {
-            extractor = FrameExtractor(url:source.url,httpHeaders:["Authorization":source.authorization])
+            extractor = FrameExtractor(url:source.url,httpHeaders:source.url.isFileURL ? [:] : ["Authorization":source.authorization])
         }
         if let extractor, case .image(let frame) = await extractor.thumbnailOutcome(at:seconds,maxWidth:512) {
             return released || Task.isCancelled ? nil : frame

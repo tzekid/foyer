@@ -2,8 +2,8 @@ import Foundation
 
 /// A sheet belongs to one media source. Other cuts of the same movie can
 /// have different timings. Optional preview data must never block Play.
-struct PreviewIndex: Decodable, Sendable {
-    struct Grid: Decodable, Sendable {
+struct PreviewIndex: Codable, Sendable {
+    struct Grid: Codable, Sendable {
         let Width, Height, TileWidth, TileHeight, ThumbnailCount, Interval: Int
 
         var usable: Bool {
@@ -24,6 +24,8 @@ struct PreviewIndex: Decodable, Sendable {
     init(from decoder: Decoder) throws {
         sources = (try? [String:[String:Grid]](from:decoder)) ?? [:]
     }
+
+    func encode(to encoder: Encoder) throws { try sources.encode(to:encoder) }
 
     func grid(for id: String) -> Grid? {
         guard id.isServiceID, let options = sources[id] else { return nil }

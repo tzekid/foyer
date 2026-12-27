@@ -178,11 +178,12 @@ struct PlaybackView: View {
         }
         #elseif os(macOS)
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for:NSWorkspace.willSleepNotification)) { _ in
-            viewer.blocked = true
+            if model.ticket.copy == nil { viewer.blocked = true }
             model.suspend()
         }
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for:NSWorkspace.didWakeNotification)) { _ in
-            Task { await viewer.checkViewer() }
+            if model.ticket.copy != nil { model.wake() }
+            else { Task { await viewer.checkViewer() } }
         }
         #endif
     }
@@ -494,7 +495,7 @@ struct PlaybackView: View {
     }
 
     @ViewBuilder private func people(compact:Bool) -> some View {
-        if !model.item.cast.isEmpty {
+        if model.ticket.copy == nil && !model.item.cast.isEmpty {
             let text = model.scene.isEmpty ? "Cast" : "Who’s here?"
             if compact {
                 circleButton(text,icon:"person.2",filled:true) { model.present(.people) }

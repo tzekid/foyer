@@ -49,9 +49,26 @@ final class ViewerLink {
             if saved == nil && canRemember { saved = try SignIns.saved() }
             guard let saved else { return }
             let candidate = saved.library()
-            try await candidate.verify()
-            guard request == generation else { candidate.connection.close(); return }
-            access = candidate
+            do {
+                let allowed = try await candidate.verify()
+                guard request == generation else { candidate.connection.close(); return }
+                access = candidate
+                room?.permitted = allowed
+                if !allowed { room?.copies.clear() }
+            } catch {
+                guard request == generation else { candidate.connection.close(); return }
+                guard error as? Failure == .offline || error as? Failure == .busy else {
+                    if [.refused,.expired,.identity].contains(error as? Failure) {
+                        DeviceShelf(candidate).clear()
+                    }
+                    throw error
+                }
+                let local = ScreeningRoom(candidate)
+                guard !local.copies.entries.isEmpty else { throw error }
+                local.offlineOnly = true
+                local.showCopies = true
+                room = local
+            }
         } catch {
             guard request == generation else { return }
             if error as? Failure == .expired { expire() }
@@ -62,8 +79,9 @@ final class ViewerLink {
     func canEnter(_ account: Account, remember: Bool) async throws {
         let candidate = account.library()
         let current = generation
+        let permitted: Bool
         do {
-            try await candidate.verify()
+            permitted = try await candidate.verify()
             try Task.checkCancellation()
             guard current == generation else { throw CancellationError() }
             if remember && canRemember { try SignIns.save(account) }
@@ -73,8 +91,11 @@ final class ViewerLink {
             throw error
         }
         let old = access
+        if let room { room.copies.clear() }
+        else if let saved { DeviceShelf(saved.library()).clear() }
         generation += 1
         access = candidate
+        room?.permitted = permitted
         saved = remember && canRemember ? account : nil
         busy = false
         blocked = false
@@ -86,6 +107,7 @@ final class ViewerLink {
 
     func expire() {
         generation += 1
+        room?.copies.clear()
         access?.connection.close()
         access = nil
         busy = false
@@ -108,6 +130,8 @@ final class ViewerLink {
         }
         generation += 1
         let old = access ?? saved?.library()
+        if let room { room.copies.clear() }
+        else if let old { DeviceShelf(old).clear() }
         saved = nil
         access = nil
         switching = false
@@ -124,8 +148,12 @@ final class ViewerLink {
         blocked = true
         problem = nil
         do {
-            try await access.verify()
-            if generation == turn && !Task.isCancelled { blocked = false }
+            let allowed = try await access.verify()
+            if generation == turn && !Task.isCancelled {
+                room?.permitted = allowed
+                if !allowed { room?.copies.clear() }
+                blocked = false
+            }
         } catch {
             guard generation == turn, !Task.isCancelled else { return }
             if error as? Failure == .expired { expire() }
@@ -139,6 +167,7 @@ extension ViewerLink {
         room.expire = { [weak self,weak room] in
             if self?.room === room { self?.expire() }
         }
+        room.copies.revoked = room.expire
         room.verify = { [weak self,weak room] in
             guard let self, self.room === room else { return }
             Task { await self.checkViewer() }
@@ -167,12 +196,17 @@ extension ViewerLink {
     func checkIn(_ session:ScreeningRoom) async -> Bool {
         guard room === session else { return false }
         do {
-            try await session.library.verify()
+            let allowed = try await session.library.verify()
+            guard room === session, !Task.isCancelled else { return false }
+            session.permitted = allowed
+            if !allowed { session.copies.clear() }
+            if session.offlineOnly { session.offlineOnly = false }
             return true
         } catch {
             guard !Task.isCancelled, room === session else { return false }
             if error as? Failure == .expired { expire() }
             else if error as? Failure == .identity || error as? Failure == .refused {
+                session.copies.clear()
                 blocked = true
                 problem = Failure.accessError(error)
             }

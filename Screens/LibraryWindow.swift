@@ -6,7 +6,10 @@ struct LibraryWindow: View {
 
     var body: some View {
         ZStack {
-            navigation
+            Group {
+                if room.offlineOnly || room.showCopies { DeviceLibrary(room:room) }
+                else { navigation }
+            }
                 .opacity(room.now == nil ? 1 : 0)
                 .disabled(room.now != nil)
                 .allowsHitTesting(room.now == nil)
@@ -47,7 +50,7 @@ struct LibraryWindow: View {
             Button("OK") { room.issue = nil }
         } message: { Text(room.issue ?? "") }
         .task(id:room.now?.id) {
-            guard room.now != nil else { return }
+            guard let ticket = room.now, ticket.copy == nil else { return }
             while !Task.isCancelled {
                 do { try await Task.sleep(for:.seconds(30)) } catch { return }
                 if !viewer.blocked && room.now != nil {
@@ -198,11 +201,12 @@ private struct WindowTop: View {
                     .keyboardShortcut("f",modifiers:.command)
                     .frame(width:0,height:0).opacity(0).accessibilityHidden(true)
             }
+            DeviceShortcut(room:room)
             #if FOYER_HOUSEHOLD
             if room.library.account.server.hasHousehold {
                 Button { room.downloads() } label: {
-                    Image(systemName:"arrow.down.circle").font(.title2).frame(width:31,height:31)
-                }.buttonStyle(.plain).help("Downloads").accessibilityLabel("Downloads")
+                    Image(systemName:"externaldrive").font(.title2).frame(width:31,height:31)
+                }.buttonStyle(.plain).help("Server downloads").accessibilityLabel("Server downloads")
             }
             #endif
             Button { room.settings = true } label: {

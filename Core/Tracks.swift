@@ -38,6 +38,11 @@ struct Tracks: Sendable {
                 guard track.IsTextSubtitleStream == true else { return nil }
                 format = "srt"
             }
+            if source.url.isFileURL {
+                let url = source.url.deletingLastPathComponent().appendingPathComponent("track-\(index).\(format)")
+                guard FileManager.default.fileExists(atPath:url.path) else { return nil }
+                return Sidecar(url:url,track:track,format:format)
+            }
             let path = "Videos/\(source.edition.item)/\(source.edition.source)/Subtitles/\(index)/Stream.\(format)"
             guard let url = try? source.server.endpoint(path,query:[:]) else { return nil }
             return Sidecar(url:url,track:track,format:format)

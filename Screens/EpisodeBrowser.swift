@@ -410,6 +410,7 @@ struct EpisodeBrowser: View {
                         .accessibilityAddTraits(active ? .isSelected : [])
                         .contextMenu {
                             if episode.play { Button("Play") { play(episode,guide) } }
+                            DeviceAction(room:room,item:episode)
                             Button("About this episode") { room.present(episode) }
                         }
                         #if os(macOS)
@@ -430,6 +431,7 @@ struct EpisodeBrowser: View {
                                 }.buttonStyle(CinemaButton(primary:true))
                                     .accessibilityIdentifier("Play " + episode.number)
                             }
+                            DeviceAction(room:room,item:episode,compact:true).buttonStyle(CinemaButton(compact:true))
                             Button("About") { room.present(episode) }.buttonStyle(CinemaButton())
                                 .accessibilityLabel("About this episode")
                         }

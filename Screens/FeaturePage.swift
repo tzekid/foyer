@@ -224,6 +224,7 @@ private struct TitleStory: View {
                 Button("Shuffle episodes") { room.chooseShuffle(item) }.buttonStyle(CinemaButton())
             }
             if item.play && !item.offline {
+                DeviceAction(room:room,item:item).buttonStyle(CinemaButton())
                 Button { toTV = item } label: {
                     Label("Play on TV",systemImage:"play.tv").frame(maxWidth:.infinity)
                 }.buttonStyle(CinemaButton())

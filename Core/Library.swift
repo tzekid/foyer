@@ -36,7 +36,7 @@ struct Artwork: Hashable, Sendable {
     }
 }
 
-struct Credit: Decodable, Sendable {
+struct Credit: Codable, Sendable {
     let Id: String?
     let Name: String
     let `Type`: String?
@@ -46,7 +46,7 @@ struct Credit: Decodable, Sendable {
     var actor: Bool { Type == "Actor" || Type == "GuestStar" }
 }
 
-struct Track: Decodable, Sendable {
+struct Track: Codable, Sendable {
     let Index: Int?
     let `Type`: String?
     let DisplayTitle: String?
@@ -63,13 +63,13 @@ struct Track: Decodable, Sendable {
     let Height: Int?
 }
 
-struct MediaAttachment: Decodable, Sendable {
+struct MediaAttachment: Codable, Sendable {
     let Index: Int?
     let FileName: String?
     let MimeType: String?
 }
 
-struct Media: Decodable, Sendable {
+struct Media: Codable, Sendable {
     let MediaAttachments: [MediaAttachment]?
     let Id: String?
     let Name: String?
@@ -95,22 +95,26 @@ struct Media: Decodable, Sendable {
     let MediaStreams: [Track]?
 }
 
-struct Chapter: Decodable, Sendable {
+struct Chapter: Codable, Sendable {
     let Name: String?
     let ImageTag: String?
     let StartPositionTicks: Int64?
 }
 
 /// Parse once while decoding the server page, away from the UI thread.
-struct AddedDate: Decodable, Sendable {
+struct AddedDate: Codable, Sendable {
     let value: Date
+    func encode(to encoder: Encoder) throws {
+        var box = encoder.singleValueContainer()
+        try box.encode(ISO8601DateFormatter().string(from:value))
+    }
     init(from decoder: Decoder) throws {
         let stamp = try? decoder.singleValueContainer().decode(String.self)
         value = ServerClock.date(stamp) ?? .distantPast
     }
 }
 
-struct Title: Decodable, Identifiable, Sendable {
+struct Title: Codable, Identifiable, Sendable {
     let Id: String
     let Name: String
     let `Type`: String
@@ -273,11 +277,30 @@ struct Library: Sendable {
 
     var userID: String { account.viewer.Id }
 
-    func verify() async throws {
+    struct Access: Decodable, Sendable {
+        struct Permissions: Decodable, Sendable {
+            struct Schedule: Decodable, Sendable {}
+            let EnableContentDownloading: Bool?
+            let EnableMediaPlayback: Bool?
+            let IsDisabled: Bool?
+            let AccessSchedules: [Schedule]?
+        }
+        let Id: String
+        let Policy: Permissions?
+        var allowsCopies: Bool {
+            Decisions.allowCopy(enabled:Policy?.IsDisabled == false, playback:Policy?.EnableMediaPlayback == true,
+                                download:Policy?.EnableContentDownloading == true,
+                                unrestricted:Policy?.AccessSchedules?.isEmpty == true)
+        }
+    }
+
+    @discardableResult
+    func verify() async throws -> Bool {
         let info: PublicInfo = try await publicInfo.get("System/Info/Public")
         guard info.Id == account.serverID else { throw Failure.identity }
-        let viewer: Viewer = try await connection.get("Users/Me")
+        let viewer: Access = try await connection.get("Users/Me")
         guard viewer.Id == userID else { throw Failure.identity }
+        return viewer.allowsCopies
     }
 
     func signOut() async {

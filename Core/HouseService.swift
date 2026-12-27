@@ -4,8 +4,9 @@ import Foundation
 extension Transport {
     /// A growing file may look seekable long before its last byte arrives.
     /// Hold it outside the player, with no start or progress report.
-    func requireFinished(item: String, source: String) async throws {
-        guard server.hasHousehold else { return }
+    @discardableResult
+    func requireFinished(item: String, source: String) async throws -> Bool {
+        guard server.hasHousehold else { return false }
         struct Status: Decodable, Sendable {
             let version: Int
             let state: String
@@ -16,7 +17,7 @@ extension Transport {
             status = try await household(.source,["item":item,"source":source,"status":"only"])
         } catch HouseIssue.notManaged {
             // A regular Jellyfin link has no entry in the download service.
-            return
+            return false
         } catch is CancellationError {
             throw CancellationError()
         } catch HouseIssue.denied {
@@ -28,7 +29,7 @@ extension Transport {
         }
         guard status.version == 1 else { throw Failure.sourceCheck }
         switch status.state {
-        case "complete": return
+        case "complete": return true
         case "ready":
             var percent: Int?
             if let bytes = status.buffered_bytes, bytes >= 0,

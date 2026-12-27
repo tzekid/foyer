@@ -69,7 +69,7 @@ final class Screening {
 
     func begin() {
         guard !closed, action == nil else { return }
-        if item.episode, order == nil, let id = item.SeriesId {
+        if ticket.copy == nil, item.episode, order == nil, let id = item.SeriesId {
             seasons = Task { [weak self,library] in
                 guard let guide = try? await library.guide(id), let self, !closed, !Task.isCancelled else { return }
                 order = EpisodeOrder(guide:guide,queue:nil)
@@ -108,7 +108,9 @@ final class Screening {
                 try Task.checkCancellation()
                 await previous?.abort()
                 try Task.checkCancellation()
-                let plan = try await ViewingPlan.prepare(item,in:library)
+                let plan: ViewingPlan
+                if let copy = self?.ticket.copy { plan = try copy.plan(in:library) }
+                else { plan = try await ViewingPlan.prepare(item,in:library) }
                 guard let self, !closed else { return }
                 let source = plan.source, remote = plan.history
                 self.item = source.title
@@ -119,6 +121,13 @@ final class Screening {
                 screen.setVolume(volume)
                 #endif
                 projection = screen
+                screen.receive = { [weak self] in self?.handle($0) }
+                stop = nil
+                if let copy = ticket.copy {
+                    let start = initial ?? copy.position(for:library.account)
+                    try await load(screen,at:start)
+                    return
+                }
                 sceneLoad = Task { [weak self,weak screen] in
                     guard let map = await SceneCredits.load(for:source.edition,media:source.media,title:source.title,in:library),
                           !Task.isCancelled, let self, let screen, projection === screen else { return }
@@ -130,8 +139,6 @@ final class Screening {
                     guard !Task.isCancelled, let self, let screen, projection === screen else { return }
                     skips = found
                 }
-                screen.receive = { [weak self] in self?.handle($0) }
-                stop = nil
                 viewing = Viewing(source, library:library, baseline:remote)
                 note = LocalPlace.pending(library.account,for:source.edition) ?? (receipt != nil ? held : nil)
                 switch LocalPlace.opening(remote,edition:source.edition,explicit:initial,interrupted:note,receipt:receipt) {
@@ -439,14 +446,21 @@ final class Screening {
     /// Keep a durable note before going to sleep or awaiting a final response.
     /// Clearing a later save from a different session is deliberately impossible.
     private func holdPosition() {
+        if let copy = ticket.copy {
+            guard settled else { return }
+            copy.remember(ended ? 0 : position,for:library.account)
+            return
+        }
         guard let writer = viewing, position > 0, position < length, settled else { return }
         if let held = LocalPlace.hold(library.account,edition:writer.source.edition,
                                      ticks:position,baseline:writer.known) { note = held }
     }
 
     private func heartbeat() {
-        guard !closed, phase == .playing, !inactive, !suspended, let writer = viewing, let frame = sample() else { return }
+        guard !closed, phase == .playing, !inactive, !suspended, let frame = sample() else { return }
         lastSave = .now
+        if ticket.copy != nil { holdPosition(); return }
+        guard let writer = viewing else { return }
         write(frame,with:writer,closing:false)
     }
 
@@ -531,6 +545,7 @@ final class Screening {
     }
 
     private func closeSession() {
+        if ticket.copy != nil { holdPosition(); finish(); return }
         guard let writer = viewing, let frame = sample() else { finish(); return }
         holdPosition()
         fault = nil
@@ -544,7 +559,7 @@ final class Screening {
         holdPosition()
         phase = .issue
         faultTitle = settled ? "Playback stopped" : ((error as? Failure)?.playbackHeading ?? "Couldn’t play this title")
-        fault = Failure.message(error)
+        fault = ticket.copy != nil ? "This copy couldn’t play. You can try again or remove it from this device and download it again." : Failure.message(error)
         panel = nil
         person = nil
         if error as? Failure == .expired { room.expire?() }
@@ -672,6 +687,7 @@ final class Screening {
         viewing = nil
         if room.now?.id == ticket.id {
             room.now = nil
+            if ticket.copy != nil { room.copies.revision += 1; return }
             room.changed(item)
         }
     }

@@ -56,6 +56,11 @@ enum Decisions {
         (a ? 8 : 0) + (b ? 4 : 0) + (c ? 2 : 0) + (d ? 1 : 0)
     }
 
+    private static let copies = [false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, true]
+    static func allowCopy(enabled: Bool, playback: Bool, download: Bool, unrestricted: Bool) -> Bool {
+        copies[key(enabled, playback, download, unrestricted)]
+    }
+
     static func staticRoute(http: Bool, file: Bool, remote: Bool, dynamic: Bool) -> Bool {
         routes[key(http, file, remote, dynamic)]
     }

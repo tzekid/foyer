@@ -12,7 +12,9 @@ Choose **FileList** in Search. It keeps the words you typed. Foyer sends those w
 
 If a search expires while you browse, choose **Refresh results** to start again with the same search.
 
-For a show with several seasons, choose a season first. Compare the picture quality, size, source count and space left. **Download** starts a request for the server. Foyer won’t move or remove other titles to make room. You can close the app while the server works. Reopen Downloads to check progress or review a cancellation. A linked file needs to finish downloading before you can play it.
+For a show with several seasons, choose a season first. Compare the picture quality, size, source count and space left. In FileList, **Download** starts a request for the server. Foyer won’t move or remove other titles to make room. You can close the app while the server works. Reopen Downloads to check progress or review a cancellation. A linked file needs to finish downloading before you can play it.
+
+To take a finished title with you, open the film or episode in your library and [download a device copy](Setup.md#watch-offline). The down arrow opens local copies on iPhone and Mac. The drive icon opens server downloads. Removing a local copy leaves the server file alone.
 
 ### Make room
 

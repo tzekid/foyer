@@ -2,7 +2,7 @@ import Foundation
 import Synchronization
 
 /// A request never carries a viewer’s credentials to another address.
-private final class Boundary: NSObject, URLSessionDataDelegate, Sendable {
+final class Boundary: NSObject, URLSessionDataDelegate, Sendable {
     func urlSession(_ session: URLSession, task: URLSessionTask,
                     willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
                     completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
@@ -130,6 +130,13 @@ final class Transport: Sendable {
             }
         } catch let error as URLError {
             if error.code == .cancelled || Task.isCancelled { throw CancellationError() }
+            if path == "System/Info/Public" || path == "Users/Me" {
+                switch error.code {
+                case .notConnectedToInternet, .timedOut, .networkConnectionLost, .cannotFindHost,
+                     .dnsLookupFailed, .cannotConnectToHost, .dataNotAllowed: throw Failure.offline
+                default: throw Failure.unavailable
+                }
+            }
             throw token == nil ? Failure.unavailable : Failure.offline
         }
     }

@@ -1,5 +1,16 @@
 /- The player uses the tables generated here. No Lean runtime ships. -/
 
+/- A viewer needs all four positive facts. Unknown policy is not permission. -/
+def allowCopy (enabled playback download unrestricted : Bool) : Bool :=
+  enabled && playback && download && unrestricted
+
+theorem copy_requires_all (e p d u : Bool) :
+    allowCopy e p d u = true ↔ e = true ∧ p = true ∧ d = true ∧ u = true := by
+  simp [allowCopy, and_assoc]
+
+theorem scheduled_viewer_never_offline (e p d : Bool) :
+    allowCopy e p d false = false := by simp [allowCopy]
+
 inductive Report where
   | stopAndSignIn | waitForPicture | retry | ask | send
 deriving Repr, DecidableEq
@@ -323,7 +334,7 @@ def main (args : List String) : IO Unit := do
       for s in [false, true] do
         for r in [false, true] do
           for u in [false, true] do
-            IO.println s!"{v} {s} {r} {u} {reportName (report v s r u)} {inScene v s r u} {swiftName (settle v s r u)} {offer v s r u} {swiftName (resumeAt v s r u)} {canSkip (if v then (if r then 7 else 8) else -1) (if u then 8 else 7) (if s then 9 else 7) 7} {startAllowed v s r u} {staticRoute v s r u}"
+            IO.println s!"{v} {s} {r} {u} {reportName (report v s r u)} {inScene v s r u} {swiftName (settle v s r u)} {offer v s r u} {swiftName (resumeAt v s r u)} {canSkip (if v then (if r then 7 else 8) else -1) (if u then 8 else 7) (if s then 9 else 7) 7} {startAllowed v s r u} {staticRoute v s r u} {allowCopy v s r u}"
     return
   let points := keys.map (fun k => "." ++ reportName (fromIndex report k))
   let routes := keys.map (fun k => toString (fromIndex staticRoute k))
@@ -359,6 +370,12 @@ def main (args : List String) : IO Unit := do
   IO.println ""
   IO.println "    private static func key(_ a: Bool, _ b: Bool, _ c: Bool, _ d: Bool) -> Int {"
   IO.println "        (a ? 8 : 0) + (b ? 4 : 0) + (c ? 2 : 0) + (d ? 1 : 0)"
+  IO.println "    }"
+  IO.println ""
+  let copies := keys.map (fun k => toString (fromIndex allowCopy k))
+  IO.println ("    private static let copies = [" ++ String.intercalate ", " copies ++ "]")
+  IO.println "    static func allowCopy(enabled: Bool, playback: Bool, download: Bool, unrestricted: Bool) -> Bool {"
+  IO.println "        copies[key(enabled, playback, download, unrestricted)]"
   IO.println "    }"
   IO.println ""
   IO.println "    static func staticRoute(http: Bool, file: Bool, remote: Bool, dynamic: Bool) -> Bool {"

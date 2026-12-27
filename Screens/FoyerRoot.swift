@@ -71,7 +71,7 @@ struct FoyerRoot: View {
                 leftApp = true
                 #if os(iOS)
                 // A suspended player still needs clearance before reopening media.
-                if room.now != nil { viewer.blocked = true }
+                if let ticket = room.now, ticket.copy == nil { viewer.blocked = true }
                 #endif
             } else if leftApp {
                 leftApp = false

@@ -54,6 +54,9 @@ struct SettingsPanel: View {
                 }
                 Section("Who’s watching") {
                     LabeledContent("Viewer",value:room.library.account.viewer.Name)
+                    if !room.copies.entries.isEmpty {
+                        Text("Changing viewers or signing out removes downloads from this device.").foregroundStyle(Light.quieter)
+                    }
                     Button("Change viewer or server") { switching = true }
                     Button("Sign out",role:.destructive) { signout = true }
                 }
@@ -95,6 +98,8 @@ struct SettingsPanel: View {
         .confirmationDialog("Sign out of \(room.library.account.name)?",isPresented:$signout,titleVisibility:.visible) {
             Button("Sign out",role:.destructive) { viewer.signOut() }
             Button("Cancel",role:.cancel) {}
+        } message: {
+            if !room.copies.entries.isEmpty { Text("Signing out removes offline videos from this device. Your server library stays intact.") }
         }
     }
 

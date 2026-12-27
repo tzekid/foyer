@@ -184,16 +184,17 @@ struct WatchView: View {
                 HStack {
                     Text("Watch").font(.marquee(39)).accessibilityAddTraits(.isHeader)
                     Spacer()
+                    DeviceShortcut(room:room)
                     #if FOYER_HOUSEHOLD
                     if room.library.account.server.hasHousehold {
                         Button { room.downloads() } label: {
-                            Image(systemName:"arrow.down.circle")
+                            Image(systemName:"externaldrive")
                                 .font(.system(size:25,weight:.medium))
                                 .frame(width:44,height:44)
                                 .background(.white.opacity(0.09),in:.circle)
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel("Downloads")
+                        .accessibilityLabel("Server downloads")
                     }
                     #endif
                     Button { remote = true } label: {
@@ -403,6 +404,7 @@ struct WatchView: View {
             Button(title.start > 0 ? "Resume" : "Play") { room.start(title) }
             if title.start > 0 { Button("Start over") { room.start(title,from:0) } }
         }
+        DeviceAction(room:room,item:title)
         Button("Hide from Watch") { hide(title) }
     }
 
@@ -664,6 +666,7 @@ private struct Hero: View {
     private func menu(restart:Bool) -> some View {
         Menu {
             if restart && title.start > 0 { Button("Start over") { room.start(title,from:0) } }
+            DeviceAction(room:room,item:title)
             Button("Hide from Watch",action:hide)
         } label: { menuLabel }
         .accessibilityLabel("More options")
