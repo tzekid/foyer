@@ -12,15 +12,17 @@ final class SearchList: UICollectionView, UICollectionViewDataSource, UICollecti
         #endif
         case retry
     }
+    private let identifierPrefix: String
     private var matches: [Match] = []
     private var highlighted = 0
     var entered: ((Match) -> Void)?
     var activated: ((Match) -> Void)?
     var approachingEnd: (() -> Void)?
 
-    init() {
+    init(width:CGFloat = 906, prefix:String = "Match ") {
+        identifierPrefix = prefix
         let grid = UICollectionViewFlowLayout()
-        grid.itemSize = CGSize(width:906, height:86)
+        grid.itemSize = CGSize(width:width, height:86)
         grid.minimumLineSpacing = 12
         grid.sectionInset = UIEdgeInsets(top:6, left:14, bottom:8, right:14)
         super.init(frame:.zero, collectionViewLayout:grid)
@@ -94,7 +96,7 @@ final class SearchList: UICollectionView, UICollectionViewDataSource, UICollecti
             let name = item.episode ? item.number + "  " + item.Name : item.Name
             let type = item.Type == "Person" ? "" : (item.series ? "Series" : "Film")
             let note = item.episode ? item.SeriesName : [type,item.ProductionYear.map(String.init)].compactMap { $0 }.joined(separator:"  ·  ")
-            cell.set(name,detail:note,identifier:"Match " + item.id)
+            cell.set(name,detail:note,identifier:identifierPrefix + item.id)
         #if FOYER_HOUSEHOLD
         case .tryCatalog:
             cell.set("Look on FileList",detail:nil,identifier:"Search this on FileList")

@@ -137,6 +137,7 @@ struct Title: Decodable, Identifiable, Sendable {
     let ParentBackdropImageTags: [String]?
     let SeriesPrimaryImageTag: String?
     let People: [Credit]?
+    let MediaSourceCount: Int?
     let MediaSources: [Media]?
     let MediaStreams: [Track]?
     let Trickplay: PreviewIndex?
@@ -165,6 +166,9 @@ struct Title: Decodable, Identifiable, Sendable {
         return ticks
     }
     var remaining: Int64 { max(0, duration - start) }
+    var progressLabel: String {
+        remaining > 0 ? FilmTime.length(remaining) + " left" : FilmTime.stamp(start) + " in"
+    }
     var fraction: Double { duration > 0 ? min(1, Double(start) / Double(duration)) : 0 }
     var primary: Artwork? { Artwork(id, "Primary", ImageTags?["Primary"]) }
     // Prefer a still from the episode. Never borrow another episode’s frame.
@@ -226,14 +230,23 @@ struct Tonight: Sendable {
     let recent: [Title]
     let suggestions: [Title]
 
+    // A resumed cut may have a different item ID from the one in the
+    // library. Keep each genuine resume but don't recommend a sibling cut.
+    var otherCuts: Set<String> {
+        Set(resume.flatMap { $0.cuts.map(\.id) }).subtracting(resume.map(\.id))
+    }
+
     var picks: [Title] {
-        var seen = Set<String>()
+        var seen = otherCuts
         return (resume + next + suggestions + recent).filter {
             // Latest may include offline disc entries even when the main browse request excludes them.
             !$0.offline && ($0.play || $0.series) && seen.insert($0.showID).inserted
         }
     }
     func reason(for item: Title) -> String {
+        if let version = item.cuts.first(where:{ $0.id == item.id }) {
+            return (item.localTime == nil ? "Continue watching" : "Continue here") + "  ·  " + version.name
+        }
         if item.localTime != nil { return item.episode ? "Continue here  ·  " + item.number : "Continue on this device" }
         if item.start > 0 { return item.episode ? "Continue  ·  \(item.number)  \(item.Name)" : "Continue watching" }
         if item.episode { return "Up next  ·  \(item.number)  \(item.Name)" }
@@ -289,20 +302,20 @@ struct Library: Sendable {
     func home() async throws -> Tonight {
         let fields = "Overview,People,Genres,PrimaryImageAspectRatio,RecursiveItemCount"
         let query = ["userId":userID, "fields":fields, "limit":"15", "enableUserData":"true", "enableImages":"true"]
-        async let resume: Shelf = connection.get("UserItems/Resume", query.merging(["mediaTypes":"Video", "includeItemTypes":"Movie,Episode"]) { $1 })
+        async let resume: Shelf = connection.get("UserItems/Resume", query.merging(["mediaTypes":"Video", "includeItemTypes":"Movie,Episode","fields":fields + ",MediaSourceCount"]) { $1 })
         async let next: Shelf = connection.get("Shows/NextUp", query)
         async let recent: [Title] = connection.get("Items/Latest", query.merging(["includeItemTypes":"Movie,Series"]) { $1 })
         async let options: Shelf = connection.get("Items", query.merging([
             "recursive":"true", "includeItemTypes":"Movie,Series", "isPlaceHolder":"false",
             "sortBy":"DateCreated", "sortOrder":"Descending", "collapseBoxSetItems":"false"
         ]) { $1 })
-        var keep: [Title] = []
-        var upcoming: [Title] = []
+        // A failed refresh is not an empty history. Keep the last Watch
+        // screen in place, or offer Retry on a first visit.
+        var keep = try await resume.Items
+        let upcoming = try await next.Items
         var new: [Title] = []
         var suggested: [Title] = []
         var errors: [Error] = []
-        do { keep = try await resume.Items } catch { errors.append(error) }
-        do { upcoming = try await next.Items } catch { errors.append(error) }
         do { new = try await recent } catch { errors.append(error) }
         do { suggested = try await options.Items } catch { errors.append(error) }
         if errors.contains(where: { ($0 as? Failure) == .expired }) { throw Failure.expired }
@@ -318,6 +331,20 @@ struct Library: Sendable {
                     if error as? Failure == .expired { throw error }
                     try Task.checkCancellation()
                 }
+            }
+        }
+        // A count on Resume is cheap. Only load version metadata when
+        // Jellyfin reports multiple sources, in parallel across these few titles.
+        try await withThrowingTaskGroup(of:(Int,Title?).self) { tasks in
+            for (index,item) in keep.enumerated() where item.Type == "Movie" && (item.MediaSourceCount ?? 0) > 1 {
+                tasks.addTask {
+                    do { return (index,try await title(item.id)) }
+                    catch Failure.expired { throw Failure.expired }
+                    catch { try Task.checkCancellation(); return (index,nil) }
+                }
+            }
+            for try await (index,item) in tasks {
+                if let item, !item.cuts.isEmpty { keep[index] = item }
             }
         }
         let (continued, inOrder) = try await ordered(keep,upcoming)

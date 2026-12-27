@@ -46,6 +46,11 @@ struct CollectionView: View {
             if room.path[room.section]?.isEmpty != false && room.now == nil { keys = true }
             #endif
         }
+        #if os(macOS)
+        .onChange(of:room.path[shows ? .shows : .films]?.isEmpty) { _, empty in
+            if empty == true && room.section == (shows ? .shows : .films) { keys = true }
+        }
+        #endif
         .sheet(isPresented:$choosing) {
             SelectionSheet(value:$data.filters,genres:data.genres,decades:data.decades,
                            shows:shows,count:label,old:old)
@@ -195,9 +200,8 @@ struct CollectionView: View {
         let selected = compact && data.selected == title.id
         return Button {
             #if os(macOS)
-            keys = true
             if selected { room.present(title) }
-            else { data.select(title) }
+            else { data.select(title); keys = true }
             #else
             room.present(title)
             #endif

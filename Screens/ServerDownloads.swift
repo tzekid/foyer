@@ -25,7 +25,7 @@ final class HouseholdFlow: Identifiable {
     var area = Area.queue
 
     var failed:String?
-    var onReply: ((String,String?) -> Void)?
+    var onReply: ((String,String?,Bool) -> Void)?
 
     init(_ service:House.Service) { self.service = service }
 
@@ -52,22 +52,29 @@ final class HouseholdFlow: Identifiable {
             return nil
         }.last
         let removed:String?
-        if case .review(.remove(let file)) = origin.page, file.wholeTitle { removed = source }
+        let review:House.Review?
+        if case .review(let order) = origin.page { review = order } else { review = nil }
+        if case .remove(let file) = review, file.wholeTitle { removed = source }
         else { removed = nil }
+        let inventoryChanged:Bool
+        switch review {
+        case .remove, .archive, .restore: inventoryChanged = true
+        default: inventoryChanged = false
+        }
         Task {
             defer { sending = false; refresh += 1 }
             do {
-                let text = try await action()
+                let text = House.line(review?.subject,try await action())
                 receipt = text
-                onReply?(text,removed)
+                onReply?(text,removed,inventoryChanged)
                 if path.last == origin {
                     area = destination
                     path.removeAll()
                 }
             } catch {
-                let text = HouseIssue.message(error)
+                let text = House.line(review?.subject,HouseIssue.message(error))
                 failed = text
-                onReply?(text,nil)
+                onReply?(text,nil,inventoryChanged)
                 if path.last == origin { onFailure(text) }
             }
         }
@@ -185,8 +192,11 @@ private struct ServerQueue:View {
                     }.buttonStyle(.plain).accessibilityLabel("Refresh").disabled(loading)
                 }
                 if let storage = list?.storage {
-                    Text(House.bytes(storage.free_bytes) + " free of " + House.bytes(storage.total_bytes))
-                        .font(.subheadline).foregroundStyle(Light.quieter)
+                    VStack(alignment:.leading,spacing:3) {
+                        Text(list?.queue.capacity ?? "").font(.subheadline.weight(.semibold))
+                        Text(House.bytes(storage.free_bytes) + " free of " + House.bytes(storage.total_bytes) + " including server reserves")
+                            .font(.caption).foregroundStyle(Light.quieter)
+                    }
                     ProgressView(value:min(1,max(0,storage.used_bytes/max(storage.total_bytes,1))))
                         .accessibilityLabel("Storage used")
                 } else if let list, flow.area != .archive {
@@ -217,6 +227,7 @@ private struct ServerQueue:View {
                             Text(section.name).font(.headline).accessibilityAddTraits(.isHeader)
                             ForEach(section.rows) { row in
                                 entry(row,in:list)
+                                    .disabled(problem != nil)
                             }
                         }
                     }.padding(21)
@@ -238,11 +249,18 @@ private struct ServerQueue:View {
                     previous = result
                 } catch {
                     guard !Task.isCancelled else { return }
-                    list = nil
-                    problem = HouseIssue.message(error)
+                    if case HouseIssue.unavailable = error, list != nil {
+                        problem = "Showing the last update. Retrying…"
+                    } else {
+                        list = nil
+                        previous = nil
+                        if area == .archive { flow.area = .queue }
+                        if error as? Failure == .expired { room.report(error) }
+                        problem = HouseIssue.message(error)
+                    }
                 }
                 loading = false
-                guard let list, list.updating else { return }
+                guard let list, list.updating || problem != nil || list.warning != nil else { return }
                 try? await Task.sleep(for:.seconds(5))
             }
         }
@@ -410,8 +428,6 @@ private struct RequestedTitle:View {
                         } else if film.available == nil {
                             Text("No versions available. Try another title.")
                         }
-                        if let names = film.directors { Text("Directed by " + names).foregroundStyle(Light.quieter) }
-                        if let names = film.cast { Text(names).foregroundStyle(Light.quieter) }
                     } else if let problem {
                         RetryView(text:problem) { retry += 1 }
                     } else { ProgressView("Opening title…") }

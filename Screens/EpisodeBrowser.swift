@@ -315,7 +315,7 @@ struct EpisodeBrowser: View {
                                     .clipShape(.rect(cornerRadius:7))
                             }
                             VStack(alignment:.leading,spacing:4) {
-                                let progress = episode.start > 0 ? FilmTime.length(episode.remaining) + " left" :
+                                let progress = episode.start > 0 ? episode.progressLabel :
                                     episode.UserData?.seen == true ? "Watched" : episode.duration > 0 ? FilmTime.length(episode.duration) : ""
                                 Text([episode.number,progress].filter{!$0.isEmpty}.joined(separator:"   "))
                                     .font(.caption.weight(.medium)).foregroundStyle(active ? Light.blue : Light.quieter)

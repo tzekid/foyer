@@ -32,7 +32,8 @@ final class Screening {
     private(set) var countdown: Int?
     private(set) var warning = false
     private(set) var controls = true
-    var panel: Panel?
+    private(set) var panel: Panel?
+    private var resumeAfterPanel = false
     var person: Credit?
     private var order: EpisodeOrder?
     private var viewing: Viewing?
@@ -79,6 +80,7 @@ final class Screening {
     }
 
     private func prepare() {
+        cancelAutomaticResume()
         markers?.cancel()
         sceneLoad?.cancel()
         skips = []
@@ -203,6 +205,7 @@ final class Screening {
     }
 
     func handle(_ command: PlaybackCommand) {
+        if case .pause = command { cancelAutomaticResume() }
         guard let screen = projection, !inactive, !closed, !suspended, phase == .playing else { return }
         switch command {
         case .play:
@@ -221,6 +224,7 @@ final class Screening {
         guard let screen = projection, phase == .playing, !inactive else { return }
         if screen.playing { pause() }
         else {
+            resumeAfterPanel = false
             panel = nil
             person = nil
             scene = []
@@ -248,6 +252,7 @@ final class Screening {
     }
 
     func pause() {
+        cancelAutomaticResume()
         guard phase == .playing else { return }
         stopClock()
         namesHere()
@@ -255,24 +260,40 @@ final class Screening {
     }
 
     func present(_ next: Panel) {
+        guard phase == .playing, panel == nil, !closed, !inactive else { return }
+        let resume = projection?.playing == true && next == .tracks
         pause()
-        guard phase == .playing else { return }
+        resumeAfterPanel = resume
         panel = next
+    }
+
+    /// The panel owns only the pause it requested. A new pause or an audio
+    /// route loss also cancels the intent held by an in-flight seek.
+    func cancelAutomaticResume() {
+        resumeAfterPanel = false
+        wasPlaying = false
+    }
+
+    func closePanel() {
+        let resume = resumeAfterPanel && panel == .tracks
+        resumeAfterPanel = false
+        panel = nil
+        person = nil
+        guard phase == .playing, !inactive, !closed, !suspended else { return }
+        update()
+        if resume, projection?.playing == false { toggle() }
+        else { reveal() }
     }
 
     func changeCaptions(_ id: Int?) {
         guard let screen = projection else { return }
         screen.read(id)
-        panel = nil
-        update()
-        reveal()
+        closePanel()
     }
 
     func changeAudio(_ id: Int) {
         projection?.listen(id)
-        panel = nil
-        update()
-        reveal()
+        closePanel()
     }
 
     var currentSkip: Skip? {
@@ -533,13 +554,14 @@ final class Screening {
 
     func back() {
         if person != nil { person = nil }
-        else if panel != nil { panel = nil }
+        else if panel != nil { closePanel() }
         else if phase == .preview { cancelPreview() }
         else if phase == .next && countdown != nil { cancelCountdown() }
         else { leave() }
     }
 
     func interrupt() {
+        cancelAutomaticResume()
         inactive = true
         if phase == .next { cancelCountdown(); return }
         if phase == .preview { cancelPreview() }

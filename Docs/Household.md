@@ -14,7 +14,7 @@ For a show with several seasons, choose a season first. Compare the picture qual
 
 ### Make room
 
-Open **Downloads** to see free space, transfers and stored titles together. Select a series to see its seasons. The size of the series already includes them. Check which season or series you’ve chosen before you confirm.
+Open **Downloads** and choose **On server** to see transfers and stored titles. Use the amount available for downloads when choosing a version. The server keeps some of its free space in reserve. Select a series to see its seasons. The size of the series already includes them. Check which season or series you’ve chosen before you confirm.
 
 For a film or show in your library, choose **Options** on Apple TV or **Manage on server** on iPhone or Mac. You can also reach the files from the finished download.
 

@@ -93,8 +93,9 @@ struct PersonInfo:View {
     let room: ScreeningRoom
     let person: Credit
     let expanded:Bool
-    @State private var work:[Title] = []
-    @State private var loading = true
+    @State private var work = Filmography()
+    @State private var completedAttempt:Int?
+    @State private var loading = false
     @State private var problem:String?
     @State private var attempt = 0
 
@@ -105,29 +106,72 @@ struct PersonInfo:View {
             #else
             PortraitStory(person:person,room:room)
             #endif
-            if !work.isEmpty {
-                Text("In your library").font(.title3.bold())
-                PosterLinks(room:room,titles:work)
-            } else if let problem {
+            if !work.items.isEmpty {
+                VStack(alignment:.leading,spacing:5) {
+                    Text("In your library").font(.title3.bold())
+                    Text(work.summary).foregroundStyle(Light.quieter)
+                }
+                if expanded {
+                    let titles = work.items.filter { !$0.episode }
+                    if !titles.isEmpty { PosterLinks(room:room,titles:titles) }
+                    episodeCredits
+                } else {
+                    Button("All credits") { room.open(Route(person)) }.buttonStyle(CinemaButton())
+                    PosterLinks(room:room,titles:Array(work.stories.prefix(6)))
+                }
+            }
+            if let problem {
                 RetryView(text:problem) { attempt += 1 }
             } else if loading {
                 ProgressView()
-            } else {
-                Text("No other titles for this viewer.").foregroundStyle(Light.quieter)
+            } else if expanded, work.next != nil {
+                Button("More credits") { attempt += 1 }.buttonStyle(CinemaButton())
+            } else if work.items.isEmpty {
+                Text("No credits in your library.").foregroundStyle(Light.quieter)
             }
         }
         .task(id:attempt) {
-            guard let id = person.Id else { return }
+            guard let id = person.Id, completedAttempt != attempt else { return }
+            let request = attempt
             loading = true
+            defer { loading = false }
             problem = nil
             do {
-                let credits = try await room.library.credits(id)
-                if !Task.isCancelled { work = credits }
+                let page = try await room.library.creditPage(id,from:work.next ?? 0)
+                if !Task.isCancelled {
+                    completedAttempt = request
+                    work.append(page)
+                }
             } catch {
                 if error as? Failure == .expired { room.report(error) }
                 else if !Task.isCancelled { problem = Failure.message(error) }
             }
-            if !Task.isCancelled { loading = false }
+        }
+    }
+
+    private var episodeCredits:some View {
+        let groups = Dictionary(grouping:work.items.filter(\.episode),by:\.showID)
+        return ForEach(work.stories.filter { groups[$0.showID] != nil },id:\.showID) { story in
+            if let episodes = groups[story.showID] {
+                DisclosureGroup(story.headline + " · Episodes") {
+                    LazyVStack(alignment:.leading,spacing:5) {
+                        ForEach(episodes) { item in
+                            Button { room.present(item) } label: {
+                                HStack(alignment:.firstTextBaseline,spacing:13) {
+                                    Text(item.number).monospacedDigit().foregroundStyle(Light.blue)
+                                    Text(item.Name).multilineTextAlignment(.leading)
+                                    Spacer()
+                                    Image(systemName:"chevron.right").foregroundStyle(Light.quieter)
+                                }
+                                .frame(minHeight:44).contentShape(.rect)
+                            }.buttonStyle(.plain)
+                        }
+                    }
+                }
+                .font(.headline)
+                .padding(15)
+                .background(.white.opacity(0.055),in:.rect(cornerRadius:13))
+            }
         }
     }
 }

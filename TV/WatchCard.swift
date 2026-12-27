@@ -24,7 +24,7 @@ final class WatchCard: Control {
         foot = UILabel()
         play = UILabel()
         super.init("watch." + item.id, label: item.headline)
-        accessibilityValue = [reason, item.start > 0 ? "\(FilmTime.length(item.remaining)) left" : item.line]
+        accessibilityValue = [reason, item.start > 0 ? item.progressLabel : item.line]
             .joined(separator: ", ")
         clipsToBounds = true
         round(8)
@@ -46,7 +46,7 @@ final class WatchCard: Control {
         name.textColor = Ink.chalk
         name.numberOfLines = 4
         caption.addSubview(name)
-        foot.text = item.episode ? item.number : (item.start > 0 ? FilmTime.length(item.remaining) + " left" : item.Genres?.first)
+        foot.text = item.episode ? item.number : (item.start > 0 ? item.progressLabel : item.Genres?.first)
         foot.font = Ink.font(28, .medium)
         foot.textColor = Ink.muted
         caption.addSubview(foot)
@@ -77,8 +77,8 @@ final class WatchCard: Control {
             x += 193
         }
         var when = item.offline ? "Catalog only" : reason == item.line ? "" : item.line
-        if item.remaining > 0 {
-            when = FilmTime.length(item.remaining) + (item.start > 0 ? " left" : "")
+        if item.remaining > 0 || item.start > 0 {
+            when = item.start > 0 ? item.progressLabel : FilmTime.length(item.remaining)
             let end = FilmTime.ends(item.remaining)
             if !end.isEmpty { when += ", ends " + end }
         }

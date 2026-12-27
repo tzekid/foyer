@@ -48,6 +48,12 @@ final class Shelves {
     }
 
     #if FOYER_HOUSEHOLD
+    func invalidate() {
+        loading += 1
+        complete = false
+        total = nil
+    }
+
     func remove(_ id:String) {
         guard all.contains(where:{ $0.id == id }) else { return }
         let index = currentIndex

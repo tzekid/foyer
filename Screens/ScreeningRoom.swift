@@ -65,7 +65,7 @@ final class ScreeningRoom {
         if !downloadsFlow.sending { transfers?.push(.manage(.library(item.id))) }
     }
 
-    private func received(_ result:String,removed:String?) {
+    private func received(_ result:String,removed:String?, inventoryChanged:Bool) {
         if transfers == nil { serverMessage = Message(text:result) }
         if let removed {
             for tab in Array(path.keys) {
@@ -76,6 +76,12 @@ final class ScreeningRoom {
             for note in LocalPlace.latest(library.account) where note.edition.item == removed {
                 note.clear(for:library.account)
             }
+        }
+        if inventoryChanged {
+            // Some managed folders have no corresponding Jellyfin ID.
+            // Refresh their membership from the library, never by title.
+            films.invalidate()
+            shows.invalidate()
         }
         changes += 1
         refresh += 1
@@ -129,7 +135,9 @@ final class ScreeningRoom {
         #endif
         preferences = Preferences.forViewer(library.account)
         #if FOYER_HOUSEHOLD
-        downloadsFlow.onReply = { [weak self] text,removed in self?.received(text,removed:removed) }
+        downloadsFlow.onReply = { [weak self] text,removed,changed in
+            self?.received(text,removed:removed,inventoryChanged:changed)
+        }
         #endif
     }
 }

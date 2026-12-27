@@ -87,7 +87,7 @@ final class EpisodeCell: UICollectionViewCell {
         expanded = value
         let runtime = item.duration == 0 ? "" : FilmTime.length(item.remaining)
         let seen = item.UserData?.seen == true && item.start == 0
-        let lengthText = item.start > 0 ? runtime + " left" : (seen ? "Seen" : runtime)
+        let lengthText = item.start > 0 ? item.progressLabel : (seen ? "Seen" : runtime)
         var information = [item.number, lengthText].filter { !$0.isEmpty }
         if following { information.append(item.start > 0 ? "Continue" : "Up next") }
         let ends = FilmTime.ends(item.remaining)

@@ -69,13 +69,53 @@ extension Library {
         ])
     }
 
-    func credits(_ person: String, excluding id: String? = nil) async throws -> [Title] {
+    func creditPage(_ person:String, from offset:Int = 0) async throws -> LibrarySearch.Page {
+        let limit = 48
         let result: Shelf = try await connection.get("Items", [
             "userId":userID, "recursive":"true", "fields":"Genres,Overview",
             "personIds":try person.validID(), "includeItemTypes":"Movie,Series,Episode",
-            "sortBy":"ProductionYear", "sortOrder":"Descending", "limit":"32"
+            "sortBy":"ProductionYear,SortName", "sortOrder":"Descending,Ascending",
+            "collapseBoxSetItems":"false", "enableTotalRecordCount":"true",
+            "startIndex":String(offset), "limit":String(limit)
         ])
-        return result.Items.filter { $0.id != id }
+        return .init(result,from:offset,limit:limit)
+    }
+}
+
+/// A credit can be a series or a single appearance. One poster per story
+/// keeps previews scannable. Its episodes remain individually selectable.
+struct Filmography: Sendable {
+    private(set) var items: [Title] = []
+    private(set) var next: Int?
+    private var total: Int?
+    private var seen = Set<String>()
+
+    var stories:[Title] {
+        var used = Set<String>()
+        return items.filter { used.insert($0.showID).inserted }
+    }
+
+    var summary:String {
+        if next != nil {
+            if let total { return "\(total) credits" }
+            return "More than \(items.count) credits"
+        }
+        let films = items.filter { $0.Type == "Movie" }.count
+        let series = items.filter(\.series).count
+        let episodes = items.filter(\.episode).count
+        return [films > 0 ? (films == 1 ? "1 film" : "\(films) films") : nil,
+                series > 0 ? (series == 1 ? "1 show" : "\(series) shows") : nil,
+                episodes > 0 ? (episodes == 1 ? "1 episode" : "\(episodes) episodes") : nil]
+            .compactMap { $0 }.joined(separator:" · ")
+    }
+
+    @discardableResult
+    mutating func append(_ page:LibrarySearch.Page) -> [Title] {
+        let fresh = page.items.filter { seen.insert($0.id).inserted }
+        total = page.total
+        next = fresh.isEmpty ? nil : page.next
+        items += fresh
+        return fresh
     }
 }
 
@@ -86,6 +126,15 @@ enum LibrarySearch: String, CaseIterable, Sendable {
         let items: [Title]
         let total: Int?
         let next: Int?
+
+        init(_ page:Shelf, from offset:Int, limit:Int, extra:[Title] = []) {
+            var seen = Set<String>()
+            items = (extra + page.Items).filter { seen.insert($0.id).inserted }
+            let end = offset + page.Items.count
+            let more = page.TotalRecordCount.map { end < $0 } ?? (page.Items.count == limit)
+            next = !page.Items.isEmpty && more ? end : nil
+            total = page.TotalRecordCount
+        }
     }
 }
 
@@ -132,11 +181,7 @@ extension Library {
         async let names = titleMatches(literal)
         let page: Shelf = try await connection.get(section == .titles ? "Items" : "Persons", query)
         let extra = try await names
-        var seen = Set<String>()
-        let combined = (extra + page.Items).filter { seen.insert($0.id).inserted }
-        let end = offset + page.Items.count
-        let more = !page.Items.isEmpty && (page.TotalRecordCount.map { end < $0 } ?? (page.Items.count == limit))
-        return .init(items:combined, total:page.TotalRecordCount, next:more ? end : nil)
+        return .init(page,from:offset,limit:limit,extra:extra)
     }
 
     private func titleMatches(_ query: [String:String]?) async throws -> [Title] {

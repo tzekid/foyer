@@ -120,7 +120,13 @@ struct Lineup: View {
                                 .frame(width:117)
                                 .overlay {
                                     if chosen == title.showID {
-                                        RoundedRectangle(cornerRadius:7).strokeBorder(Light.paper,lineWidth:3)
+                                        RoundedRectangle(cornerRadius:7).strokeBorder(.black.opacity(0.78),lineWidth:6)
+                                        RoundedRectangle(cornerRadius:7).strokeBorder(Light.blue,lineWidth:3)
+                                        Image(systemName:"checkmark.circle.fill")
+                                            .font(.title3.bold()).symbolRenderingMode(.palette)
+                                            .foregroundStyle(Light.dark,Light.blue).shadow(radius:2).padding(7)
+                                            .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
+                                            .accessibilityHidden(true)
                                     }
                                 }
                                 #endif

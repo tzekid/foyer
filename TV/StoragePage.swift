@@ -185,16 +185,18 @@ extension CinemaStack {
         label.font = Ink.font(30,.semibold)
         label.text = title + "\n" + text
         label.accessibilityIdentifier = "Server result text"
-        let size = label.sizeThatFits(CGSize(width:980,height:200))
-        card.frame = CGRect(x:(view.bounds.width-size.width-80)/2,y:view.bounds.height-size.height-104,
+        let size = label.sizeThatFits(CGSize(width:720,height:200))
+        // Keep the footer, primary buttons and the bottom row in reach.
+        card.frame = CGRect(x:view.bounds.width-size.width-156,y:128,
                             width:size.width+80,height:size.height+44)
+        card.isUserInteractionEnabled = false
         label.frame = card.bounds.insetBy(dx:40,dy:22)
         card.addSubview(label)
         view.addSubview(card)
         UIAccessibility.post(notification:.announcement,argument:title + ". " + text)
         let reduced = reduceMotion
         Task { [weak card] in
-            try? await Task.sleep(for:.seconds(9))
+            try? await Task.sleep(for:.seconds(6))
             if reduced { card?.removeFromSuperview(); return }
             UIView.animate(withDuration:0.3,animations:{ card?.alpha = 0 }) { _ in card?.removeFromSuperview() }
         }
@@ -271,7 +273,7 @@ final class ServerReview: Screen {
                     catch { result = HouseIssue.message(error); success = false }
                     guard let stack, stack.access?.household === service else { return }
                     if let self, stack.topViewController === self { status(result) }
-                    else { stack.announce(operation.title,result) }
+                    else { stack.announce(scope.subject,result) }
                     // If the viewer has moved on, remove only routes belonging
                     // to the deleted title. Never truncate a newer stack.
                     if success, case .remove(let file) = scope, file.wholeTitle {
@@ -303,7 +305,8 @@ final class ServerReview: Screen {
 
     private func status(_ text:String) {
         content.subviews.forEach { $0.removeFromSuperview() }
-        content.fitted(text,0,228,1630,57,lines:4,weight:.bold,title:true)
+        let subject = content.fitted(review.subject,0,150,1630,43,lines:3,weight:.semibold,color:Ink.cool)
+        content.fitted(text,0,subject.frame.maxY+35,1630,57,lines:4,weight:.bold,title:true)
         close.name.text = "Back"
         close.accessibilityLabel = close.name.text
     }

@@ -84,6 +84,16 @@ extension House {
     /// The safe way out and the exact operation are shared across remote, pointer and touch.
     enum Review: Sendable {
         case remove(File), cancel(Job), pin(File,Bool), archive(File), restore(Transfer,Providers)
+
+        /// Keep the original selection with a delayed answer, even after
+        /// the viewer has moved on to another season or dismissed the sheet.
+        var subject: String {
+            switch self {
+            case .remove(let file), .pin(let file,_), .archive(let file): line(file.name,file.scope)
+            case .cancel(let job): line(job.name,job.scope)
+            case .restore(let transfer,_): line(transfer.name,transfer.scope)
+            }
+        }
     }
 
     struct Confirmation: Sendable {

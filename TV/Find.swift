@@ -412,7 +412,8 @@ final class Find: LibraryPage, UITextFieldDelegate {
         preview = Task { [weak self,library] in
             do {
                 try await Task.sleep(for: .milliseconds(128))
-                let titles = try await library.credits(match.id)
+                var titles = Filmography()
+                titles.append(try await library.creditPage(match.id))
                 guard !Task.isCancelled, let self, selected == match.id else { return }
                 draw(match, works: titles)
             } catch {
@@ -422,7 +423,7 @@ final class Find: LibraryPage, UITextFieldDelegate {
         }
     }
 
-    private func draw(_ person: Title, works: [Title]?) {
+    private func draw(_ person: Title, works: Filmography?) {
         known.subviews.forEach { $0.removeFromSuperview() }
         let line = known.place(UIView(), 0, 0, 3, 1080)
         line.backgroundColor = Ink.chalk.withAlphaComponent(0.33)
@@ -432,17 +433,16 @@ final class Find: LibraryPage, UITextFieldDelegate {
         let name = known.fitted(person.Name, 55, 169, person.primary == nil ? 711 : 500,
                                  73, lines: 2, weight: .bold, title: true)
         guard let works else { return }
-        let count = works.count
-        let message = count == 0 ? "No titles here" : (count == 1 ? "One title in your library" : "\(count) titles in your library")
-        known.line(message, 55, name.frame.maxY+12, 515, 46, 31, color: Ink.muted)
-        for (i,title) in works.prefix(8).enumerated() {
+        let message = works.items.isEmpty ? "No credits in your library" : works.summary
+        known.fitted(message,55,name.frame.maxY+12,506,30,lines:2,color:Ink.muted)
+        for (i,title) in works.stories.prefix(8).enumerated() {
             let x = 56 + CGFloat(i % 4) * 184
             let y = 436 + CGFloat(i / 4) * 280
             let panel = known.place(Plane(), x, y, 168, 251)
             panel.round(8)
             panel.clipsToBounds = true
             panel.backgroundColor = UIColor(white: 1, alpha: 0.1)
-            panel.fitted(title.Name, 13, 14, 142, 30, lines: 5, weight: .bold, title: true)
+            panel.fitted(title.headline, 13, 14, 142, 30, lines: 5, weight: .bold, title: true)
             panel.place(Picture(), 0, 0, 168, 251).display(title.poster, in: gallery, width: 380)
         }
     }

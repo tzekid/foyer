@@ -32,11 +32,34 @@ struct WatchView: View {
                         if let pick { withAnimation(expansion) { reader.scrollTo("preview." + pick) } }
                     }
             }
+            .overlay(alignment:.top) {
+                LinearGradient(stops:[.init(color:Light.dark,location:0),
+                                      .init(color:Light.dark,location:0.83),
+                                      .init(color:.clear,location:1)],startPoint:.top,endPoint:.bottom)
+                    .frame(height:geo.safeAreaInsets.top+10)
+                    .ignoresSafeArea(edges:.top)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
             #else
             content(width:geo.size.width)
             #endif
         }
         .background(Light.backdrop(cool:true))
+        .safeAreaInset(edge:.bottom,spacing:0) {
+            if let undo {
+                HStack(spacing:14) {
+                    Text("\(undo.headline) hidden").lineLimit(2)
+                    Spacer(minLength:0)
+                    Button("Undo") { restore(undo) }
+                        .buttonStyle(CinemaButton(compact:true))
+                        .frame(minHeight:44)
+                }
+                .padding(.horizontal,16).padding(.vertical,7)
+                .background(.regularMaterial,in:.rect(cornerRadius:16))
+                .frame(maxWidth:580).padding(.horizontal,15).padding(.bottom,5)
+            }
+        }
         .task(id:room.refresh) { await load() }
         #if os(iOS)
         .sheet(isPresented:$remote) { TVRemote(room:room) }
@@ -79,14 +102,6 @@ struct WatchView: View {
                     if first.name.isEmpty {
                         selection(first.items,width:max(270,width-36))
                             .padding(.horizontal,18)
-                    }
-                    if let undo {
-                        HStack {
-                            Text("\(undo.headline) hidden").lineLimit(1)
-                            Spacer()
-                            Button("Undo") { restore(undo) }
-                                .buttonStyle(CinemaButton(compact:true))
-                        }.padding(.horizontal,18)
                     }
                     ForEach(rows.filter { !$0.name.isEmpty },id:\.name) { row in
                         #if os(iOS)
@@ -202,6 +217,52 @@ struct WatchView: View {
             .onAppear { reader.scrollTo(active.id,anchor:.leading) }
         }
         #else
+        if typeSize.isAccessibilitySize {
+            fullWidth(items,active:active)
+        } else {
+            VStack(alignment:.leading,spacing:11) {
+                Hero(title:active,room:room,reason:reason(active),hide:{ hide(active) })
+                    .frame(minHeight:326)
+                    .id(active.showID)
+                if items.count > 1 {
+                    // Show another choice by name, not just the edge of a Play
+                    // button. Only the expanded story can start playback.
+                    let choices = items.filter { $0.showID != active.showID }
+                    let cardWidth = choices.count == 1 ? width : min(251, (width - (choices.count > 2 ? 31 : 10)) / 2)
+                    ScrollView(.horizontal) {
+                        LazyHStack(spacing:10) {
+                            ForEach(choices,id:\.showID) { title in
+                                preview(title)
+                                    .frame(width:cardWidth,height:max(107,cardWidth*0.61))
+                            }
+                        }.scrollTargetLayout()
+                    }
+                    .scrollTargetBehavior(.viewAligned)
+                    .scrollIndicators(.hidden)
+                    .fixedSize(horizontal:false,vertical:true)
+                }
+            }
+        }
+        #endif
+    }
+
+    #if os(iOS)
+    private func preview(_ title:Title) -> some View {
+        Button {
+            withAnimation(expansion) {
+                shelfPick = nil
+                selected = title.showID
+            }
+        } label: {
+            CompactStory(title:title,room:room)
+                .frame(maxWidth:.infinity,minHeight:typeSize.isAccessibilitySize ? 175 : 95)
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint("Shows a preview and playback options here.")
+        .contextMenu { storyMenu(title) }
+    }
+
+    private func fullWidth(_ items:[Title],active:Title) -> some View {
         VStack(alignment:.leading,spacing:0) {
             ForEach(items,id:\.showID) { title in
                 VStack(spacing:0) {
@@ -209,18 +270,7 @@ struct WatchView: View {
                         Hero(title:title,room:room,reason:reason(title),hide:{ hide(title) })
                             .frame(minHeight:326)
                     } else {
-                        Button {
-                            withAnimation(expansion) {
-                                shelfPick = nil
-                                selected = title.showID
-                            }
-                        } label: {
-                            CompactStory(title:title,room:room)
-                                .frame(maxWidth:.infinity,minHeight:typeSize.isAccessibilitySize ? 175 : 95)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityHint("Shows a preview and playback options here.")
-                        .contextMenu { storyMenu(title) }
+                        preview(title)
                     }
                 }
                 .padding(.bottom,11)
@@ -228,8 +278,8 @@ struct WatchView: View {
             }
         }
         .padding(.bottom,-11)
-        #endif
     }
+    #endif
 
     @ViewBuilder private func storyMenu(_ title: Title) -> some View {
         if title.play {
@@ -260,7 +310,12 @@ struct WatchView: View {
         undo = nil
         #if os(iOS)
         if shelves.first?.items.contains(where:{ $0.showID == item.showID }) == false {
-            shelfPick = item.showID
+            withAnimation(expansion) {
+                reveal = nil
+                shelfPick = item.showID
+            } completion: {
+                if shelfPick == item.showID { reveal = item.showID }
+            }
             return
         }
         shelfPick = nil
@@ -310,7 +365,7 @@ private struct CompactStory: View {
                 #if os(macOS)
                 LinearGradient(colors:[.clear,.black.opacity(0.10),.black.opacity(0.9)],startPoint:.top,endPoint:.bottom)
                 #else
-                LinearGradient(colors:[.black.opacity(0.82),.black.opacity(0.22),.black.opacity(0.56)],startPoint:.leading,endPoint:.trailing)
+                LinearGradient(colors:[.clear,.black.opacity(0.33),.black.opacity(0.91)],startPoint:.top,endPoint:.bottom)
                 #endif
             }
             .overlay(alignment:.bottomLeading) {
@@ -322,17 +377,13 @@ private struct CompactStory: View {
                 #else
                 HStack(alignment:.bottom,spacing:8) {
                     if title.landscape == nil && title.poster != nil { Color.clear.frame(width:51,height:1) }
-                    if typeSize.isAccessibilitySize {
-                        VStack(alignment:.leading,spacing:3) {
-                            Text(title.headline).font(.headline).lineLimit(2)
-                            Text(subtitle).font(.subheadline).lineLimit(1).minimumScaleFactor(0.8)
+                    VStack(alignment:.leading,spacing:3) {
+                        Text(title.headline).font(.subheadline.bold()).lineLimit(2).minimumScaleFactor(0.89)
+                        if !subtitle.isEmpty {
+                            Text(subtitle).font(.caption.weight(.medium)).lineLimit(1).minimumScaleFactor(0.8)
                         }
-                    } else {
-                        Text(title.headline).font(.headline).lineLimit(2)
-                        Spacer(minLength:0)
-                        Text(subtitle).font(.subheadline).lineLimit(1).minimumScaleFactor(0.82).layoutPriority(1)
                     }
-                }.padding(14)
+                }.padding(10)
                 #endif
             }
             .clipShape(.rect(cornerRadius:10))
@@ -341,7 +392,7 @@ private struct CompactStory: View {
     }
     private var subtitle: String {
         if title.start > 0 {
-            return title.remaining > 0 ? FilmTime.length(title.remaining) + " left" : FilmTime.stamp(title.start) + " in"
+            return title.progressLabel
         }
         if title.episode { return title.number }
         if title.series { return title.Genres?.first ?? "Series" }
@@ -355,6 +406,14 @@ private struct Hero: View {
     let reason: String
     let hide: () -> Void
     @Environment(\.dynamicTypeSize) private var typeSize
+
+    private var facts: String {
+        let count = title.series ? title.RecursiveItemCount : nil
+        let amount = count.flatMap { $0 > 0 ? ($0 == 1 ? "1 episode" : "\($0) episodes") : nil }
+        let length = !title.series && title.duration > 0 ? FilmTime.length(title.duration) : nil
+        return [title.ProductionYear.map(String.init),length ?? amount,title.Genres?.first]
+            .compactMap { $0 }.joined(separator:"  ·  ")
+    }
 
     // Prefer a complete opening sentence when an overview won't fit on the card.
     private var summary: String {
@@ -395,9 +454,8 @@ private struct Hero: View {
                     #endif
                     .lineLimit(typeSize.isAccessibilitySize ? 4 : 2).minimumScaleFactor(0.7)
                     .accessibilityAddTraits([.isSelected, .isHeader])
-                if title.start == 0, !title.series, title.duration > 0 {
-                    Text([title.ProductionYear.map(String.init), FilmTime.length(title.duration)]
-                        .compactMap { $0 }.joined(separator:"  ·  "))
+                if title.start == 0, !facts.isEmpty, facts != reason {
+                    Text(facts).lineLimit(2)
                         .font(.subheadline.weight(.medium)).foregroundStyle(.white.opacity(0.88))
                 }
             }
@@ -485,11 +543,11 @@ private struct Hero: View {
             HStack(spacing:9) {
                 ProgressView(value:title.fraction)
                     .tint(.white).progressViewStyle(.linear).frame(minWidth:36)
-                Text(FilmTime.length(title.remaining) + " left")
+                Text(title.progressLabel)
                     .font(.subheadline).monospacedDigit().fixedSize(horizontal:!typeSize.isAccessibilitySize,vertical:true)
             }
         } else {
-            Text("At " + FilmTime.stamp(title.start)).font(.subheadline).monospacedDigit()
+            Text(title.progressLabel).font(.subheadline).monospacedDigit()
         }
     }
 
@@ -501,8 +559,10 @@ private struct Hero: View {
     }
 
     private func details(compact:Bool) -> some View {
-        Button("About") { room.present(title) }
-            .buttonStyle(CinemaButton(compact:compact))
+        Button(title.series ? "Shuffle episodes" : "About") {
+            if title.series { room.chooseShuffle(title) }
+            else { room.present(title) }
+        }.buttonStyle(CinemaButton(compact:compact))
     }
 
     @ViewBuilder private func restart(compact:Bool) -> some View {

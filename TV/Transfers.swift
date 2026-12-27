@@ -70,7 +70,8 @@ final class Transfers: LibraryPage {
     private var service: House.Service { library.household }
     private let list = HouseList()
     private let find = Command("Search FileList","Search FileList",.pill)
-    private let archive = Command("Archive","Archive",.pill)
+    private let server = Command("On server","On server",.pill,size:30)
+    private let archive = Command("Archive","Archive",.pill,size:30)
     private let reload = Command("Refresh","Refresh downloads",.pill)
     private let info = Plane()
     private let scene = Picture()
@@ -86,6 +87,7 @@ final class Transfers: LibraryPage {
     private var rows:[Row] = []
     private var activeID:String?
     private var activeRow: Row? { rows.first(where:{ $0.id == activeID }) }
+    private var needsRefresh = false
     private var loading = false
     private var again = false
     private var reading: Task<Void,Never>?
@@ -102,12 +104,14 @@ final class Transfers: LibraryPage {
         stage.place(Tint.room(cool:true),0,0,1920,1080)
         stage.line("Downloads",80,137,965,82,66,weight:.bold,title:true)
         stage.place(find,80,237,find.idealWidth,76)
-        stage.place(archive,find.frame.maxX+20,237,archive.idealWidth,76)
-        stage.place(reload,archive.frame.maxX+20,237,reload.idealWidth,76)
-        archive.isHidden = true
+        stage.place(server,find.frame.maxX+20,237,server.idealWidth,76)
+        stage.place(archive,server.frame.maxX+12,237,archive.idealWidth,76)
+        stage.place(reload,find.frame.maxX+20,237,reload.idealWidth,76)
+        showModes(false)
         reload.activate = { [weak self] in self?.refresh() }
         find.activate = { [weak self] in self?.shell?.browseCatalog() }
-        archive.activate = { [weak self] in self?.toggleArchive() }
+        server.activate = { [weak self] in self?.chooseArchive(false) }
+        archive.activate = { [weak self] in self?.chooseArchive(true) }
         stage.place(list,68,353,993,633)
         stage.place(capacity,1110,150,720,53)
         capacity.font = Ink.font(32,.semibold)
@@ -127,19 +131,28 @@ final class Transfers: LibraryPage {
         stage.place(manage,1110,918,manage.idealWidth,71)
         manage.isHidden = true
         manage.activate = { [weak self] in
-            guard let self, let row = activeRow, snapshot?.queue.can_manage_storage == true else { return }
+            guard let self, !needsRefresh, let row = activeRow, snapshot?.queue.can_manage_storage == true else { return }
             if let id = row.libraryID { show(ManageFiles(service:service,item:id)) }
         }
         preferred = find
         refresh()
     }
 
-    private func toggleArchive() {
-        archive.current.toggle()
-        archive.name.text = archive.current ? "On server" : "Archive"
-        archive.accessibilityLabel = archive.name.text
-        archive.frame.size.width = archive.idealWidth
-        reload.frame.origin.x = archive.frame.maxX + 20
+    private func showModes(_ allowed:Bool) {
+        if !allowed {
+            if archive.isFocused || server.isFocused { focus(reload) }
+            archive.current = false
+        }
+        server.current = !archive.current
+        server.isHidden = !allowed
+        archive.isHidden = !allowed
+        reload.frame.origin.x = (allowed ? archive : find).frame.maxX+20
+    }
+
+    private func chooseArchive(_ active:Bool) {
+        guard active != archive.current, !archive.isHidden else { return }
+        archive.current = active
+        server.current = !active
         clearRows()
         refresh()
     }
@@ -152,7 +165,7 @@ final class Transfers: LibraryPage {
             while !Task.isCancelled {
                 do { try await Task.sleep(for:.seconds(5)) } catch { break }
                 guard let self, current else { break }
-                if snapshot?.updating == true,
+                if needsRefresh || snapshot?.updating == true || snapshot?.warning != nil,
                    presentedViewController == nil { refresh(quiet:true) }
             }
         }
@@ -169,7 +182,7 @@ final class Transfers: LibraryPage {
     private func updateBridge() {
         // Up from the full-width row should undo Down from any toolbar action.
         let inList = list.keys.contains(where:\.isFocused)
-        if let action = [find,archive,reload].first(where:\.isFocused) {
+        if let action = [find,server,archive,reload].first(where:\.isFocused) {
             lastAction = action
             toolbarGap.preferredFocusEnvironments = list.keys.first.map { [$0] } ?? []
         } else if inList {
@@ -194,8 +207,8 @@ final class Transfers: LibraryPage {
         if manage.isFocused,let index = rows.firstIndex(where:{ $0.id == activeID }) {
             focus(list.keys[index])
         } else if archive.current && !list.keys.contains(where:\.isFocused) {
-            toggleArchive()
-            focus(archive)
+            chooseArchive(false)
+            focus(server)
         } else { focus(lastAction.flatMap { $0.isHidden ? nil : $0 } ?? find) }
         return true
     }
@@ -204,7 +217,7 @@ final class Transfers: LibraryPage {
         guard !loading else { if !quiet { again = true }; return }
         loading = true
         let cloud = archive.current
-        let previous = quiet ? snapshot : nil
+        let previous = quiet && !needsRefresh ? snapshot : nil
         if !quiet { note.text = "Checking the server…" }
         fetch = Task { [weak self,service] in
             defer {
@@ -220,15 +233,21 @@ final class Transfers: LibraryPage {
                 lastLoaded = .now
             } catch {
                 guard let self, !Task.isCancelled else { return }
-                if case HouseIssue.denied = error {
-                    if pageBack || archive.isFocused { focus(reload) }
-                    archive.current = false
-                    archive.isHidden = true
-                    reload.frame.origin.x = find.frame.maxX+20
-                    clearRows()
-                    capacity.text = nil
-                    track.isHidden = true
+                guard archive.current == cloud else { return }
+                if case HouseIssue.unavailable = error, snapshot != nil {
+                    needsRefresh = true
+                    if manage.isFocused { _ = back() }
+                    manage.isHidden = true
+                    if let activeRow { render(activeRow) }
+                    note.text = "Showing the last update. Retrying…"
+                    updateBridge()
+                    return
                 }
+                if pageBack { focus(reload) }
+                showModes(false)
+                clearRows()
+                capacity.text = nil
+                track.isHidden = true
                 note.text = HouseIssue.message(error)
             }
         }
@@ -242,6 +261,7 @@ final class Transfers: LibraryPage {
     private func clearRows() {
         reading?.cancel()
         snapshot = nil
+        needsRefresh = false
         details = nil
         rows = []
         activeID = nil
@@ -255,18 +275,16 @@ final class Transfers: LibraryPage {
     private func draw(_ next:House.Downloads) {
         defer { updateBridge() }
         let admin = next.queue.can_manage_storage
-        if !admin && archive.isFocused { focus(reload) }
-        archive.isHidden = !admin
-        reload.frame.origin.x = (admin ? archive : find).frame.maxX+20
+        showModes(admin)
         if let storage = next.storage {
             capacity.text = House.bytes(storage.free_bytes) + " free of " + House.bytes(storage.total_bytes)
             track.isHidden = false
             used.frame.size.width = 717 * min(1,max(0,storage.used_bytes / max(storage.total_bytes,1)))
-        } else if !archive.current {
+        } else {
             capacity.text = next.queue.capacity
             track.isHidden = true
         }
-        note.text = next.warning ?? (archive.current ? "Archived titles and transfers" : admin ? next.queue.capacity : nil)
+        note.text = next.warning ?? (archive.current ? "Archived titles and transfers" : next.storage != nil ? next.queue.capacity : nil)
         let wasManaging = manage.isFocused || manage === shell?.preferred
         let held = list.keys.firstIndex { $0.isFocused || $0 === shell?.preferred }
         let newRows = next.sections.flatMap(\.rows)
@@ -275,6 +293,7 @@ final class Transfers: LibraryPage {
             && next.sections.map({ $0.rows.count }) == snapshot?.sections.map({ $0.rows.count })
         rows = newRows
         snapshot = next
+        needsRefresh = false
         if same {
             for (key,row) in zip(list.keys,rows) {
                 guard key.note.text != row.status || key.name.text != row.name else { continue }
@@ -327,7 +346,7 @@ final class Transfers: LibraryPage {
     private func describe(_ id:String) {
         guard let row = rows.first(where:{ $0.id == id }) else { return }
         activeID = id
-        manage.isHidden = snapshot?.queue.can_manage_storage != true || row.libraryID == nil
+        manage.isHidden = needsRefresh || snapshot?.queue.can_manage_storage != true || row.libraryID == nil
         reading?.cancel()
         if details?.id != row.libraryID || row.libraryID == nil { scene.clear(); details = nil }
         render(row)
@@ -362,7 +381,7 @@ final class Transfers: LibraryPage {
             text = details.flatMap { $0.descriptionLine.isEmpty ? nil : $0.descriptionLine } ?? "Select to open in your library."
         } else if let file = row.group {
             sub = House.line(file.detail,file.item.status)
-            text = file.needsReview ? "Removal stopped. Select to review the remaining files." : file.item.availability
+            text = file.needsReview ? "Removal stopped. Select to review the remaining files." : file.item.availability + " Select to manage."
         } else if case .archived(let transfer) = row, let archive = snapshot?.archive {
             sub = House.line(transfer.destination, transfer.subtitle)
             text = transfer.explanation(archive.providers)
@@ -387,10 +406,11 @@ final class Transfers: LibraryPage {
         }
         let room = manage.isHidden ? 971 : 900
         let lines = max(1,min(6,Int((CGFloat(room) - info.frame.minY - y)/38)))
-        info.fitted(text,0,y,710,31,lines:lines,color:Ink.chalk)
+        info.fitted(needsRefresh ? "Select to check the server again." : text,0,y,710,31,lines:lines,color:Ink.chalk)
     }
 
     private func choose(_ row:Row) {
+        guard !needsRefresh else { refresh(); return }
         if let id = row.libraryID {
             openLibraryItem(id,library:library,gallery:gallery)
         } else if let group = row.group {

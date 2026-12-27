@@ -124,8 +124,8 @@ private struct TitleStory: View {
             }
             if item.play && item.start > 0 {
                 HStack(spacing:16) {
-                    ProgressView(value:item.fraction).tint(.white).frame(maxWidth:248)
-                    Text(FilmTime.length(item.remaining) + " left").font(.caption.monospacedDigit())
+                    if item.duration > 0 { ProgressView(value:item.fraction).tint(.white).frame(maxWidth:248) }
+                    Text(item.progressLabel).font(.caption.monospacedDigit())
                 }
             }
             commands
@@ -203,7 +203,7 @@ private struct TitleStory: View {
                     .accessibilityLabel(favorite ? "Remove from favorites" : "Add to favorites")
                     .help(favorite ? "Remove from favorites" : "Add to favorites")
                     .disabled(updating)
-                if item.play {
+                if item.play || item.series || item.offline {
                     Menu {
                         Button(played ? "Mark as unwatched" : "Mark as watched") { update(favorite:false) }
                         #if FOYER_HOUSEHOLD

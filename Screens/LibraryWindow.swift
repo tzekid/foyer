@@ -119,14 +119,14 @@ private struct WindowTop: View {
     @Bindable var room: ScreeningRoom
     @FocusState private var typing: Bool
     var body: some View {
+        let canReturn = room.path[room.section]?.isEmpty == false || room.section == .search
         HStack(spacing:9) {
-            if room.path[room.section]?.isEmpty == false || room.section == .search {
-                Button { room.back() } label:{
-                    Image(systemName:"chevron.left").font(.body.weight(.semibold))
-                        .frame(width:32,height:31).background(.white.opacity(0.1),in:.rect(cornerRadius:8))
-                }.buttonStyle(.plain)
-                    .help("Back").accessibilityLabel("Back").keyboardShortcut("[",modifiers:.command)
-            }
+            Button { room.back() } label:{
+                Image(systemName:"chevron.left").font(.body.weight(.semibold))
+                    .frame(width:32,height:31).background(.white.opacity(0.1),in:.rect(cornerRadius:8))
+            }.buttonStyle(.plain)
+                .help("Back").accessibilityLabel("Back").keyboardShortcut("[",modifiers:.command)
+                .disabled(!canReturn).opacity(canReturn ? 1 : 0).accessibilityHidden(!canReturn)
             ForEach(Array(RoomSection.allCases.dropLast().enumerated()),id:\.offset) { i,tab in
                 Button {
                     if room.section == tab { room.path[tab] = [] }
@@ -147,16 +147,16 @@ private struct WindowTop: View {
                 TextField("Search",text:$room.search)
                     .textFieldStyle(.plain)
                     .focused($typing)
-                    .onChange(of:typing) { _, value in
-                        if value { room.toSearch() }
-                    }
+                    // AppKit can assign focus here when a grid becomes inactive.
+                    // Navigate only on a deliberate click, edit, submit or shortcut.
+                    .simultaneousGesture(TapGesture().onEnded { room.toSearch() })
                     .onChange(of:room.search) { _, _ in
                         if typing { room.toSearch() }
                     }
                     .onSubmit { room.toSearch(); typing = false }
                     .onExitCommand { typing = false; room.back() }
                 if !room.search.isEmpty {
-                    Button { room.search = ""; typing = true } label:{
+                    Button { room.toSearch(); room.search = ""; typing = true } label:{
                         Image(systemName:"xmark.circle.fill")
                     }.buttonStyle(.plain).accessibilityLabel("Clear search")
                 }

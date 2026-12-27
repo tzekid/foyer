@@ -11,7 +11,9 @@ final class Profile: Screen {
     private let portrait = Picture()
     private let text = Plane()
     private var biography: Title?
-    private var works: [Title] = []
+    private var works = Filmography()
+    private var workFailed = false
+    private var nextPage:Task<Void,Never>?
     private var inside = false
     private var lastButton: String?
 
@@ -39,9 +41,9 @@ final class Profile: Screen {
     private func loadPerson() {
         guard let id = credit.Id else { return }
         job?.cancel()
-        job = Task { [weak self, library, source] in
+        job = Task { [weak self, library] in
             do {
-                async let related = library.credits(id, excluding: source.id)
+                async let related = library.creditPage(id)
                 let info = try await library.title(id)
                 guard !Task.isCancelled, let self, info.Type == "Person" else { return }
                 biography = info
@@ -54,10 +56,14 @@ final class Profile: Screen {
                 do {
                     let titles = try await related
                     guard !Task.isCancelled, !inside else { return }
-                    works = titles
+                    works = Filmography()
+                    works.append(titles)
+                    workFailed = false
                     addWorks()
                 } catch {
-                    if !Task.isCancelled, error as? Failure == .expired { navigation?.expired() }
+                    guard !Task.isCancelled, !inside else { return }
+                    if error as? Failure == .expired { navigation?.expired() }
+                    else { workFailed = true; addWorks() }
                 }
             } catch {
                 guard !Task.isCancelled else { return }
@@ -68,6 +74,8 @@ final class Profile: Screen {
     }
 
     private func draw(error: Error? = nil) {
+        nextPage?.cancel()
+        nextPage = nil
         text.subviews.forEach { $0.removeFromSuperview() }
         inside = false
         let role = source.Type == "Person" ? "In your library" :
@@ -99,14 +107,17 @@ final class Profile: Screen {
     }
 
     private func addWorks() {
-        guard !works.isEmpty, !inside, !text.subviews.contains(where: { $0.accessibilityIdentifier == "Filmography" }),
+        guard (workFailed || !works.items.isEmpty), !inside, !text.subviews.contains(where: { $0.accessibilityIdentifier == "Filmography" }),
               !(navigation?.viewControllers.contains(where: { $0 is Player }) ?? false) else { return }
-        let name = works.count == 1 ? works[0].Name : "Films and shows"
-        let button = Command(name, "Filmography", .row,
-                             detail: works.count == 1 ? (works[0].episode ? works[0].number : works[0].ProductionYear.map(String.init)) : "In your library", size:33)
+        let name = workFailed ? "Try loading credits again" : "In your library"
+        let button = Command(name, "Filmography", .row, detail:works.summary, size:33)
         button.activate = { [weak self] in
             guard let self else { return }
-            if works.count == 1 { open(works[0]) } else { filmography() }
+            if workFailed {
+                workFailed = false
+                lastButton = "Filmography"
+                loadPerson()
+            } else { filmography() }
         }
         let limit = text.subviews.compactMap { $0 as? Command }.map { $0.frame.maxY }.max() ?? 500
         text.place(button, 0, max(571,limit+38), 1088, 92)
@@ -117,20 +128,38 @@ final class Profile: Screen {
         lastButton = "Filmography"
         text.subviews.forEach { $0.removeFromSuperview() }
         text.line(credit.Name, 0, 0, 1112, 88, 67, weight:.bold, title:true)
-        let list = text.place(UIScrollView(), -6, 115, 1130, 637)
-        list.contentInsetAdjustmentBehavior = .never
-        var y: CGFloat = 6
-        var first: Command?
-        for title in works {
-            let item = Command(title.Name, "Work " + title.id, .row, detail: title.episode ? title.number : title.ProductionYear.map(String.init))
-            item.activate = { [weak self] in self?.open(title) }
-            list.place(item, 6, y, 1084, 87)
-            if first == nil { first = item }
-            y += 99
+        let summary = text.line(works.summary,0,93,1100,45,30,color:Ink.cool)
+        let list = text.place(SearchList(width:1084,prefix:"Work "),-14,159,1112,613)
+        list.approachingEnd = { [weak self,weak list,weak summary] in
+            guard let self, let list, let summary else { return }
+            appendCredits(to:list,summary:summary)
         }
-        list.contentSize = CGSize(width:1130,height:y)
-        focus(first)
+        list.activated = { [weak self,weak list] match in
+            if case .local(let title) = match { self?.open(title) }
+            if case .retry = match { list?.approachingEnd?() }
+        }
+        list.append(works.items.map(SearchList.Match.local))
+        focus(list.first)
         updateBackKey()
+    }
+
+    private func appendCredits(to list:SearchList, summary:UILabel) {
+        guard let id = credit.Id, let offset = works.next, nextPage == nil else { return }
+        nextPage = Task { [weak self,weak list,weak summary,library] in
+            do {
+                let page = try await library.creditPage(id,from:offset)
+                guard let self, !Task.isCancelled else { return }
+                nextPage = nil
+                let added = works.append(page)
+                summary?.text = works.summary
+                list?.append(added.map(SearchList.Match.local))
+            } catch {
+                guard !Task.isCancelled,let self else { return }
+                nextPage = nil
+                if error as? Failure == .expired { navigation?.expired() }
+                else { list?.append([.retry]) }
+            }
+        }
     }
 
     private func open(_ item: Title) {

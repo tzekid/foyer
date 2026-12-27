@@ -155,10 +155,8 @@ extension House {
                 return Downloads(queue,storage:files)
             }
             do { return Downloads(queue,storage:try await storage()) }
-            catch HouseIssue.denied { throw HouseIssue.denied }
-            catch is CancellationError { throw CancellationError() }
-            catch {
-                return Downloads(queue,warning:"Couldn’t load server files. Refresh to try again.")
+            catch HouseIssue.unavailable {
+                return Downloads(queue,warning:"Couldn’t load server files. Retrying…")
             }
         }
 

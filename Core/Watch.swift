@@ -14,7 +14,7 @@ extension Tonight {
     }
 
     func shelves(more: [WatchShelf], hidden: Set<String>) -> [WatchShelf] {
-        var seen = hidden
+        var seen = hidden.union(otherCuts)
         func unique(_ entries: [Title]) -> [Title] {
             entries.filter { !$0.offline && seen.insert($0.showID).inserted }
         }
@@ -56,7 +56,7 @@ extension Library {
     private func related(_ source: Title?) async throws -> WatchShelf? {
         guard let source else { return nil }
         if let actor = source.cast.first(where:{ $0.Id?.isServiceID == true }),let id = actor.Id {
-            let works = try await credits(id,excluding:source.id).filter { !$0.offline && $0.showID != source.showID }
+            let works = try await creditPage(id).items.filter { !$0.offline && $0.showID != source.showID }
             if !works.isEmpty { return WatchShelf(name:"More with " + actor.Name,subtitle:"From " + source.headline,items:works) }
         }
         let collection = try await similar(to:source)

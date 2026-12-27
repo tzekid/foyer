@@ -1,4 +1,7 @@
 import SwiftUI
+#if os(iOS)
+import AVFAudio
+#endif
 
 struct PlaybackView: View {
     @State private var model: Screening
@@ -8,6 +11,8 @@ struct PlaybackView: View {
     @State private var panelOnRight = false
     #if os(macOS)
     @FocusState private var keyboard: Bool
+    #else
+    @State private var expandedScene: UIWindowScene?
     #endif
 
     init(room:ScreeningRoom, showing: Showing) {
@@ -24,8 +29,12 @@ struct PlaybackView: View {
             let visible = tall || model.controls || voiceOver
             ZStack {
                 Color.black.ignoresSafeArea()
-                if tall { pocket(size) }
-                else { theater(size,visible:visible) }
+                Group {
+                    if tall { pocket(size) }
+                    else { theater(size,visible:visible) }
+                }
+                .allowsHitTesting(active && model.panel == nil)
+                .accessibilityHidden(!active || model.panel != nil)
                 if let panel = model.panel, active {
                     overlay(panel,size:size,tall:tall)
                 }
@@ -71,7 +80,10 @@ struct PlaybackView: View {
         }
         .onDisappear { PlaybackExit.end(model) }
         #else
-        .onDisappear { model.disappear() }
+        .onDisappear {
+            restorePortrait()
+            model.disappear()
+        }
         #endif
         .onChange(of:viewer.blocked) { _, guardUp in
             if guardUp { model.suspend() }
@@ -80,8 +92,20 @@ struct PlaybackView: View {
         #if os(iOS)
         .statusBarHidden(true)
         .persistentSystemOverlays(.hidden)
+        // A brief trip to Control Center should leave its media commands
+        // working. The engine handles actual session interruptions and route
+        // removal. Disarm any deferred play intent held by our own UI too.
+        .onReceive(NotificationCenter.default.publisher(for:AVAudioSession.interruptionNotification)) { note in
+            if note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt == AVAudioSession.InterruptionType.began.rawValue {
+                model.cancelAutomaticResume()
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for:AVAudioSession.routeChangeNotification)) { note in
+            if note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue {
+                model.cancelAutomaticResume()
+            }
+        }
         .onChange(of:phase) { _, moment in
-            if moment == .inactive { model.interrupt() }
             if moment == .background { model.suspend() }
             if moment == .active && !viewer.blocked { model.wake() }
         }
@@ -95,6 +119,22 @@ struct PlaybackView: View {
         }
         #endif
     }
+
+    #if os(iOS)
+    private func expandPlayer() {
+        guard let scene = model.projection?.surface.window?.windowScene else { return }
+        expandedScene = scene
+        scene.requestGeometryUpdate(.iOS(interfaceOrientations:.landscape)) { _ in
+            expandedScene = nil
+        }
+    }
+
+    private func restorePortrait() {
+        guard let scene = expandedScene else { return }
+        expandedScene = nil
+        scene.requestGeometryUpdate(.iOS(interfaceOrientations:.portrait))
+    }
+    #endif
 
     private var title: String {
         model.item.episode ? model.item.number + "  " + model.item.Name : model.item.Name
@@ -165,6 +205,10 @@ struct PlaybackView: View {
                         circleButton("Full screen",icon:"arrow.up.left.and.arrow.down.right") {
                             NSApp.keyWindow?.toggleFullScreen(nil)
                         }
+                        #else
+                        if expandedScene != nil {
+                            circleButton("Exit full screen",icon:"arrow.down.right.and.arrow.up.left") { restorePortrait() }
+                        }
                         #endif
                     }
                     .padding(.bottom,compact ? 0 : 12)
@@ -199,10 +243,18 @@ struct PlaybackView: View {
                 Spacer()
                 tracks(compact:true)
             }.padding(.horizontal,12)
+                .opacity(model.phase == .playing || model.phase == .preview || model.phase == .seeking ? 1 : 0)
             image(clearance:6)
                 .frame(width:width,height:pixels)
                 .overlay { feedback }
                 .overlay(alignment:.topTrailing) { skipButton.padding(8) }
+                #if os(iOS)
+                .overlay(alignment:.bottomTrailing) {
+                    circleButton("Full screen",icon:"arrow.up.left.and.arrow.down.right",filled:true) {
+                        expandPlayer()
+                    }.padding(5)
+                }
+                #endif
             VStack(alignment:.leading,spacing:small ? 6 : 13) {
                 Text(title).font(.marquee(small ? 26 : 33)).lineLimit(2)
                 Timeline(model:model,portrait:true)
@@ -268,7 +320,7 @@ struct PlaybackView: View {
     private func seekButton(_ step:Int64) -> some View {
         circleButton(step > 0 ? "Forward 10 seconds" : "Back 10 seconds",icon:step > 0 ? "goforward.10" : "gobackward.10") {
             model.skip(step)
-        }.disabled(model.phase != .playing)
+        }.disabled(model.phase != .playing && model.phase != .seeking)
     }
 
     private func playButton(big:Bool) -> some View {
@@ -316,7 +368,7 @@ struct PlaybackView: View {
         let maxHeight = tall ? max(216,size.height - size.width*9/16 - 61) : (size.height - margin*2)
         return ZStack(alignment:alignment) {
             Rectangle().fill(.black.opacity(0.001)).contentShape(.rect).ignoresSafeArea()
-                .onTapGesture { model.person = nil; model.panel = nil }
+                .onTapGesture { model.closePanel() }
                 .accessibilityHidden(true)
             VStack(alignment:.leading,spacing:9) {
                 HStack(spacing:8) {
@@ -334,9 +386,7 @@ struct PlaybackView: View {
                         Button(label) { panelOnRight.toggle() }.buttonStyle(CinemaButton(compact:true))
                     }
                     circleButton("Done",icon:"xmark",filled:true) {
-                        model.person = nil
-                        model.panel = nil
-                        model.reveal()
+                        model.closePanel()
                     }
                 }
                 if people { SceneCard(model:model) }

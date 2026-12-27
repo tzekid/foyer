@@ -54,9 +54,15 @@ Open **Settings → Quick Connect** in a Jellyfin client where you’re already 
 
 For a first check, start a film, pause it somewhere in the middle and leave playback. Open the same viewer’s library on your other device. Pick the film in Watch and check where it starts. Jellyfin can discard a position very close to the start or end.
 
+## Pick up a film on iPhone
+
+On **Watch**, tap a card to read about it without starting the video. Swipe across the smaller cards to see more choices. At larger accessibility text sizes, scroll down instead. Tap **About** for the full page or **Play** or **Resume** to watch. If you hid a title by mistake, tap **Undo** above the tabs.
+
+During playback, tap **Full screen** to ask iOS to turn the picture sideways. Tap **Exit full screen** to turn it back. You can tap the ten-second buttons repeatedly. Closing **Sound and subtitles** continues a film that was playing when you opened the panel. If you paused it first, it stays paused.
+
 ## Find a title or a person
 
-Search starts with films and shows. Try a title, a year or a genre. For the people in your library, choose **People** and then **Actors**, **Directors** or **All people**. Keep scrolling to see the next page, or type part of a name. Open a person to find what you can watch.
+Search starts with films and shows. Try a title, a year or a genre. For the people in your library, choose **People** and then **Actors**, **Directors** or **All people**. Keep scrolling to see the next page, or type part of a name. Open a person to see their credits. On Apple TV, choose **In your library** and keep moving down for more. On Mac and iPhone, choose **More credits** at the bottom of the list. Expand a show’s episode list to see individual appearances.
 
 On Apple TV, press Up from the filters to edit the search, then Up again to return to the tabs. On a film or episode, use **Options** to change its watched status or add it to your favorites.
 

@@ -21,8 +21,8 @@ enum HouseIssue: LocalizedError {
         case .unavailable: "Couldn’t reach the download service. Your library is still available."
         case .denied: "This viewer doesn’t have access. Check the account in Settings."
         case .changed: "The selection has changed. Open the title again to see what’s available."
-        case .noSpace: "There isn’t enough room. Choose a smaller version or review Storage."
-        case .uncertain: "The server didn’t confirm the change. Check Downloads or Storage before trying again."
+        case .noSpace: "There isn’t enough room. Choose a smaller version or free up space in Downloads."
+        case .uncertain: "The server didn’t confirm the change. Check Downloads before trying again."
         case .overlong: "Use a shorter title. The limit is 150 characters."
         case .inProgress: "The server is already processing this selection."
         case .stale: "The preview expired or the files changed. Check the list again."
@@ -258,8 +258,8 @@ enum House {
             var name: String {
                 switch self {
                 case .transfer(let job): job.name
-                case .stored(let group,let job): job?.name ?? group.item.title
-                case .archived(let transfer): transfer.title
+                case .stored(let group,_): group.item.name
+                case .archived(let transfer): transfer.name
                 }
             }
 
