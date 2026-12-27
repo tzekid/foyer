@@ -232,25 +232,41 @@ final class Filmstrip: Plane {
         time.textAlignment = .center
     }
 
-    func seek(_ target: Int64, projection: Projection) {
-        extraction?.cancel()
+    private var wanted:Int64 = 0
+
+    func seek(_ target:Int64,projection:Projection) {
+        wanted = target
         time.text = FilmTime.stamp(target)
         time.accessibilityIdentifier = "Preview time"
-        for (i, frame) in frames {
-            frame.image = nil
-            let t = target + Int64(i)*10*FilmTime.unit
-            frame.isHidden = t < 0 || t >= projection.length
+        for (i,frame) in frames {
+            let at = target + Int64(i)*10*FilmTime.unit
+            if i != 0 { frame.image = nil }
+            frame.isHidden = at < 0 || at >= projection.length
         }
-        extraction = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(95))
+        // Keep the last centre picture until the next decode finishes.
+        // Holding Right schedules one read, skipping superseded neighbours.
+        if extraction == nil {
+            extraction = Task { [weak self] in await self?.fill(projection) }
+        }
+    }
+
+    private func fill(_ projection:Projection) async {
+        defer { extraction = nil }
+        repeat {
+            let target = wanted
             for i in [0,-1,1,-2,2] {
-                guard !Task.isCancelled, let frame = self?.frames[i], !frame.isHidden else { continue }
-                let image = await projection.frame(near: target + Int64(i)*10*FilmTime.unit)
                 guard !Task.isCancelled else { return }
-                frame.image = image.map { UIImage(cgImage:$0) }
-                frame.isHidden = image == nil
+                guard let frame = frames[i], !frame.isHidden else { continue }
+                let image = await projection.frame(near:target + Int64(i)*10*FilmTime.unit)
+                guard !Task.isCancelled else { return }
+                if target == wanted || (i == 0 && image != nil) {
+                    frame.image = image.map { UIImage(cgImage:$0) }
+                    frame.isHidden = image == nil
+                }
+                if target != wanted { break }
             }
-        }
+            if target == wanted { return }
+        } while !Task.isCancelled
     }
 
     func finish() { extraction?.cancel() }

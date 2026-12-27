@@ -10,33 +10,39 @@ struct LookupView: View {
     @State private var retry = 0
     @FocusState private var keyboard:Bool
     private var phrase:String { room.search.trimmingCharacters(in:.whitespacesAndNewlines) }
-    private var fresh:Bool { query == phrase }
+    private var fresh:Bool { query == phrase && lastScope == category }
+
+    @State private var source = Source.local
+    @State private var role = LibrarySearch.actors
+    @State private var lastScope:LibrarySearch?
+    @State private var next:Int?
+    @State private var total:Int?
+    @State private var pageError:String?
+    @State private var retryPage = 0
+    @State private var previewWidth:CGFloat = 337
+
+    private var category:LibrarySearch { source == .people ? role : .titles }
+    private var summary:String {
+        if source == .people { return role.rawValue + "  ·  " + String(total ?? found.count) }
+        if phrase.isEmpty { return "Recently added" }
+        if next != nil { return "In your library" }
+        return found.count == 1 ? "One result" : "\(found.count) results"
+    }
 
     var body: some View {
         GeometryReader { geo in
             #if os(macOS)
-            HStack(spacing:0) {
-                VStack(alignment:.leading,spacing:4) {
-                    #if FOYER_HOUSEHOLD
-                    fileList.padding(.horizontal,18)
-                    #endif
-                    results
-                }.frame(maxWidth:.infinity)
-                Divider()
-                ScrollView {
-                    if fresh, let selected = found.first(where:{ $0.id == selected }) ?? found.first {
-                        SummaryCard(room:room,preview:selected).padding(19).id(selected.id)
-                    }
-                }
-                .frame(width:max(337,geo.size.width*0.36))
-                .background(.white.opacity(0.035))
+            VStack(alignment:.leading,spacing:9) {
+                sources.frame(maxWidth:410).padding(.horizontal,18)
+                searchContent
             }
+            .onChange(of:geo.size.width,initial:true) { _,width in previewWidth = max(337,width*0.36) }
             #else
             VStack(alignment:.leading,spacing:9) {
                 Text("Search").font(.marquee(39)).padding(.top,13).accessibilityAddTraits(.isHeader)
                 HStack(spacing:9) {
                     Image(systemName:"magnifyingglass").foregroundStyle(Light.quieter)
-                    TextField("Title, person, year or genre",text:$room.search)
+                    TextField(source == .people ? "Name" : "Title, year or genre",text:$room.search)
                         .accessibilityIdentifier("Search library")
                         .autocorrectionDisabled().textInputAutocapitalization(.never)
                         .submitLabel(.search).focused($keyboard)
@@ -50,35 +56,71 @@ struct LookupView: View {
                 .padding(.horizontal,11)
                 .frame(height:46)
                 .background(.white.opacity(0.115),in:.rect(cornerRadius:13))
-                #if FOYER_HOUSEHOLD
-                fileList
-                #endif
-                results
+                sources
+                searchContent
             }.padding(.horizontal,17)
             #endif
         }
         .background(Light.backdrop(cool:false))
-        .task(id:Request(term:phrase,retry:retry,refresh:room.refresh)) {
+        .task(id:Request(term:phrase,scope:category,retry:retry,refresh:room.refresh)) {
+            #if FOYER_HOUSEHOLD
+            guard source != .catalog else { return }
+            #endif
             await run()
         }
+        .onChange(of:source) { _,_ in keyboard = false; retry += 1 }
     }
 
-    #if FOYER_HOUSEHOLD
-    @ViewBuilder private var fileList:some View {
-        if room.library.account.server.hasHousehold {
-            Button {
+    private enum Source: String, Hashable {
+        case local = "Library", people = "People"
+        #if FOYER_HOUSEHOLD
+        case catalog = "FileList"
+        #endif
+    }
+
+    private var sources:some View {
+        Picker("Search in",selection:$source) {
+            Text("Library").tag(Source.local)
+            Text("People").tag(Source.people)
+            #if FOYER_HOUSEHOLD
+            if room.library.account.server.hasHousehold { Text("FileList").tag(Source.catalog) }
+            #endif
+        }.pickerStyle(.segmented).labelsHidden()
+    }
+
+    @ViewBuilder private var searchContent:some View {
+        switch source {
+        case .local, .people:
+            #if os(macOS)
+            HStack(spacing:0) {
+                results.frame(maxWidth:.infinity)
+                Divider()
+                ScrollView {
+                    if fresh, let selected = found.first(where:{ $0.id == selected }) ?? found.first {
+                        SummaryCard(room:room,preview:selected).padding(19).id(selected.id)
+                    }
+                }
+                .frame(width:previewWidth)
+                .background(.white.opacity(0.035))
+            }
+            #else
+            results
+            #endif
+        #if FOYER_HOUSEHOLD
+        case .catalog:
+            CatalogSearch(room:room,phrase:phrase,previewWidth:previewWidth) { id in
+                guard room.transfers == nil else { return }
                 keyboard = false
-                room.downloads(search:phrase)
-            } label: {
-                Label(phrase.isEmpty ? "Browse FileList" : "Search FileList",systemImage:"magnifyingglass")
-                    .font(.body.weight(.medium)).frame(minHeight:40)
-            }.buttonStyle(.plain).foregroundStyle(Light.blue)
+                room.downloads()
+                room.transfers?.push(.film(id))
+            }
+        #endif
         }
     }
-    #endif
 
     private struct Request:Hashable {
         let term:String
+        let scope:LibrarySearch
         let retry:Int
         let refresh:Int
     }
@@ -91,7 +133,13 @@ struct LookupView: View {
         } else {
             ScrollView {
                 LazyVStack(alignment:.leading,spacing:7) {
-                    if phrase.isEmpty && !genres.isEmpty {
+                    if source == .people {
+                        Picker("Credits",selection:$role) {
+                            ForEach(LibrarySearch.allCases.filter { $0 != .titles },id:\.self) { value in
+                                Text(value.rawValue).tag(value)
+                            }
+                        }.pickerStyle(.menu)
+                    } else if phrase.isEmpty && !genres.isEmpty {
                         ScrollView(.horizontal) {
                             HStack {
                                 ForEach(genres,id:\.self) { genre in
@@ -101,13 +149,28 @@ struct LookupView: View {
                         }.scrollIndicators(.hidden)
                     }
                     if !found.isEmpty {
-                        Text(phrase.isEmpty ? "People in your library" :
-                                found.count == 1 ? "One result" : "\(found.count) results")
+                        Text(summary)
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(Light.quieter).padding(.vertical,5)
                         ForEach(found) { value in result(value) }
-                    } else if !phrase.isEmpty {
+                        if let next {
+                            if let pageError {
+                                RetryView(text:pageError) { self.pageError = nil; retryPage += 1 }
+                            } else {
+                                ProgressView().frame(maxWidth:.infinity)
+                                    .id(next)
+                                    .task(id:retryPage) { await append(from:next) }
+                            }
+                        }
+                    } else if !phrase.isEmpty || source == .people {
                         ContentUnavailableView.search(text:phrase)
+                        #if FOYER_HOUSEHOLD
+                        if source == .local && !phrase.isEmpty && room.library.account.server.hasHousehold {
+                            Button("Look on FileList") { source = .catalog }
+                                .buttonStyle(CinemaButton(primary:true))
+                                .frame(maxWidth:.infinity)
+                        }
+                        #endif
                     } else if genres.isEmpty {
                         Text("Look for a title, an actor or a year.")
                             .foregroundStyle(Light.quieter)
@@ -171,17 +234,22 @@ struct LookupView: View {
     }
 
     private func run() async {
-        let text = phrase
+        let text = phrase, section = category
         error = nil
+        pageError = nil
         do {
             if !text.isEmpty { try await Task.sleep(for:.milliseconds(220)) }
-            if genres.isEmpty {
+            if section == .titles && genres.isEmpty {
                 do { genres = try await room.library.genres() }
                 catch { if error as? Failure == .expired { throw error } }
             }
             try Task.checkCancellation()
-            let next = try await room.library.find(text,genres:genres)
-            guard !Task.isCancelled,text == phrase else { return }
+            let page = try await room.library.lookup(text,in:section,genres:genres,from:0)
+            guard !Task.isCancelled,text == phrase,section == category else { return }
+            self.next = page.next
+            total = page.total
+            lastScope = section
+            let next = page.items
             if query != text || !next.contains(where:{ $0.id == selected }) { selected = next.first?.id }
             found = next
             query = text
@@ -189,10 +257,27 @@ struct LookupView: View {
             if Task.isCancelled || text != phrase { return }
             if error as? Failure == .expired { room.report(error) }
             else {
+                lastScope = section
                 self.error = Failure.message(error)
                 query = text
                 found = []
             }
+        }
+    }
+
+    private func append(from offset:Int) async {
+        let text = phrase, section = category
+        do {
+            let page = try await room.library.lookup(text,in:section,genres:genres,from:offset)
+            guard !Task.isCancelled, text == phrase, section == category, next == offset else { return }
+            var known = Set(found.map(\.id))
+            let rows = page.items.filter { known.insert($0.id).inserted }
+            found += rows
+            next = rows.isEmpty ? nil : page.next
+        } catch {
+            if Task.isCancelled { return }
+            if error as? Failure == .expired { room.report(error) }
+            else { pageError = Failure.message(error) }
         }
     }
 }

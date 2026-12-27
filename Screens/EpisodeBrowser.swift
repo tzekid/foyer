@@ -127,8 +127,8 @@ struct EpisodeBrowser: View {
                         requested = next.id
                     } label: {
                         HStack(alignment:.center,spacing:11) {
-                            if let photo = next.primary {
-                                ArtworkView(photo,in:room.gallery,width:298).frame(width:92,height:61)
+                            if let photo = next.primary ?? next.episodeBackground {
+                                ArtworkView(photo,in:room.gallery,width:298,fallback:next.episodeBackground,episode:next).frame(width:92,height:61)
                                     .clipShape(.rect(cornerRadius:7))
                             }
                             VStack(alignment:.leading,spacing:3) {
@@ -292,8 +292,8 @@ struct EpisodeBrowser: View {
                 VStack(alignment:.leading,spacing:10) {
                     Button { selected = episode.id; requested = episode.id } label:{
                         HStack(alignment:.center,spacing:12) {
-                            if let photo = episode.primary {
-                                ArtworkView(photo,in:room.gallery,width:active ? 420 : 225)
+                            if let photo = episode.primary ?? episode.episodeBackground {
+                                ArtworkView(photo,in:room.gallery,width:active ? 420 : 225,fallback:episode.episodeBackground,episode:active ? episode : nil)
                                     .frame(width:active ? 111 : 83,height:active ? 76 : 51)
                                     .clipShape(.rect(cornerRadius:7))
                             }

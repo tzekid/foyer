@@ -7,6 +7,9 @@ final class Feature: Screen {
     var startWithCast = false
     var onChange: ((Title) -> Void)?
     let library: Library
+    #if FOYER_HOUSEHOLD
+    var manage: ((Screen, String) -> Void)?
+    #endif
     let gallery: Gallery
     private var favoriteJob: Task<Void, Never>?
     private let actions = Plane()
@@ -32,6 +35,7 @@ final class Feature: Screen {
         resetStage()
         people.removeAll()
         shelf = nil
+        selection = nil
         stage.titleArtwork(item,in:gallery)
         let info = stage.place(Plane(), 80, 0, 1050, 800)
         var y: CGFloat = 0
@@ -99,9 +103,14 @@ final class Feature: Screen {
             }
         }
         if item.play {
-            add(item.UserData?.seen == true ? "Mark as unwatched" : "Mark as watched","Watch status") { $0.toggleSeen() }
+            add("Options", "Title options") { $0.options() }
+        } else {
+            selection = add(item.UserData?.IsFavorite == true ? "♥  In favorites" : "♡  Favorite", "Favorite") { $0.toggleFavorite() }
         }
-        selection = add(item.UserData?.IsFavorite == true ? "♥  In favorites" : "♡  Favorite", "Favorite") { $0.toggleFavorite() }
+        #if FOYER_HOUSEHOLD
+        // Changing cuts changes the library ID. Manage the cut on screen.
+        if let manage { add("Manage", "Manage title") { manage($0, $0.item.id) } }
+        #endif
         if x < 1530 { add("Back", "Back") { _ = $0.back() } }
         if startWithCast,let first = people.first {
             preferred = first
@@ -130,6 +139,23 @@ final class Feature: Screen {
             }
         }
         show(player)
+    }
+
+    private func options() {
+        guard favoriteJob == nil else { return }
+        let dialog = UIAlertController(title:item.Name, message:nil, preferredStyle:.actionSheet)
+        let favorite = item.UserData?.IsFavorite == true ? "Remove from favorites" : "Add to favorites"
+        dialog.addAction(UIAlertAction(title:favorite, style:.default) { [weak self] _ in
+            self?.toggleFavorite()
+        })
+        let status = item.UserData?.seen == true ? "Mark as unwatched" : "Mark as watched"
+        dialog.addAction(UIAlertAction(title:status, style:.default) { [weak self] _ in
+            self?.toggleSeen()
+        })
+        let cancel = UIAlertAction(title:"Cancel", style:.cancel)
+        dialog.addAction(cancel)
+        dialog.preferredAction = cancel
+        present(dialog,animated:true)
     }
 
     private func chooseVersion() {
@@ -197,7 +223,7 @@ final class Feature: Screen {
                 self.item = fresh
                 onChange?(fresh)
                 draw()
-                focus(actions.subviews.first { $0.accessibilityIdentifier == "Watch status" })
+                focus(actions.subviews.first { $0.accessibilityIdentifier == "Title options" })
             } catch { self?.alert(error) }
         }
     }

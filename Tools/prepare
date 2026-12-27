@@ -3,7 +3,7 @@
 # in HLSLocalServer.swift. See Licenses/AetherEngine.txt for the upstream terms.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-commit=7e0235fae75e58f2ba6c9ff0fa9aefaca74a5c66
+commit=5e6a6ca964baa62ad8131952d6800f842d9d5b8d
 repo=https://github.com/superuser404notfound/AetherEngine
 dest=Dependencies/AetherEngine
 swift=Sources/AetherEngine/Network/HLSLocalServer.swift
@@ -12,8 +12,8 @@ scratch=$(mktemp -d "Dependencies/.prepare.XXXXXXXX")
 trap 'python3 -c "import shutil,sys;shutil.rmtree(sys.argv[1])" "$scratch"' EXIT
 
 if [[ -e "$dest" ]]; then
-    if [[ -f "$dest/$swift" ]] && [[ $(shasum -a 256 "$dest/$swift" | cut -d' ' -f1) = 9484cdbbacdd57dcaf9a8e53400d43b31b67daa51ac10cf6b3d21d026a59d52e ]]; then
-        echo 'AetherEngine 7.85.0 is ready for local playback.'
+    if [[ -f "$dest/$swift" ]] && [[ $(shasum -a 256 "$dest/$swift" | cut -d' ' -f1) = 300360e96fe6631c3405d5ff327983b952e63952668cf9a8baf3593a72caca24 ]]; then
+        echo 'AetherEngine 7.87.0 is ready for local playback.'
         exit 0
     fi
     echo "A different copy exists at $dest. Move it aside before preparing this version." >&2
@@ -21,7 +21,7 @@ if [[ -e "$dest" ]]; then
 fi
 if [[ $# = 0 ]]; then
     src="$scratch/upstream"
-    git clone --quiet --depth=1 --single-branch --branch 7.85.0 --no-checkout "$repo" "$src"
+    git clone --quiet --depth=1 --single-branch --branch 7.87.0 --no-checkout "$repo" "$src"
 elif [[ $# = 1 ]]; then
     src="$1"
 else
@@ -36,19 +36,19 @@ from pathlib import Path
 import hashlib,sys
 source=Path(sys.argv[1])
 data=source.read_bytes()
-if hashlib.sha256(data).hexdigest() != '0f9984398f6ce07ab5992dd8c7065ed7a1fc42c8c61591d57a79fe511371dccb':
+if hashlib.sha256(data).hexdigest() != '590d2ca94c39f6fa71bc9f9211f0e1a74f841141da70c8d169e4a8ea2b7c4108':
     raise SystemExit("Unexpected upstream listener source")
 start=data.index(b"        // Bind all interfaces")
 end=data.index(b"\n",data.index(b'addr.sin_addr.s_addr = inet_addr("0.0.0.0")',start))
-data=data[:start]+b"""        // Foyer, 2026-12-25. This stream stays on the playback device.
+data=data[:start]+b"""        // Foyer, 2026-12-27. This stream stays on the playback device.
         addr.sin_addr.s_addr = inet_addr(FoyerLocalRelay.address)"""+data[end:]
 data+=b"""
-// Foyer, 2026-12-25. Compile-time marker required by the app on all three platforms.
+// Foyer, 2026-12-27. Compile-time marker required by the app on all three platforms.
 public enum FoyerLocalRelay { public static let address = "127.0.0.1" }
 """
-if hashlib.sha256(data).hexdigest() != '9484cdbbacdd57dcaf9a8e53400d43b31b67daa51ac10cf6b3d21d026a59d52e':
+if hashlib.sha256(data).hexdigest() != '300360e96fe6631c3405d5ff327983b952e63952668cf9a8baf3593a72caca24':
     raise SystemExit("Unexpected prepared listener source")
 source.write_bytes(data)
 PY
 mv "$scratch/engine" "$dest"
-echo 'AetherEngine 7.85.0 is ready for local playback.'
+echo 'AetherEngine 7.87.0 is ready for local playback.'

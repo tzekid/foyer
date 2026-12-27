@@ -4,17 +4,20 @@ struct ArtworkView: View {
     private struct Request: Hashable {
         let artwork: Artwork?
         let alternative: Artwork?
+        let episode: String?
         let width: Int
     }
     let artwork: Artwork?
     let alternative: Artwork?
     let gallery: Gallery
+    let episode: Title?
     let width: Int
     var fit = false
     @State private var displayed: Request?
     @State private var picture: CGImage?
 
-    init(_ image: Artwork?, in gallery:Gallery, width:Int = 720, fallback:Artwork? = nil, fit:Bool = false) {
+    init(_ image: Artwork?, in gallery:Gallery, width:Int = 720, fallback:Artwork? = nil, fit:Bool = false, episode:Title? = nil) {
+        self.episode = episode
         artwork = image
         self.gallery = gallery
         self.width = width
@@ -23,7 +26,7 @@ struct ArtworkView: View {
     }
 
     var body: some View {
-        let key = Request(artwork:artwork,alternative:alternative,width:width)
+        let key = Request(artwork:artwork,alternative:alternative,episode:episode?.id,width:width)
         Color.clear
             .overlay {
                 if displayed == key, let picture {
@@ -45,6 +48,9 @@ struct ArtworkView: View {
                 guard !Task.isCancelled else { return }
                 displayed = key
                 picture = next
+                if let episode, let still = await gallery.episodeStill(episode), !Task.isCancelled {
+                    picture = still
+                }
             }
     }
 }

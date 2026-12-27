@@ -54,6 +54,8 @@ These are native app captures from a local Jellyfin demo library. The iPhone exa
 
 Foyer plays the original file, including an HTTP link in a `.strm` entry when Jellyfin can serve it directly. If a title needs server conversion, keep another player handy. It uses ordinary Jellyfin credits. Identifying people at a particular second requires a [timing sheet in that exact cut](Docs/SceneCredits.md).
 
+Search starts with films and shows. Switch to **People** to find [actors and directors in your library](Docs/Setup.md#find-a-title-or-a-person).
+
 The standard build uses Jellyfin alone. If you already run a compatible server extension, a [private build can also search FileList, queue downloads and manage storage](Docs/Household.md).
 
 [Start a title from your phone or Mac](Docs/Setup.md#start-a-title-from-your-phone-or-mac) by turning on **Start and control** in the TV app. The default is Off.

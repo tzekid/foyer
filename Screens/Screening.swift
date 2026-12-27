@@ -172,7 +172,7 @@ final class Screening {
         guard let screen = projection, phase == .playing, settled else { return }
         if screen.broken { fail(Failure.interrupted); return }
         if screen.ended { ended = true; position = length; leave(); return }
-        waitText = screen.waiting
+        waitText = screen.stopped()
         if !screen.activeSeek, screen.playing { position = screen.ticks }
         playing = screen.playing
         let sample = screen.subtitles()
@@ -314,6 +314,10 @@ final class Screening {
     }
 
     func skip(_ seconds: Int64) {
+        if phase == .seeking {
+            target = min(max(0,length-FilmTime.unit),max(0,target+seconds*FilmTime.unit))
+            return
+        }
         guard phase == .playing else { return }
         preview(at:position+seconds*FilmTime.unit)
         commit()
@@ -327,9 +331,14 @@ final class Screening {
         settled = false
         scene = []
         action?.cancel()
-        action = Task { [weak self,target] in
+        action = Task { [weak self] in
             do {
-                try await screen.seek(target)
+                var aim:Int64 = -1
+                while let next = self?.target, aim != next {
+                    try Task.checkCancellation()
+                    aim = next
+                    try await screen.seek(aim)
+                }
                 guard let self,!Task.isCancelled,!closed, screen === projection else { return }
                 phase = .playing
                 settled = true

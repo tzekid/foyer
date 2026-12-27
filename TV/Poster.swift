@@ -90,6 +90,26 @@ final class PosterCell: UICollectionViewCell {
     }
 }
 
+extension Plane {
+    /// Spend the available height on the synopsis, leaving space for the actual
+    /// credit line. A film without credits can use the whole column.
+    func synopsis(_ plot:String?, credits:String, y:CGFloat, note:String? = nil) {
+        let extra = [credits,note ?? ""].filter { !$0.isEmpty }.joined(separator:"\n")
+        let footer = extra.isEmpty ? nil : fitted(extra,0,0,718,29,lines:3,color:Ink.muted)
+        let available = 1016-y-(footer.map { $0.frame.height+21 } ?? 0)
+        var next = y
+        if let plot, !plot.isEmpty, available >= 39 {
+            let story = fitted(plot,0,y,718,32,lines:0)
+            if story.frame.height > available {
+                story.numberOfLines = max(1,Int(available / story.font.lineHeight))
+                story.frame.size.height = min(available,ceil(story.sizeThatFits(CGSize(width:718,height:available)).height))
+            }
+            next = story.frame.maxY+21
+        }
+        footer?.frame.origin.y = next
+    }
+}
+
 final class PosterInfo: Plane {
     private let gallery: Gallery
     private let card = Plane()
@@ -120,7 +140,7 @@ final class PosterInfo: Plane {
         rule.backgroundColor = UIColor(white: 1, alpha: 0.42)
     }
 
-    func stop() { task?.cancel() }
+    func stop() { task?.cancel(); currentID = nil }
 
     func display(_ title: Title, fresh: Bool = false) {
         guard title.id != currentID || fresh else { return }
@@ -167,16 +187,10 @@ final class PosterInfo: Plane {
         else if item.remaining > 0 { secondary += "\nEnds " + FilmTime.ends(item.remaining) }
         let facts = content.fitted(secondary, 0, title.frame.maxY+16, width, 30, lines: 3, weight: .medium)
         if portrait { content.frame.origin.y = 596 - min(464, facts.frame.maxY) }
-        var y = content.frame.origin.y + facts.frame.maxY + 36
-        if !item.descriptionLine.isEmpty {
-            let story = details.fitted(item.descriptionLine, 0, y, 718, 32, lines: 5)
-            y = story.frame.maxY + 25
-        }
+        let y = content.frame.origin.y + facts.frame.maxY + 36
         let names = item.cast.prefix(3).map(\.Name).joined(separator: ", ")
         var by = item.director.map { "Directed by \($0). " } ?? ""
         if !names.isEmpty { by += "With \(names)." }
-        if !by.isEmpty && y < 941 {
-            details.fitted(by, 0, y, 702, 29, lines: y > 912 ? 2 : 3, color: Ink.muted)
-        }
+        details.synopsis(item.descriptionLine,credits:by,y:y)
     }
 }

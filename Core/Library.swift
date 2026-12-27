@@ -101,12 +101,21 @@ struct Chapter: Decodable, Sendable {
     let StartPositionTicks: Int64?
 }
 
+/// Parse once while decoding the server page, away from the UI thread.
+struct AddedDate: Decodable, Sendable {
+    let value: Date
+    init(from decoder: Decoder) throws {
+        let stamp = try? decoder.singleValueContainer().decode(String.self)
+        value = ServerClock.date(stamp) ?? .distantPast
+    }
+}
+
 struct Title: Decodable, Identifiable, Sendable {
     let Id: String
     let Name: String
     let `Type`: String
     let SortName: String?
-    let DateCreated: String?
+    let DateCreated: AddedDate?
     let IsPlaceHolder: Bool?
     let Overview: String?
     let ProductionYear: Int?
@@ -130,6 +139,7 @@ struct Title: Decodable, Identifiable, Sendable {
     let People: [Credit]?
     let MediaSources: [Media]?
     let MediaStreams: [Track]?
+    let Trickplay: PreviewIndex?
     let Chapters: [Chapter]?
     let ChildCount: Int?
     let RecursiveItemCount: Int?
@@ -157,6 +167,13 @@ struct Title: Decodable, Identifiable, Sendable {
     var remaining: Int64 { max(0, duration - start) }
     var fraction: Double { duration > 0 ? min(1, Double(start) / Double(duration)) : 0 }
     var primary: Artwork? { Artwork(id, "Primary", ImageTags?["Primary"]) }
+    // Prefer a still from the episode. Never borrow another episode’s frame.
+    var episodeBackground: Artwork? {
+        Artwork(id,"Thumb",ImageTags?["Thumb"])
+            ?? Artwork(id,"Backdrop",BackdropImageTags?.first)
+            ?? Artwork(ParentBackdropItemId,"Backdrop",ParentBackdropImageTags?.first)
+            ?? Artwork(SeriesId,"Primary",SeriesPrimaryImageTag)
+    }
     var landscape: Artwork? {
         Artwork(id, "Backdrop", BackdropImageTags?.first)
             ?? (episode ? primary : nil)
@@ -228,11 +245,17 @@ struct Library: Sendable {
     let account: Account
     let connection: Transport
     private let publicInfo: Transport
+    #if FOYER_HOUSEHOLD
+    let household: House.Service
+    #endif
 
     init(account: Account, connection: Transport) {
         self.account = account
         self.connection = connection
         publicInfo = Transport(server:account.server)
+        #if FOYER_HOUSEHOLD
+        household = House.Service(connection)
+        #endif
     }
 
     var userID: String { account.viewer.Id }

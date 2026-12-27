@@ -14,6 +14,7 @@ final class Transport: Sendable {
     let server: Server
     let device: String
     private let session: URLSession
+    private let pictures: URLSession
     private let token: String?
 
     init(server: Server, device: String = UUID().uuidString, token: String? = nil) {
@@ -29,6 +30,9 @@ final class Transport: Sendable {
         options.timeoutIntervalForResource = 36
         options.requestCachePolicy = .reloadIgnoringLocalCacheData
         session = URLSession(configuration: options, delegate: Boundary(), delegateQueue: nil)
+        // A wall of posters must leave room for Play, detail and progress calls.
+        options.httpMaximumConnectionsPerHost = 4
+        pictures = URLSession(configuration:options, delegate:Boundary(), delegateQueue:nil)
     }
 
     // URLSession traps if asked for another task after invalidation. Close admission
@@ -36,7 +40,7 @@ final class Transport: Sendable {
     private typealias Transfer = Task<(Data,URLResponse),Error>
     private let requests = Mutex<[UUID:Transfer]?>([:])
 
-    deinit { session.invalidateAndCancel() }
+    deinit { session.invalidateAndCancel(); pictures.invalidateAndCancel() }
 
     func close() {
         let pending = requests.withLock { active in
@@ -46,13 +50,14 @@ final class Transport: Sendable {
         pending?.values.forEach { $0.cancel() }
     }
 
-    private func transfer(_ request: URLRequest) async throws -> (Data,URLResponse) {
+    private func transfer(_ request: URLRequest, artwork:Bool = false) async throws -> (Data,URLResponse) {
         let id = UUID()
         let transfer: Transfer = try requests.withLock { active in
             guard active != nil else { throw CancellationError() }
-            let work = Transfer { [session] in
+            let line = artwork ? pictures : session
+            let work = Transfer { [line] in
                 try Task.checkCancellation()
-                return try await session.data(for:request)
+                return try await line.data(for:request)
             }
             active?[id] = work
             return work
@@ -96,10 +101,12 @@ final class Transport: Sendable {
     #endif
 
     private func send(_ path: String, query: [String:String] = [:],
-                      method: String = "GET", data: Data? = nil, accept: String = "application/json") async throws -> Data {
+                      method: String = "GET", data: Data? = nil, accept: String = "application/json", artwork:Bool = false) async throws -> Data {
         var r = try request(path, query: query)
         if path.hasPrefix("Sessions/Playing") || path.hasPrefix("UserItems/") || path == "Users/Me" || path == "System/Info/Public" {
             r.timeoutInterval = 5
+        } else if path.contains("/Trickplay/") {
+            r.timeoutInterval = 2
         }
         r.httpMethod = method
         r.httpBody = data
@@ -107,7 +114,7 @@ final class Transport: Sendable {
         if data != nil { r.setValue("application/json", forHTTPHeaderField: "Content-Type") }
         do {
             try Task.checkCancellation()
-            let (body, response) = try await transfer(r)
+            let (body, response) = try await transfer(r,artwork:artwork)
             try Task.checkCancellation()
             guard let http = response as? HTTPURLResponse else { throw Failure.invalid }
             switch http.statusCode {
@@ -145,8 +152,8 @@ final class Transport: Sendable {
         return bytes
     }
 
-    func image(_ path: String, _ query: [String:String]) async throws -> Data {
-        try await send(path, query: query, accept: "image/jpeg,image/png,image/*")
+    func image(_ path: String, _ query: [String:String], duringPlayback:Bool = false) async throws -> Data {
+        try await send(path, query: query, accept: "image/jpeg,image/png,image/*", artwork:!duringPlayback)
     }
 
     private func decode<T: Decodable>(_ data: Data) throws -> T {
@@ -158,9 +165,12 @@ final class Transport: Sendable {
 #if FOYER_HOUSEHOLD
 extension Transport {
     func household<T: Decodable & Sendable>(_ endpoint: House.Route,
-                                            _ query: [String:String] = [:], data: Data? = nil) async throws -> T {
+                                            _ query: [String:String] = [:], data: Data? = nil,
+                                            item:String? = nil) async throws -> T {
         guard server.hasHousehold, let token else { throw HouseIssue.denied }
-        var request = try request("filelist/api/" + endpoint.rawValue,query:query)
+        guard (item != nil) == (endpoint == .context) else { throw HouseIssue.changed }
+        let suffix = try item.map { "/" + (try $0.validID()) } ?? ""
+        var request = try request("filelist/api/" + endpoint.rawValue + suffix,query:query)
         request.setValue("FoyerTV " + (try token.validID()),forHTTPHeaderField:"Authorization")
         request.setValue("application/json",forHTTPHeaderField:"Accept")
         request.timeoutInterval = endpoint.changesFiles ? 30 : 14
@@ -182,7 +192,8 @@ extension Transport {
             case 401,403: throw HouseIssue.denied
             case 404,409,410,400:
                 if endpoint == .source && http.statusCode == 404 { throw HouseIssue.notManaged }
-                if endpoint.removal { throw HouseIssue.stale }
+                if endpoint.removal || [.pin,.archivePreview,.move,.restore].contains(endpoint) { throw HouseIssue.stale }
+                if endpoint == .context { throw HouseIssue.notManaged }
                 if endpoint == .details || endpoint == .contents || endpoint == .download { throw HouseIssue.changed }
                 throw HouseIssue.unavailable
             default: throw failure
@@ -212,7 +223,7 @@ extension Transport {
         var r = URLRequest(url:url,timeoutInterval:10)
         r.httpShouldHandleCookies = false
         r.setValue("image/*",forHTTPHeaderField:"Accept")
-        let (body,response) = try await transfer(r)
+        let (body,response) = try await transfer(r,artwork:true)
         guard (response as? HTTPURLResponse)?.statusCode == 200,
               response.mimeType?.hasPrefix("image/") == true, body.count <= 8 * 1024 * 1024 else {
             throw HouseIssue.unavailable

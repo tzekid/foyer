@@ -15,6 +15,7 @@ final class Projection {
     }
 
     private let engine: AetherEngine
+    private let stills: VideoStills?
     private var extractor: FrameExtractor?
     private var protected: [String] = []
     private var released = false
@@ -91,6 +92,7 @@ final class Projection {
         self.preferences = preferences
         tracks = Tracks(source, externalBase:AetherEngine.externalSubtitleTrackIDBase)
         self.source = source
+        stills = VideoStills(source.title,source:source.edition.source,connection:source.connection)
         length = source.edition.duration
         // A stock player would bind its HLS server to the LAN. Tools/prepare
         // provides the only listener we accept, including in simulator builds.
@@ -127,6 +129,12 @@ final class Projection {
         } else if !preferences.captions.isEmpty { settings.preferredSubtitleLanguages = [preferences.captions] }
         let audio = preferences.audio.isEmpty ?
             tracks.decoderIndex(source.media.DefaultAudioStreamIndex,kind:"Audio").flatMap(Int32.init(exactly:)) : nil
+        settings.generatesBackgroundScrubPreviews = false
+        settings.vodStartsPromptly = true
+        settings.boundsResumedHeadFetch = true
+        if source.media.Container?.lowercased() == "mkv" {
+            settings.sourceTailPrefetchBytes = 512 * 1024
+        }
         settings.nativeRemoteHLS = false
         settings.displayCriteriaOwner = .engine
         settings.declaredDurationSeconds = source.length
@@ -151,7 +159,9 @@ final class Projection {
         return min(length, Int64(min(seconds, 31_536_000) * Double(FilmTime.unit)))
     }
     var picturePosition: Int64? {
-        let seconds = engine.sourceTime
+        // Cue timestamps use source PTS. Scene credits instead start at
+        // zero, even when a transport stream begins hours into a recording.
+        let seconds = engine.videoRoute == .software ? engine.currentTime : engine.sourceTime
         guard engine.sourceTimeFollowsPicture, !engine.isSeeking, seconds.isFinite, seconds >= 0,
               seconds <= source.length, seconds < 31_536_000 else { return nil }
         return Int64(seconds * Double(FilmTime.unit))
@@ -168,6 +178,21 @@ final class Projection {
     func rendered() async -> Bool { await engine.hasRenderedVideoFrame() }
     func play() { if !released { engine.play() } }
     func pause() { if !released { engine.pause() } }
+    private var lastTicks:Int64 = -1
+    private var lastMove = ContinuousClock.now
+
+    // A disconnected server often leaves a minute of playable video.
+    // Wait for the presentation clock to stop before covering the picture.
+    func stopped() -> String? {
+        let now = ticks
+        guard playing, !activeSeek, now == lastTicks else {
+            lastTicks = now
+            lastMove = .now
+            return nil
+        }
+        return .now-lastMove > .seconds(1) ? waiting ?? "Waiting for video…" : nil
+    }
+
     var waiting: String? {
         switch engine.playbackPhase {
         case .rebuffering: "Buffering…"
@@ -211,18 +236,25 @@ final class Projection {
         throw CancellationError()
     }
 
-    func frame(near time: Int64) async -> CGImage? {
+    func frame(near time: Int64, localOnly: Bool = false) async -> CGImage? {
         guard !released, !Task.isCancelled else { return nil }
         let seconds = Double(max(0, min(time, length))) / Double(FilmTime.unit)
-        if extractor == nil { extractor = engine.makeFrameExtractor() }
-        guard let extractor else { return nil }
-        for _ in 0..<4 {
-            switch await extractor.thumbnailOutcome(at: seconds, maxWidth: 512) {
-            case .image(let frame): return released || Task.isCancelled ? nil : frame
-            case .yielded: try? await Task.sleep(for: .milliseconds(200))
-            default: return nil
-            }
-            guard !released, !Task.isCancelled else { return nil }
+        if !localOnly, let image = await stills?.image(at:time) {
+            return released || Task.isCancelled ? nil : image
+        }
+        guard !released, !Task.isCancelled else { return nil }
+        // While paused for a user seek, prefer a frame already in memory.
+        // Fall back to an independent reader only for an explicit scrub.
+        if let frame = await engine.scrubPreviewFrame(atSeconds:seconds,refined:false,maxWidth:512,isCancelled:{ Task.isCancelled }),
+           abs(frame.actualSeconds - seconds) <= 2 {
+            return released || Task.isCancelled ? nil : frame.image
+        }
+        guard !released, !Task.isCancelled, !localOnly else { return nil }
+        if extractor == nil {
+            extractor = FrameExtractor(url:source.url,httpHeaders:["Authorization":source.authorization])
+        }
+        if let extractor, case .image(let frame) = await extractor.thumbnailOutcome(at:seconds,maxWidth:512) {
+            return released || Task.isCancelled ? nil : frame
         }
         return nil
     }

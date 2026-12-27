@@ -43,8 +43,9 @@ struct Selection: Sendable, Equatable {
         switch order {
         case .title: return eligible
         case .added:
-            return eligible.map { (item:$0,created:ServerClock.date($0.DateCreated) ?? .distantPast) }
-                .sorted { $0.created > $1.created }.map(\.item)
+            return eligible.indices.sorted {
+                (eligible[$0].DateCreated?.value ?? .distantPast) > (eligible[$1].DateCreated?.value ?? .distantPast)
+            }.map { eligible[$0] }
         case .newest: return eligible.sorted { ($0.ProductionYear ?? 0) > ($1.ProductionYear ?? 0) }
         case .oldest: return eligible.sorted { ($0.ProductionYear ?? Int.max) < ($1.ProductionYear ?? Int.max) }
         case .shortest:
@@ -68,17 +69,6 @@ extension Library {
         ])
     }
 
-    func search(_ phrase: String) async throws -> [Title] {
-        let cleaned = phrase.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !cleaned.isEmpty else { return [] }
-        var query = ["userId":userID, "recursive":"true", "fields":"Overview,Genres,People",
-                     "includeItemTypes":"Movie,Series,Episode", "limit":"65", "collapseBoxSetItems":"false"]
-        if let year = Int(cleaned), (1870...2200).contains(year) { query["years"] = String(year) }
-        else { query["searchTerm"] = cleaned }
-        let result: Shelf = try await connection.get("Items", query)
-        return result.Items
-    }
-
     func credits(_ person: String, excluding id: String? = nil) async throws -> [Title] {
         let result: Shelf = try await connection.get("Items", [
             "userId":userID, "recursive":"true", "fields":"Genres,Overview",
@@ -89,77 +79,75 @@ extension Library {
     }
 }
 
-extension Library {
-    func people(_ phrase: String = "") async throws -> [Title] {
-        var query = ["userId":userID, "includeItemTypes":"Movie,Episode,Series", "sortBy":"SortName",
-                     "recursive":"true", "limit":phrase.isEmpty ? "45" : "15"]
-        if !phrase.isEmpty { query["searchTerm"] = phrase }
-        let result: Shelf = try await connection.get("Persons", query)
-        return result.Items.filter { $0.Type == "Person" }
-    }
+enum LibrarySearch: String, CaseIterable, Sendable {
+    case titles = "Library", actors = "Actors", directors = "Directors", people = "All people"
 
+    struct Page: Sendable {
+        let items: [Title]
+        let total: Int?
+        let next: Int?
+    }
+}
+
+extension Library {
     func genres() async throws -> [String] {
         let result: Shelf = try await connection.get("Genres", ["userId":userID,
             "includeItemTypes":"Movie,Series", "recursive":"true", "sortBy":"SortName", "limit":"150"])
         return result.Items.map(\.Name)
     }
 
-    func titles(in genre: String,year:String? = nil) async throws -> [Title] {
-        var query = ["userId":userID, "genres":genre,
-            "includeItemTypes":"Movie,Series", "recursive":"true", "fields":"Genres,Overview",
-            "sortBy":"ProductionYear", "sortOrder":"Descending", "limit":"65"]
-        if let year { query["years"] = year }
-        let result: Shelf = try await connection.get("Items",query)
-        return result.Items
-    }
-
-    func find(_ text: String, genres: [String]) async throws -> [Title] {
+    /// The cursor is the number of records consumed from Jellyfin, before deduplication.
+    /// Search for a numeric title as well as a year, e.g. 1917.
+    func lookup(_ text: String, in section: LibrarySearch, genres: [String], from offset: Int) async throws -> LibrarySearch.Page {
         let phrase = text.split(whereSeparator:\.isWhitespace).joined(separator:" ")
-        if phrase.isEmpty {
-            let people = try await people()
-            return people.filter { $0.primary != nil } + people.filter { $0.primary == nil }
-        }
-        let words = phrase.split(separator:" ").map(String.init)
-        let candidate = words.first { $0.count == 4 && (1870...2200).contains(Int($0) ?? 0) }
-        let rest = words.filter { $0 != candidate }.joined(separator:" ")
-        let genre = genres.first(where:{ $0.localizedCaseInsensitiveCompare(rest) == .orderedSame })
-        async let named = search(phrase)
-        async let cast = people(phrase)
-        async let extra: [Title] = {
-            if let genre { return try await self.titles(in:genre,year:candidate) }
-            if let year = candidate {
-                if rest.isEmpty { return try await self.named(phrase) }
-                return try await self.named(rest,year:year)
+        let limit = 48
+        var query = ["userId":userID, "recursive":"true", "includeItemTypes":"Movie,Series,Episode",
+                     "startIndex":String(offset), "limit":String(limit), "enableTotalRecordCount":"true"]
+        var literal: [String:String]?
+        if section == .titles {
+            query["fields"] = "Overview,Genres"
+            query["collapseBoxSetItems"] = "false"
+            let words = phrase.split(separator:" ").map(String.init)
+            let year = words.first { $0.count == 4 && (1870...2200).contains(Int($0) ?? 0) }
+            let rest = words.filter { $0 != year }.joined(separator:" ")
+            let genre = genres.first { $0.localizedCaseInsensitiveCompare(rest) == .orderedSame }
+            if offset == 0, year != nil || genre != nil {
+                literal = query
+                literal?["searchTerm"] = phrase
             }
-            return []
-        }()
-        var movies: [Title] = []
-        var people: [Title] = []
-        var related: [Title] = []
-        var failures: [Error] = []
-        do { movies = try await named } catch { failures.append(error) }
-        do { people = try await cast } catch { failures.append(error) }
-        do { related = try await extra } catch { failures.append(error) }
-        try Task.checkCancellation()
-        if failures.contains(where:{ $0 as? Failure == .expired }) { throw Failure.expired }
-        if movies.isEmpty && people.isEmpty && related.isEmpty,let error = failures.first { throw error }
+            if phrase.isEmpty || genre != nil {
+                query["includeItemTypes"] = "Movie,Series"
+                query["sortBy"] = phrase.isEmpty ? "DateCreated" : "ProductionYear"
+                query["sortOrder"] = "Descending"
+                query["genres"] = genre
+            } else if !rest.isEmpty { query["searchTerm"] = rest }
+            query["years"] = year
+        } else {
+            query["sortBy"] = "SortName"
+            if !phrase.isEmpty { query["searchTerm"] = phrase }
+            if section == .actors { query["personTypes"] = "Actor" }
+            if section == .directors { query["personTypes"] = "Director" }
+        }
+
+        async let names = titleMatches(literal)
+        let page: Shelf = try await connection.get(section == .titles ? "Items" : "Persons", query)
+        let extra = try await names
         var seen = Set<String>()
-        let exact = people.filter { $0.Name.localizedCaseInsensitiveCompare(phrase) == .orderedSame }
-        let literal = (movies+related).filter { $0.Name.localizedCaseInsensitiveCompare(phrase) == .orderedSame }
-        var combined = exact + literal
-        combined += Array(movies.prefix(6))
-        combined += people
-        combined += related
-        combined += movies
-        return combined.filter { seen.insert($0.id).inserted }
+        let combined = (extra + page.Items).filter { seen.insert($0.id).inserted }
+        let end = offset + page.Items.count
+        let more = !page.Items.isEmpty && (page.TotalRecordCount.map { end < $0 } ?? (page.Items.count == limit))
+        return .init(items:combined, total:page.TotalRecordCount, next:more ? end : nil)
     }
 
-    private func named(_ term:String,year:String? = nil) async throws -> [Title] {
-        var query = ["userId":userID, "recursive":"true", "fields":"Overview,Genres,People",
-                     "includeItemTypes":"Movie,Series,Episode", "limit":"65", "collapseBoxSetItems":"false",
-                     "searchTerm":term]
-        if let year { query["years"] = year }
-        let matches: Shelf = try await connection.get("Items",query)
-        return matches.Items
+    private func titleMatches(_ query: [String:String]?) async throws -> [Title] {
+        guard let query else { return [] }
+        do {
+            let page: Shelf = try await connection.get("Items",query)
+            return page.Items
+        } catch {
+            if error as? Failure == .expired { throw error }
+            try Task.checkCancellation()
+            return []
+        }
     }
 }

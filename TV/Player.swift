@@ -19,6 +19,7 @@ final class Player: Screen, UIGestureRecognizerDelegate {
     private var sceneLoad: Task<Void,Never>?
     private var skips: [Skip] = []
     private weak var skipHint: UILabel?
+    private weak var stall: UILabel?
     private var choiceOrigin: String?
     private var strip: Filmstrip?
     private var bar: TransportBar?
@@ -350,6 +351,8 @@ final class Player: Screen, UIGestureRecognizerDelegate {
             leave()
             return
         }
+        let watching = settled && (mode == .watching || mode == .controls)
+        showWait(watching ? engine.stopped() : nil)
         if settled && !engine.activeSeek && mode != .preview {
             actual = engine.ticks
             if mode == .controls { bar?.display(actual) }
@@ -359,6 +362,23 @@ final class Player: Screen, UIGestureRecognizerDelegate {
             }
         }
         if engine.playing, settled, ContinuousClock.now - lastSave >= .seconds(10) { publish() }
+    }
+
+    private func showWait(_ message:String?) {
+        guard let message else { stall?.removeFromSuperview(); return }
+        if stall == nil {
+            let label = overlay.line("",660,498,600,84,36,weight:.semibold)
+            label.backgroundColor = UIColor(white:0.03,alpha:0.79)
+            label.textAlignment = .center
+            label.round(42)
+            label.clipsToBounds = true
+            label.accessibilityIdentifier = "Playback waiting"
+            stall = label
+        }
+        if stall?.text != message {
+            stall?.text = message
+            UIAccessibility.post(notification:.announcement,argument:message)
+        }
     }
 
     private var currentSkip: Skip? {

@@ -38,6 +38,10 @@ The application builds authenticated media requests from the server you chose. [
 
 [Watch](../TV/Home.swift) draws the first usable row while recommendations load. If the viewer has moved down, later results can add rows below, without inserting a card in front of the remote. [Gallery](../Playback/Gallery.swift) combines simultaneous image requests and decodes at the requested size away from the screen update. The Mac and phone [catalog](../Screens/Shelves.swift) indexes entries for local filtering. A changed favorite or played item invalidates its entry instead of making both catalogs download every page again.
 
+[Search](../TV/Find.swift) keeps the field, list and preview in place. Titles and people use separate, paged Jellyfin requests. Changing the query cancels the previous search. A failed next page leaves earlier results available. The [TV list](../TV/SearchList.swift) reuses cells as the remote moves through the results.
+
+When Jellyfin has [trickplay images](../Core/PreviewIndex.swift), the [preview reader](../Playback/VideoStills.swift) fetches a sheet for the current video and crops the frame at the chosen time. If there is no usable sheet, the player can still extract frames from the video. A preview never changes the saved position.
+
 ### Remote playback
 
 The [TV listener](../TV/RemoteListener.swift) uses Jellyfin’s existing session connection. **Playback only** permits pause, seek, resume and stop after the TV reports a video. **Start and control** also advertises video playback while Watch is in the foreground. The TV refuses a request if the viewer, selected cut or current screen fails the [start check](../Proof/Decisions.lean). It checks again after resolving the item. Jellyfin can append later episodes to a single request. Foyer uses just the first ID and leaves the next choice to the TV.

@@ -6,12 +6,21 @@ The standard build uses Jellyfin alone. The extra Downloads screen needs a separ
 
 On Apple TV, open **Downloads**. On iPhone, use the down arrow at the top of **Watch**. On Mac, use the down arrow beside Settings.
 
-- **Find a title.** Open **Search FileList** to browse recent titles or look up a film, show or IMDb ID. You can also start in the regular Search screen and choose **Search FileList** to reuse the words you typed. Searching your own library doesn’t send that search to FileList.
-- **Check the version.** If the server has a matching library copy, try **Open in library** first. For shows with several seasons, choose the season. Check the version, size, source count and space left. The final **Download** action adds it to the server for everyone. Foyer won’t automatically move or remove other titles to make room.
-- **Come back to it.** Reopen Downloads to see progress. Once Jellyfin has imported the title, open it in the library. You can leave the screen or close the app while the server works. This doesn’t save a copy on your phone.
-- **Cancel or remove.** If your account allows it, select an unfinished download to review cancellation, or open **Storage** and select a removable title. Read which files will be affected. Choosing **Keep** or going back leaves them alone. A deletion can affect everyone on the server. A changed or expired preview requires a fresh review.
+### Find a film or show
 
-If the connection drops during the last step, check Downloads or Storage before trying again. The server may have received the request. A missing Storage control can mean the viewer doesn’t have permission.
+Choose **FileList** in Search. It keeps the words you typed. Foyer sends those words to the service only when you use FileList. On Apple TV, move through the results to see the artwork, story and rating the service can provide. Select a title to see its versions. If it’s already in your library, you can open it there.
+
+For a show with several seasons, choose a season first. Compare the picture quality, size, source count and space left. **Download** starts a request for the server. Foyer won’t move or remove other titles to make room. You can close the app while the server works. Reopen Downloads to check progress or review a cancellation. A linked file needs to finish downloading before you can play it.
+
+### Make room
+
+Open **Storage** to see how much space is free. The size of a series already includes its seasons. Open the series to choose a single season or the whole show. For a finished download, you can go straight to **Manage on server**. On Apple TV you can also open the film or series from Downloads and choose **Manage**.
+
+- **Pin on server** keeps a title out of automatic archiving. Unpin it before moving or removing it.
+- **Archive** moves a copy to a configured destination. After verification, the server can free the space. Open **Archive** in Storage and choose a title to restore it. A backup can exist while the title is still on the server.
+- **Remove from server** deletes the selected files for everyone. Check the title, year, scope and backup information before you confirm. **Keep** or Back leaves the files alone.
+
+If the connection drops during confirmation, check Downloads or Storage before trying again. The server may have received the request. Some controls depend on the viewer’s permissions and the archive providers on the server.
 
 ## Building the optional client
 
@@ -39,6 +48,6 @@ For people who already run the compatible service. Use it only with a server and
 
 The service is separate from this project. The client uses the [requests and confirmation rules](../Core/HouseService.swift) and [response formats](../Core/Household.swift). The TV, iPhone and Mac use the same contract. The service handles source accounts and storage. No FileList credentials belong in the app.
 
-On title focus on TV or when you open details on Mac and iPhone, Foyer can load a poster from `image.tmdb.org` or `m.media-amazon.com`. This contacts the image host directly. It gets an image request without your Jellyfin credential. No other website is needed to open a library title.
+When you browse FileList or open details, Foyer can load a poster from `image.tmdb.org` or `m.media-amazon.com`. This contacts the image host directly. It gets an image request without your Jellyfin credential. No other website is needed to open a library title.
 
-These controls cover completed imports, server requests, cancellation and removal. Playback during an unfinished download, cloud moves and archiving still require other tools.
+For HTTP library sources the service needs to distinguish an unmanaged link from an unfinished transfer at `tv/source`. Management uses the library item’s storage identity at `archive/context`. A title or a filename alone cannot identify the files to remove. The [archive actions](../Core/Archive.swift) also need the service’s provider and restore information.

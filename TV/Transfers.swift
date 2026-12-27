@@ -29,62 +29,22 @@ final class HouseList: UIScrollView {
     }
 }
 
-@MainActor
-final class HouseArt: Plane {
-    private var request: Task<Void,Never>?
-    private weak var cover: UIImageView?
-
-    func display(_ film:House.Film, in gallery:Gallery) {
-        request?.cancel()
-        subviews.forEach { $0.removeFromSuperview() }
-        let name = fitted(film.title,0,0,bounds.width,60,weight:.bold,title:true)
-        var y = name.frame.maxY + 10
-        let details = fitted(film.facts,0,y,bounds.width,30,lines:2,color:Ink.muted)
-        y = details.frame.maxY + 28
-        let image = place(UIImageView(),0,y,283,425)
-        image.contentMode = .scaleAspectFill
-        image.clipsToBounds = true
-        image.round(16)
-        cover = image
-        let hasImage = film.poster != nil
-        let left:CGFloat = hasImage ? 315 : 0
-        let width = bounds.width - left
-        var position = y
-        if let source = film.poster {
-            image.backgroundColor = Ink.cool.withAlphaComponent(0.13)
-            request = Task { [weak self,weak image] in
-                let poster = await gallery.poster(source)
-                guard !Task.isCancelled, let self, let image, image === cover else { return }
-                if let poster { image.image = UIImage(cgImage:poster) }
-                else {
-                    var copy = film
-                    copy.poster = nil
-                    display(copy,in:gallery)
-                }
-            }
-        }
-        func add(_ text:String?, size:CGFloat = 29, lines:Int = 2, color:UIColor = Ink.muted) {
-            guard let text, !text.isEmpty, position < bounds.height-size else { return }
-            let count = min(lines,max(1,Int((bounds.height-position)/(size * 1.25))))
-            let caption = fitted(text, left, position, width, size, lines:count, color:color)
-            position = caption.frame.maxY + 19
-        }
-        add(film.scores, size:29,lines:2,color:Ink.cool)
-        add(film.overview,size:32,lines:hasImage ? 7 : 10,color:Ink.chalk)
-        if let directors = film.directors, !directors.isEmpty { add("Directed by " + directors) }
-        if let cast = film.cast, !cast.isEmpty { add("With " + cast, lines:3) }
-    }
-}
-
 extension Screen {
-    func openLibraryItem(_ id:String, library:Library, gallery:Gallery) {
+    func openLibraryItem(_ id:String, library:Library, gallery:Gallery, manage:((Screen, String) -> Void)? = nil) {
         job?.cancel()
         job = Task { [weak self] in
             do {
                 let item = try await library.title(id)
                 guard let self, !Task.isCancelled, viewIfLoaded?.window != nil else { return }
-                if item.series { show(Episodes(item,library:library,gallery:gallery)) }
-                else { show(Feature(item,library:library,gallery:gallery)) }
+                if item.series {
+                    let page = Episodes(item,library:library,gallery:gallery)
+                    page.manage = manage
+                    show(page)
+                } else {
+                    let page = Feature(item,library:library,gallery:gallery)
+                    if !item.episode { page.manage = manage }
+                    show(page)
+                }
             } catch {
                 if !Task.isCancelled { self?.alert(error) }
             }
@@ -95,13 +55,18 @@ extension Screen {
 /// A permanent row above the list lets the remote leave an empty or failed
 /// queue. Network updates never take focus from it or remove a focused row.
 final class Transfers: LibraryPage {
-    private lazy var service = House.Service(library)
+    private var service: House.Service { library.household }
     private let list = HouseList()
     private let storage = Command("Storage","Storage",.pill)
     private let find = Command("Search FileList","Search FileList",.pill)
     private let reload = Command("Refresh","Refresh downloads",.pill)
     private let info = Plane()
+    private let scene = Picture()
+    private var reading: Task<Void,Never>?
+    private var details: Title?
     private let note = UILabel()
+    private let manage = Command("Manage on server","Manage download",.pill,size:30)
+    private lazy var bridge = stage.bridge(1065,433,38,558)
     private var queue: House.Queue?
     private var activeRow: House.Job?
     private var loading = false
@@ -109,7 +74,7 @@ final class Transfers: LibraryPage {
     private var autoUpdate: Task<Void,Never>?
 
     override var first: UIView? { find }
-    override var pageBack: Bool { list.keys.contains(where:\.isFocused) }
+    override var pageBack: Bool { manage.isFocused || list.keys.contains(where:\.isFocused) }
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -123,12 +88,7 @@ final class Transfers: LibraryPage {
         stage.place(reload,storage.frame.maxX+24,315,reload.idealWidth,76)
         storage.isHidden = true
         reload.activate = { [weak self] in self?.refresh() }
-        find.activate = { [weak self] in
-            guard let self else { return }
-            let search = FileSearch(library,gallery:gallery,query:"")
-            search.changed = { [weak self] in self?.refresh() }
-            show(search)
-        }
+        find.activate = { [weak self] in self?.shell?.browseCatalog() }
         storage.activate = { [weak self] in
             guard let self else { return }
             let space = StoragePage(service:service)
@@ -136,7 +96,15 @@ final class Transfers: LibraryPage {
             show(space)
         }
         stage.place(list,68,431,993,560)
-        stage.place(info,1110,424,722,564)
+        stage.place(scene,1110,151,717,323)
+        scene.round(18)
+        stage.place(info,1110,487,722,340)
+        stage.place(manage,1110,833,manage.idealWidth,74)
+        manage.isHidden = true
+        manage.activate = { [weak self] in
+            guard let self, let id = activeRow?.available?.id else { return }
+            manageTitle(id,from:self)
+        }
         preferred = find
         refresh()
     }
@@ -158,9 +126,24 @@ final class Transfers: LibraryPage {
         super.viewDidDisappear(animated)
         autoUpdate?.cancel()
     }
-    override func back() -> Bool { focus(find); return true }
+    override func didUpdateFocus(in context:UIFocusUpdateContext,with coordinator:UIFocusAnimationCoordinator) {
+        super.didUpdateFocus(in:context,with:coordinator)
+        if manage.isFocused {
+            let index = queue?.jobs.firstIndex(where:{ $0.id == activeRow?.id })
+            bridge.preferredFocusEnvironments = index.map { [list.keys[$0]] } ?? []
+        } else {
+            bridge.preferredFocusEnvironments = !manage.isHidden && list.keys.contains(where:\.isFocused) ? [manage] : []
+        }
+    }
 
-    private func refresh(quiet:Bool = false) {
+    override func back() -> Bool {
+        if manage.isFocused,let index = queue?.jobs.firstIndex(where:{ $0.id == activeRow?.id }) {
+            focus(list.keys[index])
+        } else { focus(find) }
+        return true
+    }
+
+    func refresh(quiet:Bool = false) {
         guard !loading else { return }
         loading = true
         if !quiet { note.text = "Checking the server…" }
@@ -179,6 +162,7 @@ final class Transfers: LibraryPage {
     }
 
     private func draw(_ update:House.Queue) {
+        let wasManaging = manage.isFocused || manage === shell?.preferred
         queue = update
         note.text = update.capacity
         if !update.can_manage_storage && storage.isFocused { focus(reload) }
@@ -186,24 +170,30 @@ final class Transfers: LibraryPage {
         reload.frame.origin.x = (storage.isHidden ? find : storage).frame.maxX+24
         // A review can finish while this page is covered. The old row is
         // still the bar's return target, even though it no longer has focus.
-        let focused = list.keys.firstIndex { $0.isFocused || $0 === shell?.preferred }
+        let focused = wasManaging ? 0 : list.keys.firstIndex { $0.isFocused || $0 === shell?.preferred }
         let previous = activeRow?.id
         list.reset()
+        manage.isHidden = true
         info.subviews.forEach { $0.removeFromSuperview() }
         for item in update.jobs {
             list.row(item.name,"Download \(list.keys.count)",item.status,enter:{ [weak self] in
                 self?.describe(item)
             }) { [weak self] in self?.choose(item) }
         }
-        if let top = update.jobs.first { describe(top) }
+        let row = focused.flatMap { index in
+            update.jobs.firstIndex(where:{ $0.id == previous }) ?? (update.jobs.isEmpty ? nil : min(index,update.jobs.count-1))
+        }
+        if let selected = row.map({ update.jobs[$0] }) ?? update.jobs.first { describe(selected) }
         else {
+            reading?.cancel()
+            scene.clear()
+            details = nil
             activeRow = nil
             info.line("Nothing downloading",0,10,716,70,44,weight:.bold)
             info.fitted("Use Search FileList to find a title for this server.",0,93,695,33,lines:3,color:Ink.muted)
         }
-        if let focused {
-            let at = update.jobs.firstIndex(where: { $0.id == previous }) ?? min(focused,update.jobs.count-1)
-            let target = at < 0 ? find : list.keys[at]
+        if focused != nil {
+            let target = row.map { list.keys[$0] } ?? find
             preferred = target
             shell?.preferred = target
             if shell?.navigation?.topViewController === shell { shell?.focus(target) }
@@ -212,8 +202,34 @@ final class Transfers: LibraryPage {
 
     private func describe(_ item:House.Job) {
         activeRow = item
+        manage.isHidden = queue?.can_manage_storage != true || item.available?.id.isServiceID != true || item.changing
+        reading?.cancel()
         info.subviews.forEach { $0.removeFromSuperview() }
-        let title = info.fitted(item.name,0,9,711,53,weight:.bold,title:true)
+        if let id = item.available?.id, id.isServiceID, !item.changing {
+            if let details, details.id == id { render(details,job:item); return }
+            scene.clear()
+            details = nil
+            render(nil,job:item)
+            reading = Task { [weak self,library] in
+                do {
+                    try await Task.sleep(for:.milliseconds(160))
+                    let title = try await library.title(id)
+                    guard !Task.isCancelled, let self, activeRow?.available?.id == title.id else { return }
+                    details = title
+                    if let image = title.landscape {
+                        scene.display(image,in:gallery,width:1040)
+                    }
+                    render(title,job:item)
+                } catch {
+                    if !Task.isCancelled, error as? Failure == .expired { self?.navigation?.expired() }
+                }
+            }
+            return
+        }
+        scene.clear()
+        details = nil
+        info.frame.origin.y = 424
+        let title = info.fitted(item.name,0,9,711,53,lines:2,weight:.bold,title:true)
         let y = title.frame.maxY + 31
         let rail = info.place(Plane(),0,y,700,10)
         rail.backgroundColor = .white.withAlphaComponent(0.20)
@@ -221,23 +237,46 @@ final class Transfers: LibraryPage {
         rail.place(UIView(),0,0,7*item.progress,10).backgroundColor = Ink.cool
         info.line(item.detail,0,y+35,711,55,33,weight:.medium)
         let action: String
-        if item.available != nil { action = "Select to open in your library." }
+        if item.changing { action = "The server is updating this download." }
         else if item.progress < 100 && !item.changing && queue?.can_cancel_downloads == true {
             action = "Select to review cancellation."
         } else { action = "Check again when the server finishes importing the title." }
         info.fitted(action,0,y+111,698,31,lines:3,color:Ink.muted)
     }
 
+    private func render(_ film:Title?,job item:House.Job) {
+        info.frame.origin.y = film?.landscape == nil ? 390 : 487
+        info.subviews.forEach { $0.removeFromSuperview() }
+        let title = info.fitted(film?.Name ?? item.name,0,7,710,51,lines:2,weight:.bold,title:true)
+        let meta = info.fitted(film?.line ?? "In your library",0,title.frame.maxY+14,710,30,lines:1,weight:.medium,color:Ink.cool)
+        if let overview = film?.Overview, !overview.isEmpty {
+            info.fitted(overview,0,meta.frame.maxY+19,706,31,lines:3,color:Ink.chalk)
+        } else {
+            info.fitted("Select to open in your library.",0,meta.frame.maxY+19,706,31,lines:2,color:Ink.muted)
+        }
+    }
+
+    private func manageTitle(_ id:String, from sender:Screen) {
+        guard queue?.can_manage_storage == true else { return }
+        let page = ManageFiles(service:service,item:id)
+        page.changed = { [weak self] in self?.refresh() }
+        sender.show(page)
+    }
+
     private func choose(_ item:House.Job) {
         if let id = item.available?.id, id.isServiceID {
-            openLibraryItem(id,library:library,gallery:gallery)
+            var options:((Screen, String) -> Void)?
+            if queue?.can_manage_storage == true, !item.changing {
+                options = { [weak self] page, selected in self?.manageTitle(selected,from:page) }
+            }
+            openLibraryItem(id,library:library,gallery:gallery,manage:options)
             return
         }
         guard !loading, !item.changing, item.progress < 100, queue?.can_cancel_downloads == true else {
             refresh()
             return
         }
-        let review = RemovalPage(service:service) { [service] in try await service.preview(item) }
+        let review = ServerReview(service:service,review:.cancel(item))
         review.changed = { [weak self] in self?.refresh() }
         show(review)
     }

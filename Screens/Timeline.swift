@@ -85,7 +85,7 @@ struct Timeline: View {
             for i in [3,0,5,1,4,2] {
                 guard !Task.isCancelled,screen === model.projection else { return }
                 let time = Int64(Double(model.length) * ((Double(i)+0.5)/6))
-                let frame = await screen.frame(near:time)
+                let frame = await screen.frame(near:time,localOnly:true)
                 guard !Task.isCancelled,screen === model.projection,!dragging else { return }
                 if let frame { stills[i] = frame }
             }

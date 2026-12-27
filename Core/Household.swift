@@ -157,6 +157,10 @@ enum House {
             if seeders < 1 { return "No sources" }
             return line(seeders == 1 ? "1 source" : "\(seeders) sources",freeleech == true ? "Freeleech" : nil)
         }
+        func spaceNeeded(_ queue: Queue?) -> String? {
+            guard ready, let queue, size_gb > queue.downloadable_gb else { return nil }
+            return "Needs " + gb(size_gb - queue.downloadable_gb) + " more"
+        }
         var ready: Bool { seeders > 0 && size_gb > 0 && !selection.isEmpty }
         func matches(_ other:Self) -> Bool {
             selection == other.selection && season_group == other.season_group && scope == other.scope &&
@@ -176,7 +180,38 @@ enum House {
     struct Storage: Decodable, Sendable {
         let items: [File]
         let free_bytes, used_bytes, total_bytes: Double
-        var capacity: String { bytes(free_bytes) + " free of " + bytes(total_bytes) }
+        struct Group: Sendable, Identifiable {
+            let item: File
+            let seasons: [File]
+            var id: String { item.id }
+            var detail: String {
+                guard !seasons.isEmpty else { return item.scope }
+                return seasons.count == 1 ? "1 season" : "\(seasons.count) seasons"
+            }
+        }
+
+        /// A series total already includes its seasons. Names are never an identity.
+        var groups: [Group] {
+            var known = Set<String>()
+            let files = items.filter { !$0.emptyFolder && known.insert($0.id).inserted }
+            let roots = Set(files.filter { $0.kind == "series" }.map(\.id))
+            var children: [String:[File]] = [:]
+            var top: [File] = []
+            for item in files {
+                if item.kind == "season", let id = item.parent, roots.contains(id) {
+                    children[id,default:[]].append(item)
+                } else { top.append(item) }
+            }
+            return top.map { item in
+                let seasons = (children[item.id] ?? []).sorted {
+                    $0.scope.localizedStandardCompare($1.scope) == .orderedAscending
+                }
+                return Group(item:item,seasons:seasons)
+            }
+        }
+        var capacity: String {
+            bytes(used_bytes) + " of " + bytes(total_bytes) + " used  ·  " + bytes(free_bytes) + " free"
+        }
     }
     struct File: Decodable, Sendable, Identifiable {
         let id, title, scope: String
@@ -185,10 +220,31 @@ enum House {
         let deletable: Bool
         let notes: [String]?
         let problem: String?
+        let kind, parent: String?
+        let year, files, download_count: Int?
+        let backed, retry: Bool?
+        var emptyFolder: Bool {
+            files == 0 && stored_bytes == 0 && (download_count ?? 0) == 0 && problem == nil && retry != true
+        }
+        var name: String { year.map { title + " (\($0))" } ?? title }
+        var wholeTitle: Bool { parent == nil && (kind == "movie" || kind == "series") }
+        var archiveEligible: Bool { (wholeTitle || kind == "season") && removable && retry != true && stored_bytes > 0 }
+        var size: String { bytes(stored_bytes) }
+        var gain: String { bytes(reclaimable_bytes) }
+        var availability: String {
+            if let problem { return problem }
+            if pinned == true { return "Automatic archiving skips this title. Unpin it before archiving or removing it." }
+            if !removable { return "Protected by the server." }
+            if retry == true { return "The last removal stopped early. Review which files are left before trying again." }
+            if !archiveEligible { return "Removal deletes this copy for everyone on this server." }
+            if backed == true { return "A verified backup is available. Archive to free space and keep the option to restore." }
+            return "Archiving keeps a copy you can restore. Removal deletes the server files for everyone."
+        }
         var removable: Bool { deletable && pinned != true && problem == nil }
         var status: String { line(bytes(stored_bytes),pinned == true ? "Pinned" : removable ? nil : "Protected") }
     }
     struct Preview: Decodable, Sendable {
+        let id: String
         let title, scope, token: String
         let expires_in_seconds: Int
         let notes: [String]

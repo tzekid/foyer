@@ -171,6 +171,13 @@ final class Sections: Screen {
     func update(_ title: Title) { for page in pages.values { page.update(title) } }
 
     #if FOYER_HOUSEHOLD
+    func browseCatalog() {
+        display(.search)
+        (current as? Find)?.browseCatalog()
+    }
+
+    func downloadsChanged() { (pages[.downloads] as? Transfers)?.refresh() }
+
     func toDownloads() {
         guard library.account.server.hasHousehold else { return }
         display(.downloads)

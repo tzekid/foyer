@@ -45,8 +45,25 @@ extension House {
         case catalog, details = "movie", contents, jobs, storage, download
         case removePreview = "storage/preview", remove = "storage/delete"
         case cancelPreview = "download/cancel-preview", cancel = "download/cancel"
-        var changesFiles: Bool { self == .download || self == .cancel || self == .remove }
+        case archive, context = "archive/context", pin = "archive/pin"
+        case archivePreview = "archive/preview", move = "archive/move", restore = "archive/restore"
+        var changesFiles: Bool { [.download,.cancel,.remove,.pin,.move,.restore].contains(self) }
         var removal: Bool { self == .removePreview || self == .remove || self == .cancelPreview || self == .cancel }
+    }
+
+    enum CatalogFilter: String, CaseIterable, Sendable {
+        case all = "All", films = "Films", shows = "Shows", ultra = "4K", small = "Under 5 GB", newest = "Newest first"
+
+        var parameters: [String:String] {
+            switch self {
+            case .all: [:]
+            case .films: ["media":"movie"]
+            case .shows: ["media":"series"]
+            case .ultra: ["quality":"2160p"]
+            case .small: ["size":"5"]
+            case .newest: ["sort":"year"]
+            }
+        }
     }
 
     struct Selection: Sendable {
@@ -71,9 +88,9 @@ extension House {
 
     actor Service {
         private let connection: Transport
-        private var changing = false
+        private(set) var changing = false
 
-        init(_ library: Library) { connection = library.connection }
+        init(_ connection: Transport) { self.connection = connection }
 
         func jobs() async throws -> Queue {
             try await connection.household(.jobs,["view":"tv"])
@@ -81,10 +98,12 @@ extension House {
         func storage() async throws -> Storage {
             try await connection.household(.storage)
         }
-        func catalog(_ phrase: String, cursor: String? = nil) async throws -> Page {
+        func catalog(_ phrase: String, filter: CatalogFilter = .all, cursor: String? = nil) async throws -> Page {
             let text = phrase.trimmingCharacters(in:.whitespacesAndNewlines)
             guard text.unicodeScalars.count <= 150 else { throw HouseIssue.overlong }
-            return try await connection.household(.catalog,cursor.map { ["view":"tv","cursor":$0] } ?? ["view":"tv","q":text])
+            let parameters = cursor.map { ["view":"tv","cursor":$0] }
+                ?? filter.parameters.merging(["view":"tv","q":text]) { _,new in new }
+            return try await connection.household(.catalog,parameters)
         }
         func details(_ id: String) async throws -> Film {
             let title: Film = try await connection.household(.details,["id":id,"view":"tv"])
@@ -118,13 +137,81 @@ extension House {
             return result.already_submitted == true ? "Already in Downloads" : "Added to Downloads"
         }
 
+        func group(for item:String) async throws -> Storage.Group {
+            guard item.count == 32, item.allSatisfy(\.isHexDigit) else { throw HouseIssue.changed }
+            let target:Context = try await connection.household(.context,item:item)
+            let current = try await storage()
+            guard let group = current.groups.first(where:{ $0.id == target.id }),
+                  group.item.kind == target.kind, group.item.wholeTitle else { throw HouseIssue.changed }
+            return group
+        }
+
+        func archive() async throws -> Archive {
+            try await connection.household(.archive)
+        }
+
+        func pin(_ file:File, enabled:Bool) async throws -> String {
+            guard !changing else { throw HouseIssue.inProgress }
+            guard file.wholeTitle, file.pinned != nil, file.pinned != enabled else { throw HouseIssue.changed }
+            changing = true
+            defer { changing = false }
+            struct Request:Encodable { let storage_id:String; let pinned:Bool; let confirmed = true }
+            let data = try JSONEncoder().encode(Request(storage_id:file.id,pinned:enabled))
+            let result:PinList = try await connection.household(.pin,data:data)
+            guard result.pins.contains(where:{ $0.id == file.id }) == enabled else { throw HouseIssue.uncertain }
+            return enabled ? "Pinned on this server" : "No longer pinned"
+        }
+
+        func reviewArchive(_ file:File) async throws -> ApprovalToMove {
+            guard file.archiveEligible else { throw HouseIssue.stale }
+            let start = ContinuousClock.now
+            let data = try JSONEncoder().encode(["storage_id":file.id])
+            let move:Move = try await connection.household(.archivePreview,data:data)
+            guard move.title == file.title, move.scope == file.scope, move.year == file.year,
+                  move.kind == file.kind, !move.pinned, !move.token.isEmpty else { throw HouseIssue.stale }
+            return ApprovalToMove(move:move,expires:start.advanced(by:.seconds(600)))
+        }
+
+        func move(_ review:ApprovalToMove, to provider:Provider) async throws -> String {
+            guard !changing else { throw HouseIssue.inProgress }
+            guard ContinuousClock.now < review.expires, review.move.providers.options.contains(provider) else {
+                throw HouseIssue.stale
+            }
+            changing = true
+            defer { changing = false }
+            struct Request:Encodable { let provider,token:String; let confirmed = true }
+            let data = try JSONEncoder().encode(Request(provider:provider.rawValue,token:review.move.token))
+            let receipt:TransferReceipt = try await connection.household(.move,data:data)
+            guard receipt.id.isServiceID, receipt.status == "queued" else { throw HouseIssue.uncertain }
+            return "Archive queued for " + provider.name
+        }
+
+        func restore(_ transfer:Transfer) async throws -> String {
+            guard !changing else { throw HouseIssue.inProgress }
+            changing = true
+            defer { changing = false }
+            let live = try await archive()
+            guard let next = live.items.first(where:{ $0.id == transfer.id }),
+                  next.title == transfer.title, next.scope == transfer.scope, next.year == transfer.year,
+                  next.provider == transfer.provider, next.need == transfer.need,
+                  next.canRestore(live.providers) else { throw HouseIssue.stale }
+            struct Request:Encodable { let id:String; let confirmed = true; let make_room = false }
+            let data = try JSONEncoder().encode(Request(id:next.id))
+            let receipt:TransferReceipt = try await connection.household(.restore,data:data)
+            guard receipt.id == next.id, receipt.status == "queued" else { throw HouseIssue.uncertain }
+            return "Restore queued"
+        }
+
         func preview(_ job: Job) async throws -> Removal {
             guard !job.changing, job.progress < 100, job.available == nil else { throw HouseIssue.stale }
             return try await preview(.cancelPreview,key:["hash":job.hash])
         }
         func preview(_ file: File) async throws -> Removal {
             guard file.removable else { throw HouseIssue.denied }
-            return try await preview(.removePreview,key:["id":file.id])
+            let operation = try await preview(.removePreview,key:["id":file.id])
+            guard operation.preview.id == file.id, operation.preview.scope == file.scope,
+                  operation.preview.title == file.title else { throw HouseIssue.stale }
+            return operation
         }
         private func preview(_ route: Route, key: [String:String]) async throws -> Removal {
             let start = ContinuousClock.now

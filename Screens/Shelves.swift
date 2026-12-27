@@ -17,15 +17,18 @@ final class Shelves {
     var filters = Selection() { didSet { if filters != oldValue { apply() } } }
     var selected: String?
     var leading: String?
-    var current: Title? { titles.first { $0.id == selected } ?? titles.first }
+    @ObservationIgnored private var positions: [String:Int] = [:]
+    var currentIndex: Int { selected.flatMap { positions[$0] } ?? 0 }
+    var current: Title? { titles.isEmpty ? nil : titles[currentIndex] }
     private var loading = 0
 
     func select(_ title:Title) { selected = title.id }
 
     private func apply() {
         titles = filters.apply(all)
-        if !titles.contains(where:{ $0.id == selected }) { selected = titles.first?.id }
-        if !titles.contains(where:{ $0.id == leading }) { leading = nil }
+        positions = Dictionary(uniqueKeysWithValues: titles.enumerated().map { ($0.element.id, $0.offset) })
+        if selected.flatMap({ positions[$0] }) == nil { selected = titles.first?.id }
+        if leading.flatMap({ positions[$0] }) == nil { leading = nil }
         letters = []
         if filters.order == .title {
             var used = Set<String>()

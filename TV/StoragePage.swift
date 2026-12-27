@@ -3,14 +3,18 @@ import UIKit
 
 @MainActor
 final class StoragePage: Screen {
-    let service: House.Service
-    var changed: (() -> Void)?
+    let service:House.Service
+    var changed:(() -> Void)?
     private let list = HouseList()
     private let info = Plane()
     private let note = UILabel()
+    private let free = UILabel()
+    private let bar = Plane()
     private let close = Command("Back","Back to downloads",.pill)
+    private let local = Command("On server","On server",.pill)
+    private let remote = Command("Archive","Archive",.pill)
     private let reload = Command("Refresh","Refresh storage",.pill)
-    private var last: String?
+    private var last:String?
 
     init(service:House.Service) {
         self.service = service
@@ -19,88 +23,298 @@ final class StoragePage: Screen {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        stage.place(Tint.room(),0,0,1920,1080)
-        stage.line("Server storage",80,76,1080,99,74,weight:.bold,title:true)
-        stage.place(note,80,185,1730,50)
-        note.font = Ink.font(32,.medium)
-        note.textColor = Ink.muted
-        stage.place(close,80,268,close.idealWidth,76)
-        stage.place(reload,close.frame.maxX+24,268,reload.idealWidth,76)
-        stage.place(list,68,379,1024,634)
-        stage.place(info,1130,384,720,590)
+        stage.place(Tint.room(cool:true),0,0,1920,1080)
+        stage.line("Server storage",80,76,860,92,72,weight:.bold,title:true)
+        stage.place(free,1108,89,727,53)
+        free.font = Ink.font(32,.semibold)
+        free.textColor = Ink.chalk
+        free.adjustsFontSizeToFitWidth = true
+        free.minimumScaleFactor = 0.86
+        let track = stage.place(Plane(),1110,148,720,10)
+        track.backgroundColor = Ink.chalk.withAlphaComponent(0.16)
+        track.round(5)
+        track.place(bar,0,0,0,10)
+        bar.backgroundColor = Ink.cool
+        bar.round(5)
+        var x:CGFloat = 80
+        for button in [close,local,remote,reload] {
+            stage.place(button,x,207,button.idealWidth,74)
+            x += button.idealWidth+17
+        }
+        local.current = true
         close.activate = { [weak self] in _ = self?.back() }
+        local.activate = { [weak self] in self?.selectArchive(false) }
+        remote.activate = { [weak self] in self?.selectArchive(true) }
         reload.activate = { [weak self] in self?.load() }
+        stage.place(note,80,302,1720,57)
+        note.font = Ink.font(30,.medium)
+        note.textColor = Ink.muted
+        stage.place(list,68,375,976,640)
+        stage.place(info,1110,382,730,622)
         preferred = close
+        load()
+    }
+
+    private func selectArchive(_ value:Bool) {
+        if remote.current != value {
+            remote.current = value
+            local.current = !value
+            last = nil
+            list.reset()
+            info.subviews.forEach { $0.removeFromSuperview() }
+        }
         load()
     }
 
     private func load() {
         job?.cancel()
-        note.text = "Checking space…"
+        let cloud = remote.current
+        note.text = cloud ? "Checking the archive…" : "Checking space…"
         job = Task { [weak self,service] in
             do {
-                let storage = try await service.storage()
-                guard let self, !Task.isCancelled else { return }
-                note.text = storage.capacity
-                let visiting = list.keys.contains { $0.isFocused || $0 === preferred }
-                let old = last
-                list.reset()
-                for file in storage.items {
-                    list.row(file.title,"Stored \(list.keys.count)",file.status,enter:{ [weak self] in
-                        self?.describe(file)
-                    }) { [weak self] in
-                        guard let self else { return }
-                        guard file.removable else {
-                            describe(file)
-                            UIAccessibility.post(notification:.announcement,argument:file.problem ?? file.status)
-                            return
-                        }
-                        let review = RemovalPage(service:service) { try await service.preview(file) }
-                        review.changed = { [weak self] in self?.changed?(); self?.load() }
-                        show(review)
-                    }
-                }
-                if let first = storage.items.first { describe(first) }
-                else {
-                    info.subviews.forEach { $0.removeFromSuperview() }
-                    info.line("No stored titles",0,10,682,57,38)
-                }
-                if visiting {
-                    preferred = storage.items.firstIndex(where:{ $0.id == old }).map { list.keys[$0] } ?? close
-                    if navigation?.topViewController === self { focus(preferred) }
+                if cloud {
+                    let archive = try await service.archive()
+                    guard let self, !Task.isCancelled else { return }
+                    showArchive(archive)
+                } else {
+                    let storage = try await service.storage()
+                    guard let self, !Task.isCancelled else { return }
+                    showFiles(storage)
                 }
             } catch {
-                if !Task.isCancelled { self?.note.text = HouseIssue.message(error) }
+                guard !Task.isCancelled, let self else { return }
+                if list.keys.contains(where:\.isFocused) { focus(reload) }
+                list.reset()
+                info.subviews.forEach { $0.removeFromSuperview() }
+                free.text = nil
+                bar.frame.size.width = 0
+                note.text = HouseIssue.message(error)
             }
         }
     }
 
-    private func describe(_ file: House.File) {
+    private func replace<T:Identifiable>(_ entries:[T], row:(T,Int)->Void) where T.ID == String {
+        let focused = list.keys.firstIndex { $0.isFocused || $0 === preferred }
+        let target = entries.firstIndex { $0.id == last } ?? min(focused ?? 0,max(0,entries.count-1))
+        list.reset()
         info.subviews.forEach { $0.removeFromSuperview() }
-        last = file.id
-        let title = info.fitted(file.title,0,6,685,51,weight:.bold,title:true)
-        let meta = info.fitted(House.line(file.scope,file.status),0,title.frame.maxY+15,680,32,lines:2,color:Ink.muted)
-        let next = file.removable
-            ? "Select to review what would be removed. You can free " + House.bytes(file.reclaimable_bytes) + "."
-            : file.problem ?? (file.pinned == true ? "This title is pinned." : "This title is protected.")
-        info.fitted(next,0,meta.frame.maxY+36,677,36,lines:5)
+        for (index,item) in entries.enumerated() { row(item,index) }
+        if !entries.isEmpty { list.keys[target].entered?() }
+        if focused != nil {
+            preferred = entries.isEmpty ? close : list.keys[target]
+            if navigation?.topViewController === self { focus(preferred) }
+        }
+    }
+
+    private func showFiles(_ storage:House.Storage) {
+        free.text = storage.capacity
+        bar.frame.size.width = 720 * min(1,max(0,storage.used_bytes / max(1,storage.total_bytes)))
+        let groups = storage.groups
+        note.text = groups.isEmpty ? "No titles on the server" : "Series totals include their seasons."
+        replace(groups) { entry,index in
+            let item = entry.item
+            let label = item.parent == nil ? item.name : House.line(item.name,item.scope)
+            list.row(label,"Stored \(index)",item.status,enter:{ [weak self] in
+                self?.describe(item.id,name:item.title,line:House.line(item.year.map(String.init),entry.detail,item.size),
+                               text:item.availability,gain:item.removable ? item.gain : nil)
+            }) { [weak self] in
+                guard let self else { return }
+                let page = ManageFiles(service:service,root:entry)
+                page.changed = { [weak self] in self?.updated() }
+                show(page)
+            }
+        }
+    }
+
+    private func showArchive(_ archive:House.Archive) {
+        let entries = archive.entries
+        note.text = entries.isEmpty ? "No archived titles or active transfers" : "Archived titles and transfers"
+        replace(entries) { item,index in
+            list.row(item.name,"Archive \(index)",item.subtitle,enter:{ [weak self] in
+                self?.describe(item.id,name:item.title,line:House.line(item.scope,item.destination,item.size),
+                               text:item.explanation(archive.providers),gain:nil)
+            }) { [weak self] in
+                guard let self else { return }
+                let page = ServerReview(service:service,review:.restore(item,archive.providers))
+                page.changed = { [weak self] in self?.updated() }
+                show(page)
+            }
+        }
+    }
+
+    private func updated() { load(); changed?() }
+
+    private func describe(_ id:String,name:String,line:String,text:String,gain:String?) {
+        last = id
+        info.subviews.forEach { $0.removeFromSuperview() }
+        let title = info.fitted(name,0,6,716,56,weight:.bold,title:true)
+        let meta = info.fitted(line,0,title.frame.maxY+15,714,32,lines:2,color:Ink.muted)
+        let note = info.fitted(text,0,meta.frame.maxY+38,687,33,lines:5)
+        if let gain {
+            info.fitted(gain + " can be freed",0,note.frame.maxY+25,714,32,weight:.semibold,color:Ink.cool)
+        }
+    }
+}
+
+final class ManageFiles:Screen {
+    let service:House.Service
+    var changed:(() -> Void)?
+    private let libraryID:String?
+    private var root:House.Storage.Group?
+    private let list = HouseList()
+    private let summary = Plane()
+    private let close = Command("Back","Back from storage options",.pill)
+    private let retry = Command("Refresh","Refresh storage options",.pill)
+    private lazy var route = stage.bridge(76,166,1754,25)
+    private var seasonID:String?
+
+    private func guide() {
+        let focused = preferred?.isDescendant(of:list) == true
+        route.preferredFocusEnvironments = focused ? [close] : list.keys.first.map { [$0] } ?? []
+    }
+
+    override func didUpdateFocus(in context:UIFocusUpdateContext,with coordinator:UIFocusAnimationCoordinator) {
+        super.didUpdateFocus(in:context,with:coordinator)
+        guide()
+    }
+    private var selectedFile:House.File? {
+        guard let seasonID else { return root?.item }
+        return root?.seasons.first(where:{ $0.id == seasonID })
+    }
+
+    init(service:House.Service,root:House.Storage.Group) {
+        self.service = service
+        self.root = root
+        self.libraryID = nil
+        super.init()
+    }
+
+    init(service:House.Service,item:String) {
+        self.service = service
+        self.libraryID = item
+        super.init()
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        stage.place(Tint.room(),0,0,1920,1080)
+        stage.place(close,80,85,close.idealWidth,71)
+        stage.place(retry,close.frame.maxX+18,85,retry.idealWidth,71)
+        close.activate = { [weak self] in _ = self?.back() }
+        retry.activate = { [weak self] in self?.load() }
+        stage.place(summary,80,225,746,766)
+        stage.place(list,908,204,928,802)
+        preferred = close
+        if let root { display(root) }
+        else { load() }
+    }
+
+    override var interceptBack:Bool { seasonID != nil }
+
+    override func back() -> Bool {
+        guard let seasonID, let root else { return super.back() }
+        self.seasonID = nil
+        display(root)
+        focus(list.keys.first(where: { $0.accessibilityIdentifier == "Manage " + seasonID }) ?? close)
+        return true
+    }
+
+    private func load() {
+        job?.cancel()
+        let id = root?.id
+        if list.keys.contains(where:\.isFocused) { focus(close) }
+        preferred = close
+        list.reset()
+        guide()
+        message("Checking the server…")
+        job = Task { [weak self,service,libraryID] in
+            do {
+                let latest:House.Storage.Group?
+                if let libraryID { latest = try await service.group(for:libraryID) }
+                else { latest = try await service.storage().groups.first(where:{ $0.id == id }) }
+                guard let self, !Task.isCancelled else { return }
+                guard let latest, id == nil || latest.id == id else {
+                    seasonID = nil
+                    updateBackKey()
+                    message("This title is no longer on the server.")
+                    return
+                }
+                root = latest
+                if selectedFile == nil { seasonID = nil }
+                display(latest)
+            } catch {
+                guard !Task.isCancelled, let self else { return }
+                seasonID = nil
+                updateBackKey()
+                message(HouseIssue.message(error))
+            }
+        }
+    }
+
+    private func message(_ text:String) {
+        summary.subviews.forEach { $0.removeFromSuperview() }
+        summary.fitted(text,0,0,715,43,lines:6,weight:.semibold)
+    }
+
+    private func display(_ group:House.Storage.Group) {
+        guard let file = selectedFile else { return }
+        defer { guide() }
+        updateBackKey()
+        summary.subviews.forEach { $0.removeFromSuperview() }
+        list.reset()
+        let title = summary.fitted(file.name,0,2,730,65,lines:3,weight:.bold,title:true)
+        let line = summary.fitted(House.line(file.scope,file.status),0,title.frame.maxY+20,730,32,lines:2,color:Ink.cool)
+        let info = summary.fitted(file.availability,0,line.frame.maxY+39,704,34,lines:6)
+        if file.removable {
+            summary.fitted(file.gain + " can be freed",0,info.frame.maxY+24,710,31,color:Ink.muted)
+        }
+        if file.wholeTitle, let pinned = file.pinned {
+            list.row(pinned ? "Unpin" : "Pin on server","Pin title",pinned ? "Pinned" : nil) { [weak self] in
+                self?.present(.pin(file,!pinned))
+            }
+        }
+        if seasonID == nil {
+            for season in group.seasons {
+                list.row(season.scope,"Manage " + season.id,season.size) { [weak self] in
+                    guard let self else { return }
+                    seasonID = season.id
+                    display(group)
+                    focus(close)
+                }
+            }
+        }
+        let scope = file.kind == "series" ? "whole series" : file.kind == "season" ? file.scope : nil
+        if file.archiveEligible {
+            list.row("Archive" + (scope.map { " " + $0 } ?? "…"),"Archive item",file.gain) { [weak self] in
+                self?.present(.archive(file))
+            }
+        }
+        if file.removable {
+            let text = scope.map { "Remove " + $0 + " from server" } ?? "Remove from server"
+            list.row(text,"Remove item",nil) { [weak self] in self?.present(.remove(file)) }
+        }
+    }
+
+    private func present(_ review:House.Review) {
+        let screen = ServerReview(service:service,review:review)
+        screen.changed = { [weak self,changed] in changed?(); self?.load() }
+        show(screen)
     }
 }
 
 /// A preview comes from the current viewer's server. Only a second, explicit
 /// choice submits the short-lived token. The safe action always has first focus.
-final class RemovalPage: Screen {
+final class ServerReview: Screen {
     let service: House.Service
-    let preview: () async throws -> House.Removal
+    let review: House.Review
     var changed: (() -> Void)?
-    private var submitting = false
     private var didSubmit = false
     private let content = Plane()
     private let close = Command("Back","Keep",.pill)
 
-    init(service:House.Service,preview:@escaping () async throws -> House.Removal) {
+    init(service:House.Service,review:House.Review) {
         self.service = service
-        self.preview = preview
+        self.review = review
         super.init()
     }
 
@@ -112,62 +326,57 @@ final class RemovalPage: Screen {
         stage.place(close,100,877,454,76)
         preferred = close
         close.activate = { [weak self] in _ = self?.back() }
-        job = Task { [weak self,preview] in
+        job = Task { [weak self,service,review] in
             do {
-                let review = try await preview()
+                let confirmation = try await service.prepare(review)
                 guard let self, !Task.isCancelled else { return }
-                draw(review)
+                draw(confirmation)
             } catch {
                 if !Task.isCancelled { self?.status(HouseIssue.message(error)) }
             }
         }
     }
 
-    private func draw(_ operation:House.Removal) {
+    private func draw(_ operation:House.Confirmation) {
         content.subviews.forEach { $0.removeFromSuperview() }
-        let title = content.fitted(operation.preview.title,0,0,1590,70,weight:.bold,title:true)
-        let text = content.fitted(operation.detail,0,title.frame.maxY+19,1630,36,lines:2,color:Ink.muted)
-        let list = content.place(UIScrollView(),0,text.frame.maxY+31,1630,703-text.frame.maxY-31)
-        let message = operation.cancel ? "Cancelling removes the unfinished download." :
-            "This removes files from the server for everyone. You can’t undo it."
-        let details = list.fitted(([message]+operation.preview.notes).joined(separator:"\n"),0,0,1580,37,lines:0)
-        list.contentSize = CGSize(width:1600,height:details.frame.height+15)
+        let title = content.fitted(operation.title,0,0,1590,70,lines:0,weight:.bold,title:true)
+        let text = content.fitted(operation.detail,0,title.frame.maxY+19,1630,36,lines:0,color:Ink.muted)
+        let details = content.fitted(operation.notes.joined(separator:"\n"),0,text.frame.maxY+31,1580,37,lines:0)
         close.name.text = operation.keep
         close.accessibilityLabel = operation.keep
-        // Never offer a destructive choice after cutting off part of the preview.
-        if details.frame.height > list.bounds.height {
-            list.isHidden = true
-            content.fitted("The full review doesn’t fit here. Use Jellyfin to check all affected files.",0,
-                           text.frame.maxY+44,1540,38,lines:3)
+        guard details.frame.maxY <= content.bounds.height else {
+            status("The full review doesn’t fit here. Use Jellyfin to check all affected files.")
             return
         }
-        let remove = Command(operation.action,"Confirm removal",.row,size:31)
-        stage.place(remove,602,877,545,76)
-        remove.activate = { [weak self,weak remove] in
-            guard let self, !submitting, !didSubmit else { return }
-            submitting = true
-            didSubmit = true
-            focus(close)
-            remove?.removeFromSuperview()
-            status("Waiting for the server…")
-            job = Task { [weak self,service] in
-                do {
-                    let result = try await service.confirm(operation)
-                    if !Task.isCancelled { self?.status(result) }
-                } catch {
-                    if !Task.isCancelled { self?.status(HouseIssue.message(error)) }
+        let options = stage.place(Plane(),599,877,1220,76)
+        var x:CGFloat = 0
+        for action in operation.options {
+            let button = Command(action.label,action.irreversible ? "Confirm removal" : action.label,.pill,size:31)
+            options.place(button,x,0,button.idealWidth,76)
+            x += button.idealWidth+20
+            button.activate = { [weak self,weak options] in
+                guard let self, !didSubmit else { return }
+                didSubmit = true
+                focus(close)
+                options?.removeFromSuperview()
+                status("Waiting for the server. You can go back while it finishes.")
+                // Leaving this screen must neither cancel nor repeat an approved change.
+                Task { [weak self,service,changed] in
+                    let result:String
+                    do { result = try await service.perform(action) }
+                    catch { result = HouseIssue.message(error) }
+                    self?.status(result)
+                    changed?()
                 }
-                self?.submitting = false
-                self?.changed?()
             }
         }
     }
 
-    private func status(_ text: String) {
+    private func status(_ text:String) {
         content.subviews.forEach { $0.removeFromSuperview() }
-        content.fitted(text,0,236,1630,57,lines:4,weight:.bold,title:true)
+        content.fitted(text,0,228,1630,57,lines:4,weight:.bold,title:true)
         close.name.text = "Back"
-        close.accessibilityLabel = "Back"
+        close.accessibilityLabel = close.name.text
     }
 }
 #endif

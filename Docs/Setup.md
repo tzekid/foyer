@@ -54,6 +54,12 @@ Open **Settings → Quick Connect** in a Jellyfin client where you’re already 
 
 For a first check, start a film, pause it somewhere in the middle and leave playback. Open the same viewer’s library on your other device. Pick the film in Watch and check where it starts. Jellyfin can discard a position very close to the start or end.
 
+## Find a title or a person
+
+Search starts with films and shows. Try a title, a year or a genre. For the people in your library, choose **People** and then **Actors**, **Directors** or **All people**. Keep scrolling to see the next page, or type part of a name. Open a person to find what you can watch.
+
+On Apple TV, press Up from the filters to edit the search, then Up again to return to the tabs. On a film or episode, use **Options** to change its watched status or add it to your favorites.
+
 ## Use your iPhone as a remote
 
 1. On Apple TV open **Settings → TV remote** in Foyer Cinema. Choose **Playback only** to control a video you start on the TV. Choose **Start and control** to also let another device start a title while the TV is on **Watch**. Other devices signed in as this viewer can use the permission. The default is **Off**.

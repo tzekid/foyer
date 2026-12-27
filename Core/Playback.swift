@@ -5,7 +5,8 @@ struct FilmSource: Sendable {
     let media: Media
     let session: String
     let edition: SceneCredits.Edition
-    let server: Server
+    let connection: Transport
+    var server: Server { connection.server }
     let url: URL
     let authorization: String
 
@@ -20,8 +21,11 @@ struct ViewingPlan: Sendable {
 
     static func prepare(_ item: Title, in library: Library) async throws -> Self {
         async let history = library.position(item.id)
+        // A compact card may lack credits and cuts. Ask for available sources
+        // while resolving the card, but bind the file only after both replies.
+        async let choices = library.playbackChoices(item)
         let detail = item.People == nil || item.MediaSources == nil ? try await library.title(item.id) : item
-        let source = try await library.direct(detail)
+        let source = try await library.selectSource(for: detail, from: choices)
         try Task.checkCancellation()
         let baseline = try await history
         try Task.checkCancellation()
@@ -34,7 +38,7 @@ enum PlaybackCommand: Equatable, Sendable {
 }
 
 extension Library {
-    private struct Choices: Decodable {
+    fileprivate struct Choices: Decodable, Sendable {
         let MediaSources: [Media]
         let PlaySessionId: String?
     }
@@ -48,14 +52,20 @@ extension Library {
         let MaxStreamingBitrate = 1_000_000_000
     }
 
-    func direct(_ title: Title) async throws -> FilmSource {
+    fileprivate func playbackChoices(_ title: Title) async throws -> Choices {
+        let id = try title.id.validID()
+        guard title.play else { throw Failure.unsupported }
+        let requested = title.MediaSources?.first(where: { $0.Id == id })?.Id
+        let preferences = Preferences(UserId: userID, MediaSourceId: requested)
+        return try await connection.post("Items/\(id)/PlaybackInfo", preferences)
+    }
+
+    fileprivate func selectSource(for title: Title, from answer: Choices) async throws -> FilmSource {
         let id = try title.id.validID()
         guard title.play else { throw Failure.unsupported }
         // Jellyfin can put the most recently viewed version first, even on a
         // different cut's page. Each cut also has its own progress record.
         let requested = title.MediaSources?.first(where: { $0.Id == id })?.Id
-        let preferences = Preferences(UserId: userID, MediaSourceId: requested)
-        let answer: Choices = try await connection.post("Items/\(id)/PlaybackInfo", preferences)
         guard let session = answer.PlaySessionId, session.isServiceID,
               let media = answer.MediaSources.first(where: { source in
                   source.SupportsDirectPlay == true && source.canStreamStatically &&
@@ -79,7 +89,7 @@ extension Library {
         // Jellyfin can count an unknown-length video as completed on the first heartbeat.
         guard edition.duration > 0 else { throw Failure.unknownDuration }
         return FilmSource(title: title, media: media, session: session, edition: edition,
-                          server: account.server, url: url, authorization: header)
+                          connection: connection, url: url, authorization: header)
     }
 
     func position(_ id: String) async throws -> ProgressMark {
@@ -155,6 +165,7 @@ final class Viewing {
     let library: Library
     private(set) var known: ProgressMark
     private var tail: Task<Result, Never>?
+    private var newest: UUID?
     private var phase = Decisions.Phase.ready
     private var conflict: ProgressMark?
     private var pending: Attempt?
@@ -178,9 +189,16 @@ final class Viewing {
     }
 
     func record(_ frame: Frame, closing: Bool = false) async -> Result {
+        guard library.account.id == frame.viewer else { return .blocked(.expired) }
+        guard frame.landed, frame.ticks >= 0, frame.ticks <= source.edition.duration else { return .skipped }
+        // Keep a write already in flight and every explicit close. A later
+        // settled position supersedes a heartbeat still waiting its turn.
+        let ticket = UUID()
+        newest = ticket
         let previous = tail
-        let work = Task {
+        let work = Task<Result,Never> {
             _ = await previous?.value
+            guard closing || newest == ticket else { return .skipped }
             return await self.write(frame, closing: closing)
         }
         tail = work

@@ -173,7 +173,7 @@ struct CollectionView: View {
                 return .handled
             }
             .onMoveCommand { step in
-                let current = data.titles.firstIndex { $0.id == data.selected } ?? 0
+                let current = data.currentIndex
                 let delta = switch step {
                 case .left: -1
                 case .right: 1

@@ -3,6 +3,9 @@ import UIKit
 @MainActor
 final class Episodes: Screen, UICollectionViewDataSource, UICollectionViewDelegateFlowLayout {
     let library: Library
+    #if FOYER_HOUSEHOLD
+    var manage: ((Screen, String) -> Void)?
+    #endif
     let gallery: Gallery
     private var series: Title
     private var guide: EpisodeGuide?
@@ -156,7 +159,17 @@ final class Episodes: Screen, UICollectionViewDataSource, UICollectionViewDelega
         let people = series.cast.filter { $0.Id?.isServiceID == true }
         let many = (guide?.seasons.count ?? 0) > 1
         let controlsY: CGFloat = many ? 701 : 815
-        let infoY = controlsY - (people.isEmpty ? 12 : 89)
+        var wide:CGFloat = 565
+        #if FOYER_HOUSEHOLD
+        if let manage {
+            let key = Command("Manage","Manage title",.pill,size:28) { [weak self] in
+                if let self { manage(self, series.id) }
+            }
+            wide -= key.idealWidth + 18
+            side.place(key,wide+18,controlsY-85,key.idealWidth,68)
+        }
+        #endif
+        let infoY = controlsY - (people.isEmpty && wide == 565 ? 12 : 89)
         if !series.descriptionLine.isEmpty {
             let height = max(0,infoY-y-12)
             let lines = max(1,min(6,Int(height/37)))
@@ -165,13 +178,13 @@ final class Episodes: Screen, UICollectionViewDataSource, UICollectionViewDelega
         }
         guard let guide, !guide.episodes.isEmpty else { return }
         if !people.isEmpty {
-            let cast = Command("Cast & crew","Series cast",.row,detail:people.first?.Name,size:29) { [weak self] in
+            let cast = Command("Cast & crew","Series cast",.row,detail:wide == 565 ? people.first?.Name : nil,size:29) { [weak self] in
                 guard let self else { return }
                 let detail = Feature(series,library:library,gallery:gallery)
                 detail.startWithCast = true
                 show(detail)
             }
-            side.place(cast,0,controlsY-85,565,68)
+            side.place(cast,0,controlsY-85,wide,68)
         }
         var x: CGFloat = 0
         if guide.canShuffle {

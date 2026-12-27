@@ -190,7 +190,7 @@ struct EpisodeGuide: Sendable {
 extension Library {
     func guide(_ series: String) async throws -> EpisodeGuide {
         let path = "Shows/\(try series.validID())/Episodes"
-        let query = ["userId":userID, "fields":"Overview", "enableImages":"true", "enableUserData":"true",
+        let query = ["userId":userID, "fields":"Overview,Trickplay", "enableImages":"true", "enableUserData":"true",
                      "isMissing":"false", "imageTypeLimit":"1", "enableTotalRecordCount":"true"]
         async let server: Shelf = connection.get("Shows/NextUp", ["userId":userID,"seriesId":series,"limit":"1"])
         var items: [Title] = []

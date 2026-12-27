@@ -5,9 +5,11 @@ import SwiftUI
 /// Nothing in this workflow is written to the viewer's library search history.
 @MainActor @Observable
 final class HouseholdFlow: Identifiable {
+    enum Area:String, CaseIterable { case queue = "Downloads", server = "Storage", archive = "Archive" }
+    enum Item { case stored(House.Storage.Group), library(String) }
     enum Page {
         case catalog(String), film(String), order(House.Film,House.Copy)
-        case cancellation(House.Job), removal(House.File)
+        case manage(Item), review(House.Review)
     }
     struct Stop: Hashable {
         let id = UUID()
@@ -20,23 +22,45 @@ final class HouseholdFlow: Identifiable {
     var receipt:String?
     var refresh = 0
     var sending = false
-    var storage = false
+    var area = Area.queue
 
-    init(_ library:Library, search:String?) {
-        service = House.Service(library)
+    var failed:String?
+
+    init(_ service:House.Service) { self.service = service }
+
+    func open(_ search:String?) {
+        area = .queue
+        path.removeAll()
+        if !sending { receipt = nil; failed = nil }
         if let search { push(.catalog(search)) }
     }
 
     func push(_ page:Page) {
         receipt = nil
+        failed = nil
         path.append(Stop(page:page))
     }
 
-    func finish(_ message:String, storage:Bool = false) {
-        receipt = message
-        self.storage = storage
-        refresh += 1
-        path.removeAll()
+    // A confirmed request outlives the sheet. Returning to Downloads must
+    // show its progress, and a late reply must not pop a newer selection.
+    func send(to destination:Area, action:@escaping @MainActor () async throws -> String,
+              onFailure:@escaping @MainActor (String) -> Void) {
+        guard !sending, let origin = path.last else { return }
+        sending = true
+        Task {
+            defer { sending = false; refresh += 1 }
+            do {
+                receipt = try await action()
+                if path.last == origin {
+                    area = destination
+                    path.removeAll()
+                }
+            } catch {
+                let text = HouseIssue.message(error)
+                if path.last == origin { onFailure(text) }
+                else { failed = text }
+            }
+        }
     }
 }
 
@@ -52,14 +76,11 @@ struct ServerDownloads: View {
                     case .catalog(let text): FileDirectory(room:room,flow:flow,query:text)
                     case .film(let id): RequestedTitle(room:room,flow:flow,id:id)
                     case .order(let film,let copy): OrderReview(flow:flow,film:film,copy:copy)
-                    case .removal(let file):
-                        RemovalReview(flow:flow) { try await flow.service.preview(file) }
-                    case .cancellation(let job):
-                        RemovalReview(flow:flow) { try await flow.service.preview(job) }
+                    case .manage(let item): ServerItem(flow:flow,item:item)
+                    case .review(let action): ServerConfirmation(flow:flow,review:action)
                     }
                 }
         }
-        .interactiveDismissDisabled(flow.sending)
         #if os(macOS)
         .frame(minWidth:550,idealWidth:685,minHeight:455,idealHeight:626)
         #endif
@@ -98,11 +119,10 @@ private struct ServerPage<Content:View>:View {
         .toolbar(flow.path.isEmpty ? .hidden : .visible,for:.navigationBar)
         .toolbar {
             ToolbarItem(placement:.confirmationAction) {
-                Button("Close") { room.transfers = nil }.disabled(flow.sending)
+                Button("Close") { room.transfers = nil }
             }
         }
         .navigationBarTitleDisplayMode(.inline)
-        .navigationBarBackButtonHidden(flow.sending)
         .toolbarBackground(.hidden,for:.navigationBar)
         #else
         .navigationBarBackButtonHidden()
@@ -126,7 +146,6 @@ private struct ServerPage<Content:View>:View {
             .buttonStyle(.plain).foregroundStyle(Light.blue).frame(minHeight:44)
             .keyboardShortcut(.cancelAction)
         }
-        .disabled(flow.sending)
         .padding(.horizontal,21).padding(.top,13).padding(.bottom,5)
     }
 }
@@ -135,17 +154,17 @@ private struct ServerQueue:View {
     let room:ScreeningRoom
     @Bindable var flow:HouseholdFlow
     @State private var queue:House.Queue?
+    @State private var archive:House.Archive?
     @State private var files:House.Storage?
     @State private var problem:String?
     @State private var loading = false
 
     var body:some View {
-        ServerPage(flow.storage ? "Storage" : "Downloads") {
+        ServerPage(flow.area.rawValue) {
             VStack(alignment:.leading,spacing:13) {
                 if queue?.can_manage_storage == true {
-                    Picker("Server space",selection:$flow.storage) {
-                        Text("Downloads").tag(false)
-                        Text("Storage").tag(true)
+                    Picker("Server space",selection:$flow.area) {
+                        ForEach(HouseholdFlow.Area.allCases,id:\.self) { value in Text(value.rawValue).tag(value) }
                     }.pickerStyle(.segmented).labelsHidden()
                 }
                 HStack {
@@ -157,7 +176,11 @@ private struct ServerQueue:View {
                         Image(systemName:"arrow.clockwise").frame(width:44,height:44)
                     }.buttonStyle(.plain).accessibilityLabel("Refresh").disabled(loading)
                 }
-                if let receipt = flow.receipt {
+                if flow.sending {
+                    ProgressView("Waiting for the server…")
+                } else if let failure = flow.failed {
+                    Text(failure).foregroundStyle(Light.paper)
+                } else if let receipt = flow.receipt {
                     Label(receipt,systemImage:"checkmark.circle.fill").foregroundStyle(Light.blue)
                 }
                 if let problem {
@@ -168,22 +191,24 @@ private struct ServerQueue:View {
             .padding(.horizontal,21)
             ScrollView {
                 LazyVStack(alignment:.leading,spacing:14) {
-                    if flow.storage, let files {
+                    if flow.area == .archive, let archive {
+                        if archive.entries.isEmpty { Text("No archived titles or active transfers.") }
+                        ForEach(archive.entries) { transfer in
+                            Button { flow.push(.review(.restore(transfer,archive.providers))) } label:{
+                                storageRow(transfer.name,House.line(transfer.destination, transfer.subtitle))
+                            }.buttonStyle(.plain)
+                        }
+                    } else if flow.area == .server, let files {
                         Text(files.capacity).foregroundStyle(Light.quieter)
                         ProgressView(value:min(1,max(0,files.used_bytes/max(files.total_bytes,1))))
-                        if files.items.isEmpty { Text("No files to manage.") }
-                        ForEach(files.items) { file in
-                            VStack(alignment:.leading,spacing:7) {
-                                Text(file.title).font(.headline)
-                                Text(House.line(file.scope,file.status)).foregroundStyle(Light.quieter)
-                                if let problem = file.problem { Text(problem) }
-                                if file.removable {
-                                    Button("Review removal") { flow.push(.removal(file)) }
-                                        .buttonStyle(CinemaButton())
-                                }
-                            }.panelRow()
+                        let groups = files.groups
+                        if groups.isEmpty { Text("No files to manage.") }
+                        ForEach(groups) { entry in
+                            Button { flow.push(.manage(.stored(entry))) } label: {
+                                storageRow(entry.item.name,House.line(entry.detail,entry.item.status))
+                            }.buttonStyle(.plain)
                         }
-                    } else if !flow.storage, let queue {
+                    } else if flow.area == .queue, let queue {
                         Text(queue.capacity).foregroundStyle(Light.quieter)
                         if queue.jobs.isEmpty {
                             ContentUnavailableView("Nothing downloading",systemImage:"arrow.down.circle",
@@ -196,8 +221,11 @@ private struct ServerQueue:View {
                                 Text(job.detail).foregroundStyle(Light.quieter)
                                 if let id = job.available?.id, id.isServiceID {
                                     LibraryShortcut(room:room,id:id)
+                                    if queue.can_manage_storage && !job.changing {
+                                        Button("Manage on server") { flow.push(.manage(.library(id))) }.buttonStyle(CinemaButton())
+                                    }
                                 } else if !job.changing && job.progress < 100 && queue.can_cancel_downloads {
-                                    Button("Review cancellation") { flow.push(.cancellation(job)) }
+                                    Button("Review cancellation") { flow.push(.review(.cancel(job))) }
                                         .buttonStyle(CinemaButton())
                                 }
                             }.panelRow()
@@ -207,12 +235,16 @@ private struct ServerQueue:View {
             }
             .refreshable { flow.refresh += 1 }
         }
-        .task(id:Snapshot(storage:flow.storage,change:flow.refresh)) {
+        .task(id:Snapshot(area:flow.area,change:flow.refresh)) {
             while !Task.isCancelled {
-                let storage = flow.storage
+                let area = flow.area
                 loading = true
                 do {
-                    if storage {
+                    if area == .archive {
+                        let snapshot = try await flow.service.archive()
+                        try Task.checkCancellation()
+                        archive = snapshot
+                    } else if area == .server {
                         let space = try await flow.service.storage()
                         try Task.checkCancellation()
                         files = space
@@ -225,19 +257,32 @@ private struct ServerQueue:View {
                 } catch {
                     guard !Task.isCancelled else { return }
                     problem = HouseIssue.message(error)
-                    if storage { files = nil } else { queue = nil }
+                    if area == .server { files = nil } else if area == .archive { archive = nil } else { queue = nil }
                 }
                 loading = false
-                guard !storage, problem == nil, queue?.jobs.contains(where:{$0.available == nil}) == true else { break }
+                guard area == .queue, problem == nil, queue?.jobs.contains(where:{$0.available == nil}) == true else { break }
                 try? await Task.sleep(for:.seconds(12))
             }
         }
-        .onChange(of:flow.storage) { old,new in
-            if !new { files = nil }
+        .onChange(of:flow.area) { _,new in
+            if new != .server { files = nil }
+            if new != .archive { archive = nil }
+            flow.receipt = nil
         }
     }
 
-    private struct Snapshot:Hashable { let storage:Bool; let change:Int }
+    private func storageRow(_ title:String,_ detail:String) -> some View {
+        HStack {
+            VStack(alignment:.leading,spacing:7) {
+                Text(title).font(.headline)
+                Text(detail).foregroundStyle(Light.quieter)
+            }
+            Spacer(minLength:7)
+            Image(systemName:"chevron.right")
+        }.panelRow().contentShape(.rect).multilineTextAlignment(.leading)
+    }
+
+    private struct Snapshot:Hashable { let area:HouseholdFlow.Area; let change:Int }
 }
 
 private struct LibraryShortcut:View {
@@ -276,13 +321,6 @@ private struct FileDirectory:View {
     let room:ScreeningRoom
     let flow:HouseholdFlow
     @State var query:String
-    @State private var page = 0
-    @State private var completed:Int?
-    @State private var submitted:String?
-    @State private var next:String?
-    @State private var entries:[House.Film] = []
-    @State private var problem:String?
-    @State private var loading = false
     @FocusState private var focused:Bool
 
     var body:some View {
@@ -293,7 +331,7 @@ private struct FileDirectory:View {
                     TextField("Film, show or IMDb ID",text:$query)
                         .accessibilityLabel("FileList title").focused($focused)
                         .textFieldStyle(.plain)
-                        .autocorrectionDisabled().onSubmit { search() }
+                        .autocorrectionDisabled().onSubmit { focused = false }
                         #if os(iOS)
                         .textInputAutocapitalization(.never).submitLabel(.search)
                         #endif
@@ -305,74 +343,12 @@ private struct FileDirectory:View {
                 }
                 .padding(.horizontal,11).frame(minHeight:46)
                 .background(.white.opacity(0.10),in:.rect(cornerRadius:12))
-                Button("Search") { search() }.buttonStyle(CinemaButton(primary:true))
             }.padding(.horizontal,20).padding(.top,10)
-            ScrollView {
-                LazyVStack(alignment:.leading,spacing:9) {
-                    if let submitted {
-                        Text(submitted.isEmpty ? "Recently added" : "Results for “\(submitted)”")
-                            .font(.headline).padding(.bottom,5)
-                    }
-                    ForEach(entries) { film in
-                        Button { flow.push(.film(film.id)) } label: {
-                            HStack(alignment:.center,spacing:13) {
-                                VStack(alignment:.leading,spacing:6) {
-                                    Text(film.title).font(.headline)
-                                    Text(film.subtitle).foregroundStyle(Light.blue)
-                                    if let text = film.overview, !text.isEmpty {
-                                        Text(text).font(.callout).lineLimit(3).foregroundStyle(Light.quieter)
-                                    }
-                                }.frame(maxWidth:.infinity,alignment:.leading)
-                                Image(systemName:"chevron.right").foregroundStyle(Light.quieter)
-                            }
-                            .panelRow().contentShape(.rect).multilineTextAlignment(.leading)
-                        }.buttonStyle(.plain).accessibilityLabel(film.title).accessibilityValue(film.subtitle)
-                    }
-                    if loading {
-                        ProgressView().frame(maxWidth:.infinity)
-                    } else if let problem {
-                        RetryView(text:problem) { page += 1 }
-                    } else if entries.isEmpty {
-                        Text("No matches. Try a shorter title or an IMDb ID.")
-                    } else if next != nil {
-                        Button("Show more titles") { page += 1 }.buttonStyle(CinemaButton())
-                    }
-                }.padding(20)
+            CatalogSearch(room:room,phrase:query.trimmingCharacters(in:.whitespacesAndNewlines),previewWidth:350) { id in
+                focused = false
+                flow.push(.film(id))
             }
-            .id(submitted)
-            .scrollDismissesKeyboard(.interactively)
         }
-        .task(id:page) {
-            // Navigation can restart a view task. Only a new search or an
-            // explicit request for more titles should advance the cursor.
-            let request = page
-            guard completed != request else { return }
-            if submitted == nil { submitted = query.trimmingCharacters(in:.whitespacesAndNewlines) }
-            let cursor = next
-            loading = true
-            problem = nil
-            do {
-                let batch = try await flow.service.catalog(submitted ?? "",cursor:cursor)
-                try Task.checkCancellation()
-                var seen = Set(entries.map(\.id))
-                let results = batch.movies.filter { seen.insert($0.id).inserted }
-                entries += results
-                next = cursor == batch.next_cursor || results.isEmpty ? nil : batch.next_cursor
-            } catch {
-                guard !Task.isCancelled else { return }
-                problem = HouseIssue.message(error)
-            }
-            completed = request
-            loading = false
-        }
-    }
-
-    private func search() {
-        focused = false
-        submitted = query.trimmingCharacters(in:.whitespacesAndNewlines)
-        entries = []
-        next = nil
-        page += 1
     }
 }
 
@@ -381,7 +357,7 @@ private struct RequestedTitle:View {
     let flow:HouseholdFlow
     let id:String
     @State private var film:House.Film?
-    @State private var artwork:CGImage?
+    @State private var capacity:House.Queue?
     @State private var season:String?
     @State private var problem:String?
     @State private var retry = 0
@@ -391,18 +367,7 @@ private struct RequestedTitle:View {
             ScrollView {
                 VStack(alignment:.leading,spacing:16) {
                     if let film {
-                        HStack(alignment:.top,spacing:16) {
-                            if let artwork {
-                                Image(decorative:artwork,scale:1).resizable().scaledToFit()
-                                    .frame(width:99).clipShape(.rect(cornerRadius:9))
-                            }
-                            VStack(alignment:.leading,spacing:6) {
-                                Text(film.title).font(.marquee(30)).accessibilityAddTraits(.isHeader)
-                                Text(film.facts).foregroundStyle(Light.quieter)
-                                if !film.scores.isEmpty { Text(film.scores).foregroundStyle(Light.blue) }
-                            }
-                        }
-                        if let text = film.overview { Text(text).fixedSize(horizontal:false,vertical:true) }
+                        CatalogHeader(gallery:room.gallery,film:film)
                         if let id = film.available?.id, id.isServiceID { LibraryShortcut(room:room,id:id) }
                         if film.seasons.count > 1 {
                             Picker("Season",selection:$season) {
@@ -418,7 +383,7 @@ private struct RequestedTitle:View {
                                 Button { flow.push(.order(film,item)) } label: {
                                     VStack(alignment:.leading,spacing:6) {
                                         Text(House.line(item.part,item.format)).font(.headline)
-                                        Text(House.line(item.size,item.availability)).foregroundStyle(Light.blue)
+                                        Text(House.line(item.size,item.availability,item.spaceNeeded(capacity))).foregroundStyle(Light.blue)
                                         if item.format != item.release {
                                             Text(item.release).font(.caption).foregroundStyle(Light.quieter)
                                         }
@@ -442,16 +407,14 @@ private struct RequestedTitle:View {
             guard film == nil else { return }
             problem = nil
             do {
+                async let space = try? flow.service.jobs()
                 let title = try await flow.service.details(id)
                 try Task.checkCancellation()
                 season = title.seasons.first
                 film = title
+                let latest = await space
+                if !Task.isCancelled { capacity = latest }
             } catch { if !Task.isCancelled { problem = HouseIssue.message(error) } }
-        }
-        .task(id:film?.poster) {
-            if let path = film?.poster, let image = await room.gallery.poster(path), !Task.isCancelled {
-                artwork = image
-            }
         }
     }
 }
@@ -500,26 +463,84 @@ private struct OrderReview:View {
 
     private func submit(_ selection:House.Selection) {
         guard !flow.sending, problem == nil else { return }
-        flow.sending = true
-        Task {
-            defer { flow.sending = false }
-            do {
-                let result = try await flow.service.add(selection)
-                flow.finish(result)
-            } catch {
-                problem = HouseIssue.message(error)
-                flow.refresh += 1
+        flow.send(to:.queue) {
+            try await flow.service.add(selection)
+        } onFailure: { problem = $0 }
+    }
+}
+
+private struct ServerItem:View {
+    let flow:HouseholdFlow
+    let item:HouseholdFlow.Item
+    @State private var found:House.Storage.Group?
+    @State private var issue:String?
+    @State private var retry = 0
+
+    var body:some View {
+        ServerPage("Manage on server") {
+            ScrollView {
+                VStack(alignment:.leading,spacing:18) {
+                    if let found {
+                        let file = found.item
+                        Text(file.name).font(.marquee(31)).accessibilityAddTraits(.isHeader)
+                        Text(House.line(file.scope,file.status)).foregroundStyle(Light.blue)
+                        Text(file.availability)
+                        if file.wholeTitle, let pinned = file.pinned {
+                            Button(pinned ? "Unpin" : "Pin on server") { flow.push(.review(.pin(file,!pinned))) }
+                                .buttonStyle(CinemaButton())
+                        }
+                        if !found.seasons.isEmpty {
+                            ForEach(found.seasons) { season in
+                                Button {
+                                    flow.push(.manage(.stored(.init(item:season,seasons:[]))))
+                                } label: {
+                                    HStack {
+                                        Text(season.scope)
+                                        Spacer()
+                                        Text(season.size)
+                                        Image(systemName:"chevron.right")
+                                    }.panelRow().contentShape(.rect)
+                                }.buttonStyle(.plain)
+                            }
+                        }
+                        if file.removable {
+                            Divider()
+                            if file.archiveEligible {
+                                Button(file.kind == "series" ? "Archive whole series…" : "Archive…") {
+                                    flow.push(.review(.archive(file)))
+                                }.buttonStyle(CinemaButton())
+                            }
+                            Button(file.kind == "series" ? "Remove whole series…" : "Remove from server…",role:.destructive) {
+                                flow.push(.review(.remove(file)))
+                            }.buttonStyle(.bordered).tint(.red).controlSize(.large)
+                        }
+                    } else if let issue {
+                        RetryView(text:issue) { retry += 1 }
+                    } else { ProgressView("Checking the server…") }
+                }.frame(maxWidth:.infinity,alignment:.leading).padding(21)
             }
+        }
+        .task(id:retry) {
+            do {
+                issue = nil
+                switch item {
+                case .stored(let group): found = group
+                case .library(let id):
+                    let fresh = try await flow.service.group(for:id)
+                    if !Task.isCancelled { found = fresh }
+                }
+            } catch { if !Task.isCancelled { issue = HouseIssue.message(error) } }
         }
     }
 }
 
-private struct RemovalReview:View {
+private struct ServerConfirmation:View {
     @Environment(\.dismiss) private var back
     let flow:HouseholdFlow
-    let preview:() async throws -> House.Removal
-    @State private var removal:House.Removal?
+    let review:House.Review
+    @State private var details:House.Confirmation?
     @State private var problem:String?
+    @State private var submitted = false
 
     var body:some View {
         ServerPage("Review") {
@@ -527,48 +548,46 @@ private struct RemovalReview:View {
                 VStack(alignment:.leading,spacing:14) {
                     if let problem {
                         Text(problem)
-                        Button("Back to list") { back() }.buttonStyle(CinemaButton(primary:true))
-                    } else if let removal {
-                        Text(removal.preview.title).font(.marquee(31)).accessibilityAddTraits(.isHeader)
-                        Text(removal.detail).foregroundStyle(Light.blue)
-                        Text(removal.cancel ? "Cancelling removes the unfinished download." :
-                            "This removes files from the server for everyone. You can’t undo it.")
-                        ForEach(Array(removal.preview.notes.enumerated()),id:\.offset) { _,note in
+                        Button("Back to list") { flow.path.removeAll() }.buttonStyle(CinemaButton(primary:true))
+                    } else if let details {
+                        Text(details.title).font(.marquee(31)).accessibilityAddTraits(.isHeader)
+                        Text(details.detail).foregroundStyle(Light.blue)
+                        ForEach(Array(details.notes.enumerated()),id:\.offset) { _,note in
                             Text(note).foregroundStyle(Light.quieter)
                         }
                         Divider()
                         if flow.sending {
                             ProgressView("Waiting for the server…")
                         } else {
-                            Button(removal.keep) { back() }.buttonStyle(CinemaButton(primary:true))
-                            Button(removal.action,role:.destructive) { confirm(removal) }
-                                .buttonStyle(.bordered).tint(.red).controlSize(.large)
+                            Button(details.keep) { back() }.buttonStyle(CinemaButton(primary:true))
+                            ForEach(Array(details.options.enumerated()),id:\.offset) { _,option in
+                                if option.irreversible {
+                                    Button(option.label,role:.destructive) { confirm(option) }
+                                        .buttonStyle(.bordered).tint(.red).controlSize(.large)
+                                } else {
+                                    Button(option.label) { confirm(option) }.buttonStyle(CinemaButton())
+                                }
+                            }
                         }
                     } else { ProgressView("Checking the files…") }
                 }.frame(maxWidth:.infinity,alignment:.leading).padding(21)
             }
         }
         .task {
+            guard !submitted else { return }
             do {
-                let fresh = try await preview()
-                if !Task.isCancelled { removal = fresh }
+                let fresh = try await flow.service.prepare(review)
+                if !Task.isCancelled { details = fresh }
             } catch { if !Task.isCancelled { problem = HouseIssue.message(error) } }
         }
     }
 
-    private func confirm(_ value:House.Removal) {
-        guard !flow.sending, problem == nil else { return }
-        flow.sending = true
-        Task {
-            defer { flow.sending = false }
-            do {
-                let result = try await flow.service.confirm(value)
-                flow.finish(result,storage:!value.cancel)
-            } catch {
-                problem = HouseIssue.message(error)
-                flow.refresh += 1
-            }
-        }
+    private func confirm(_ value:House.Action) {
+        guard !flow.sending, !submitted, problem == nil else { return }
+        submitted = true
+        flow.send(to:flow.area) {
+            try await flow.service.perform(value)
+        } onFailure: { problem = $0 }
     }
 }
 #endif

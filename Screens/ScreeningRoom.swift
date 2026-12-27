@@ -50,10 +50,12 @@ final class ScreeningRoom {
     var path: [RoomSection:[Route]] = [:]
     var search = ""
     #if FOYER_HOUSEHOLD
+    private let downloadsFlow: HouseholdFlow
     var transfers: HouseholdFlow?
     func downloads(search: String? = nil) {
         guard library.account.server.hasHousehold, transfers == nil, now == nil else { return }
-        transfers = HouseholdFlow(library, search:search)
+        downloadsFlow.open(search)
+        transfers = downloadsFlow
     }
     #endif
     var settings = false
@@ -94,6 +96,9 @@ final class ScreeningRoom {
     init(_ library: Library) {
         self.library = library
         self.gallery = Gallery(library)
+        #if FOYER_HOUSEHOLD
+        downloadsFlow = HouseholdFlow(library.household)
+        #endif
         preferences = Preferences.forViewer(library.account)
     }
 }

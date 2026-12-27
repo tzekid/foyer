@@ -1,112 +1,61 @@
 #if FOYER_HOUSEHOLD
 import UIKit
 
-@MainActor
-final class FileSearch: Screen, UITextFieldDelegate {
-    private let library: Library
-    private let gallery: Gallery
-    private let service: House.Service
-    private let search = UITextField()
-    private let list = HouseList()
-    private let preview = HouseArt()
-    private let note = UILabel()
-    private let go = Command("Search","Search catalog",.pill)
-    private let close = Command("Back","Back from FileList",.pill)
-    private var titles: [House.Film] = []
-    private var previousPhrase: String?
-    var changed: (() -> Void)?
+/// One fixed reading pane for browsing, comparing versions and confirming a download.
+final class CatalogCard: Plane {
+    private let writing = Plane()
+    private let image = Picture()
+    private var request: Task<Void,Never>?
+    private var poster: String?
 
-    init(_ library:Library, gallery:Gallery, query:String) {
-        self.library = library
-        self.gallery = gallery
-        service = House.Service(library)
+    override init() {
         super.init()
-        search.text = query
+        clipsToBounds = true
+        place(Tint([UIColor(red:0.23,green:0.175,blue:0.155,alpha:1),
+                    UIColor(red:0.092,green:0.086,blue:0.113,alpha:1)]), 0,0,860,1080)
+        place(UIView(),0,0,3,1080).backgroundColor = Ink.chalk.withAlphaComponent(0.35)
+        place(writing,60,0,738,1050)
+        place(image,476,136,302,453)
+        image.round(12)
     }
 
-    override func viewDidLoad() {
-        super.viewDidLoad()
-        stage.place(Tint.room(cool:true),0,0,1920,1080)
-        stage.line("FileList",80,70,650,95,71,weight:.bold,title:true)
-        stage.place(close,833,85,close.idealWidth,71)
-        close.activate = { [weak self] in _ = self?.back() }
-        stage.place(search,80,198,675,76)
-        search.placeholder = "Search films and series"
-        search.accessibilityLabel = "Search FileList"
-        search.accessibilityIdentifier = "FileList title"
-        search.returnKeyType = .search
-        search.autocorrectionType = .no
-        search.clearButtonMode = .whileEditing
-        search.font = Ink.font(35,.medium)
-        search.delegate = self
-        stage.place(go,784,198,go.idealWidth,76)
-        go.activate = { [weak self] in self?.load(select:true) }
-        stage.place(note,80,299,904,82)
-        note.font = Ink.font(30,.medium)
-        note.textColor = Ink.muted
-        note.numberOfLines = 2
-        stage.place(list,68,394,923,590)
-        stage.place(preview,1048,100,794,897)
-        preferred = search
-        load(select:search.text?.isEmpty == false)
+    func clear() {
+        request?.cancel()
+        poster = nil
+        image.clear()
     }
 
-    func textFieldDidEndEditing(_ textField: UITextField) {
-        if previousPhrase != search.text { load(select:true) }
-    }
-
-    private func load(select:Bool,cursor:String? = nil) {
-        let term = (search.text ?? "").trimmingCharacters(in:.whitespacesAndNewlines)
-        previousPhrase = term
-        job?.cancel()
-        if cursor == nil {
-            titles.removeAll()
-            list.reset()
-            preview.isHidden = true
-        }
-        note.text = "Searching FileList…"
-        job = Task { [weak self,service] in
-            do {
-                let page = try await service.catalog(term,cursor:cursor)
-                guard let self, !Task.isCancelled else { return }
-                let count = titles.count
-                var known = Set(titles.map(\.id))
-                titles += page.movies.filter { known.insert($0.id).inserted }
-                list.reset()
-                for film in titles {
-                    list.row(film.title,"FileList result \(list.keys.count)",film.subtitle,enter:{ [weak self] in
-                        self?.describe(film)
-                    }) { [weak self] in self?.choose(film) }
+    func display(_ film:House.Film, in gallery:Gallery, note:String? = nil) {
+        writing.subviews.forEach { $0.removeFromSuperview() }
+        if film.poster != poster {
+            clear()
+            if let source = film.poster {
+                poster = source
+                request = Task { [weak self] in
+                    let picture = await gallery.poster(source)
+                    guard !Task.isCancelled, let self, poster == source else { return }
+                    if let picture { image.image = UIImage(cgImage:picture) }
                 }
-                if let more = page.next_cursor, !more.isEmpty, more != cursor, titles.count > count {
-                    list.row("More titles","More FileList titles",nil) { [weak self] in
-                        self?.load(select:true,cursor:more)
-                    }
-                }
-                if titles.isEmpty {
-                    note.text = term.isEmpty ? "No titles are available right now." : "No matches. Try a shorter title or an IMDb ID."
-                    focus(search)
-                } else {
-                    note.text = term.isEmpty ? "Recently added" : "Results for “" + term + "”"
-                    let i = min(count,titles.count-1)
-                    describe(titles[i])
-                    if select, !search.isFirstResponder, navigation?.topViewController === self { focus(list.keys[i]) }
-                }
-            } catch {
-                if !Task.isCancelled { self?.note.text = HouseIssue.message(error) }
             }
         }
-    }
-
-    private func describe(_ film:House.Film) {
-        preview.isHidden = false
-        preview.display(film,in:gallery)
-    }
-
-    private func choose(_ film:House.Film) {
-        let page = RequestPage(film,library:library,gallery:gallery,service:service)
-        page.changed = changed
-        show(page)
+        let hasArt = film.poster != nil
+        let width: CGFloat = hasArt ? 387 : 720
+        let block = writing.place(Plane(),0,160,width,452)
+        let size: CGFloat = hasArt ? (film.title.count > 25 ? 54 : 67) : 72
+        let title = block.fitted(film.title,0,0,width,size,lines:hasArt ? 4 : 3,weight:.bold,title:true)
+        title.accessibilityIdentifier = "Current title"
+        let facts = block.fitted(House.line(film.type,film.facts),0,title.frame.maxY+16,width,29,lines:3,weight:.medium)
+        var bottom = facts.frame.maxY
+        if !film.scores.isEmpty {
+            let rating = block.fitted(film.scores,0,bottom+17,width,28,lines:2,weight:.semibold,color:Ink.cool)
+            bottom = rating.frame.maxY
+        }
+        block.frame.origin.y = hasArt ? max(127,585-bottom) : 218
+        let y = block.frame.minY + bottom + 32
+        var credits = ""
+        if let who = film.directors, !who.isEmpty { credits = "Directed by \(who). " }
+        if let cast = film.cast, !cast.isEmpty { credits += "With \(cast)." }
+        writing.synopsis(film.overview,credits:credits,y:y,note:note)
     }
 }
 
@@ -116,11 +65,13 @@ final class RequestPage: Screen {
     private let service: House.Service
     private var film: House.Film
     private let list = HouseList()
-    private let art = HouseArt()
+    private let art = CatalogCard()
     private let heading = UILabel()
     private let note = UILabel()
     private let close = Command("Back","Back to results",.pill)
     private let seasons = Command("Seasons","Choose a season",.pill)
+    private var room: House.Queue?
+    private var versions: [(Command,House.Copy)] = []
     private var selected: String?
     private var picking = false
     var changed: (() -> Void)?
@@ -141,21 +92,21 @@ final class RequestPage: Screen {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        stage.place(Tint.room(),0,0,1920,1080)
-        stage.place(art,82,99,838,903)
+        stage.place(Tint.room(cool:true),0,0,1920,1080)
+        stage.place(art,1060,0,860,1080)
         art.display(film,in:gallery)
-        stage.place(heading,994,90,790,84)
+        stage.place(heading,80,101,904,84)
         heading.font = Ink.font(56,.bold,title:true)
-        stage.place(close,993,198,close.idealWidth,72)
+        stage.place(close,80,207,close.idealWidth,72)
         close.activate = { [weak self] in _ = self?.navigation?.popViewController(animated:true) }
-        stage.place(seasons,close.frame.maxX+24,198,seasons.idealWidth,72)
+        stage.place(seasons,close.frame.maxX+24,207,seasons.idealWidth,72)
         seasons.isHidden = true
         seasons.activate = { [weak self] in self?.draw(season:nil) }
-        stage.place(note,994,294,833,102)
+        stage.place(note,80,305,908,110)
         note.font = Ink.font(29,.medium)
         note.numberOfLines = 3
         note.textColor = Ink.muted
-        stage.place(list,980,425,876,570)
+        stage.place(list,68,431,941,570)
         preferred = close
         load()
     }
@@ -165,11 +116,22 @@ final class RequestPage: Screen {
         heading.text = "Checking versions…"
         job = Task { [weak self,service,film] in
             do {
+                async let space = try? service.jobs()
                 let latest = try await service.details(film.id)
                 guard let self, !Task.isCancelled else { return }
                 self.film = latest
                 art.display(latest,in:gallery)
                 draw(season:latest.seasons.count == 1 ? latest.seasons.first : nil)
+                guard let queue = await space, !Task.isCancelled else { return }
+                room = queue
+                for (key,copy) in versions {
+                    if let needed = copy.spaceNeeded(queue) {
+                        key.note.text = needed
+                        key.accessibilityValue = needed
+                        key.setNeedsLayout()
+                        if key.isFocused { describe(copy) }
+                    }
+                }
             } catch {
                 guard let self, !Task.isCancelled else { return }
                 heading.text = "Versions"
@@ -183,6 +145,7 @@ final class RequestPage: Screen {
 
     private func draw(season:String?) {
         list.reset()
+        versions.removeAll()
         let previous = selected
         selected = season
         picking = film.seasons.count > 1 && season == nil
@@ -196,10 +159,12 @@ final class RequestPage: Screen {
         }
         if picking {
             heading.text = "Choose a season"
-            note.text = "Choose a season to see the available versions."
+            note.text = "\(film.seasons.count) seasons available"
             for group in film.seasons {
-                list.row(House.season(group),"Season " + group,nil,enter:{ [weak self] in
-                    self?.note.text = "Choose a season to see its available versions."
+                let count = film.copies(season:group).count
+                let summary = count == 1 ? "One version" : "\(count) versions"
+                list.row(House.season(group),"Season " + group,summary,enter:{ [weak self] in
+                    self?.note.text = "\(self?.film.seasons.count ?? 0) seasons available"
                 }) { [weak self] in self?.draw(season:group) }
             }
         } else {
@@ -208,14 +173,24 @@ final class RequestPage: Screen {
             note.text = options.isEmpty ? "No versions available. Try another title." : "Choose a version to check the space it needs."
             for copy in options {
                 let label = House.line(copy.part == season.map(House.season) ? nil : copy.part,copy.format)
-                list.row(label,"Version \(list.keys.count)",copy.ready ? copy.size : "No sources",enter:{ [weak self] in
-                    self?.note.text = House.line(copy.availability,copy.release)
+                let size = copy.ready ? (copy.spaceNeeded(room) ?? copy.size) : "No sources"
+                let key = list.row(label,"Version \(list.keys.count)",size,enter:{ [weak self] in
+                    self?.describe(copy)
                 }) { [weak self] in self?.review(copy) }
+                versions.append((key,copy))
             }
         }
         if picking, let previous, let key = list.keys.first(where: { $0.accessibilityIdentifier == "Season " + previous }) {
             focus(key)
         } else { focus(list.keys.first ?? close) }
+    }
+
+    private func describe(_ copy:House.Copy) {
+        if let room, copy.spaceNeeded(room) != nil {
+            note.text = House.line(copy.size,room.capacity,copy.release)
+        } else {
+            note.text = House.line(copy.availability,copy.release)
+        }
     }
 
     private func review(_ copy: House.Copy) {
@@ -253,9 +228,9 @@ final class OrderPage: Screen {
     override func viewDidLoad() {
         super.viewDidLoad()
         stage.place(Tint.room(cool:true),0,0,1920,1080)
-        let art = stage.place(HouseArt(),80,88,837,918)
+        let art = stage.place(CatalogCard(),1060,0,860,1080)
         art.display(film,in:gallery)
-        let x:CGFloat = 1007
+        let x:CGFloat = 80
         stage.line("Download to server",x,145,848,85,64,weight:.bold,title:true)
         stage.fitted(House.line(copy.part,copy.format,copy.size),x,282,810,38,lines:2,weight:.semibold)
         stage.fitted(copy.release,x,393,818,29,lines:3,color:Ink.muted)
@@ -299,8 +274,9 @@ final class OrderPage: Screen {
         sent = true
         focus(close)
         add.isHidden = true
-        note.text = "Sending request…"
-        job = Task { [weak self,service] in
+        note.text = "Sending request… You can check its status in Downloads."
+        Task { [weak self,service,changed] in
+            defer { changed?() }
             do {
                 let result = try await service.add(selection)
                 guard let self, !Task.isCancelled else { return }
@@ -317,7 +293,6 @@ final class OrderPage: Screen {
             } catch {
                 if !Task.isCancelled { self?.note.text = HouseIssue.message(error) }
             }
-            self?.changed?()
         }
     }
 

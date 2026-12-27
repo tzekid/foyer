@@ -8,6 +8,9 @@ final class EpisodeCell: UICollectionViewCell {
 
     private let box = Plane()
     private let still = Picture()
+    private weak var gallery: Gallery?
+    private var frameRequest: Task<Void,Never>?
+    private var hasFrame = false
     private let number = UILabel()
     private let name = UILabel()
     private let length = UILabel()
@@ -59,7 +62,12 @@ final class EpisodeCell: UICollectionViewCell {
     required init?(coder: NSCoder) { fatalError() }
 
     func display(_ item: Title, gallery: Gallery, expanded: Bool, following: Bool) {
-        if self.item?.primary != item.primary { still.display(item.primary,in:gallery,width:485) }
+        self.gallery = gallery
+        if self.item?.id != item.id || self.item?.primary != item.primary || self.item?.episodeBackground != item.episodeBackground {
+            frameRequest?.cancel()
+            hasFrame = false
+            still.display(item.primary,in:gallery,width:485,fallback:item.episodeBackground)
+        }
         self.item = item
         self.following = following
         name.text = item.Name
@@ -96,7 +104,19 @@ final class EpisodeCell: UICollectionViewCell {
         let action = item.start > 0 ? "▶  Resume " + FilmTime.stamp(item.start) : "▶  Play"
         play.name.text = value ? (item.play ? action : "About") : ""
         play.alpha = value ? 1 : 0.025
-        still.isHidden = item.primary == nil
+        still.isHidden = item.primary == nil && item.episodeBackground == nil && !hasFrame
+        frameRequest?.cancel()
+        if value, item.primary == nil, item.Trickplay != nil, !hasFrame, let gallery {
+            frameRequest = Task { [weak self] in
+                guard let frame = await gallery.episodeStill(item), !Task.isCancelled, let self,
+                      self.item?.id == item.id, expanded else { return }
+                hasFrame = true
+                still.clear()
+                still.image = UIImage(cgImage:frame)
+                still.isHidden = false
+                setNeedsLayout()
+            }
+        }
         track.isHidden = item.fraction <= 0
         bar.isHidden = track.isHidden
         paint()
