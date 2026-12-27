@@ -1,5 +1,25 @@
 import UIKit
 
+extension UIView {
+    /// Keep a failed opening or a choice of resume points attached to its title.
+    func titleArtwork(_ item:Title, in gallery:Gallery) {
+        place(Tint.room(), 0, 0, 1920, 1080)
+        let ink = UIColor(red: 0.075, green: 0.103, blue: 0.117, alpha: 1)
+        if let backdrop = item.landscape {
+            let wash = place(Picture(), 0, 0, 1920, 1080)
+            wash.display(backdrop, in: gallery, width: 1920)
+            place(Tint([ink, ink.withAlphaComponent(0.94), ink.withAlphaComponent(0.26), .clear],
+                             at: [0, 0.24, 0.62, 0.85], from: CGPoint(x: 0, y: 0.52),
+                             to: CGPoint(x: 1, y: 0.52)), 0, 0, 1920, 1080)
+            place(Tint([.clear, ink], at: [0.42, 0.93]), 0, 0, 1920, 1080)
+        } else if let poster = item.poster {
+            let art = place(Picture(), 1240, 115, 516, 764)
+            art.round(14)
+            art.display(poster, in: gallery, width: 900)
+        }
+    }
+}
+
 final class Picture: UIImageView {
     private var job: Task<Void, Never>?
     private var art: Artwork?

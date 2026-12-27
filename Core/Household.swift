@@ -15,7 +15,7 @@ extension Server {
 }
 
 enum HouseIssue: LocalizedError {
-    case unavailable, denied, changed, noSpace, uncertain, overlong, inProgress, stale, notReady
+    case unavailable, denied, changed, noSpace, uncertain, overlong, inProgress, stale, notReady, notManaged
     var errorDescription: String? {
         switch self {
         case .unavailable: "Couldn’t reach the download service. Your library is still available."
@@ -26,6 +26,7 @@ enum HouseIssue: LocalizedError {
         case .overlong: "Use a shorter title. The limit is 150 characters."
         case .inProgress: "The server is already processing this selection."
         case .stale: "The preview expired or the files changed. Check the list again."
+        case .notManaged: "This title has no managed server files. You can still open it in your library."
         case .notReady: "This title hasn’t appeared in your library yet. Refresh once the import finishes."
         }
     }

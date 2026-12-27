@@ -87,7 +87,7 @@ A skip appears only if Jellyfin supplies timing or an opening chapter has a clea
 | Signing failed | Check your team and bundle identifier on the app target for that device. A simulator can run without a device profile. |
 | The server doesn’t answer | Try the exact address in a browser, including port and proxy folder. If it redirects, enter the final Jellyfin server address. Check the certificate and Local Network permission. |
 | No films or shows appear | Confirm the same viewer can see a video library in Jellyfin. Check that viewing hours permit access and try again. |
-| Only one file fails | Try another title. The preview needs a direct-play source with a known duration. It does not request server transcoding. |
+| A title won’t open | Check whether Jellyfin can read the original file and its running time. For a `.strm` entry, the server must be able to read the link. If the file is still arriving, wait for it to finish. Foyer doesn’t request a server transcode. |
 | Two resume positions appear | Check both times. Choose the position on this device or the one saved on the server. Foyer asks when an interrupted save and later viewing disagree. |
 
 For a useful problem report, include the app build, device, OS, the buttons you pressed and what happened. Remove private media names, server addresses, file paths, account details and sign-in codes.

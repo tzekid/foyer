@@ -58,9 +58,15 @@ extension Library {
         let answer: Choices = try await connection.post("Items/\(id)/PlaybackInfo", preferences)
         guard let session = answer.PlaySessionId, session.isServiceID,
               let media = answer.MediaSources.first(where: { source in
-                  source.SupportsDirectPlay == true && source.RequiresOpening != true &&
-                  source.IsRemote != true && (requested.map { $0 == source.Id } ?? (answer.MediaSources.count == 1 || source.Id == id))
+                  source.SupportsDirectPlay == true && source.canStreamStatically &&
+                  (requested.map { $0 == source.Id } ?? (answer.MediaSources.count == 1 || source.Id == id))
               }), let source = media.Id, source.isServiceID else { throw Failure.unsupported }
+
+        #if FOYER_HOUSEHOLD
+        if media.`Protocol`?.lowercased() == "http" {
+            try await connection.requireFinished(item:id,source:source)
+        }
+        #endif
 
         // Derive the media URL from the chosen server. Never play a path from the metadata.
         let query = ["Static":"true", "MediaSourceId":source, "PlaySessionId":session, "DeviceId":account.device]
@@ -69,9 +75,9 @@ extension Library {
         else { throw Failure.invalid }
         let edition = SceneCredits.Edition(server: account.serverID, item: id, source: source,
                                            tag: media.ETag ?? "", size: media.Size ?? 0,
-                                           duration: media.RunTimeTicks ?? title.duration)
+                                           duration: media.RunTimeTicks.flatMap { $0 > 0 ? $0 : nil } ?? title.duration)
         // Jellyfin can count an unknown-length video as completed on the first heartbeat.
-        guard edition.duration > 0 else { throw Failure.unsupported }
+        guard edition.duration > 0 else { throw Failure.unknownDuration }
         return FilmSource(title: title, media: media, session: session, edition: edition,
                           server: account.server, url: url, authorization: header)
     }

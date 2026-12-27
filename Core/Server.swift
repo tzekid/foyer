@@ -2,7 +2,23 @@ import Foundation
 
 enum Failure: Error, Equatable, LocalizedError {
     case address, insecure, unavailable, invalid, redirect, identity, signIn, refused
-    case expired, missing, busy, offline, storage, unsupported, interrupted, changed
+    case expired, missing, busy, offline, storage, unsupported, unknownDuration, interrupted, changed
+
+    #if FOYER_HOUSEHOLD
+    case sourceCheck, arriving(Int?)
+    #endif
+
+    var playbackHeading: String? {
+        switch self {
+        #if FOYER_HOUSEHOLD
+        case .arriving(let progress):
+            "Still downloading" + (progress.map { "  ·  \($0)%" } ?? "")
+        case .sourceCheck: "Download status unavailable"
+        #endif
+        case .unknownDuration: "Video isn’t ready"
+        default: nil
+        }
+    }
 
     static let accessMessage = "Jellyfin isn’t allowing this account to watch right now. Check your viewing hours or try again later."
     static func accessError(_ error: Error) -> String {
@@ -24,7 +40,12 @@ enum Failure: Error, Equatable, LocalizedError {
         case .busy: "The server is busy. Give it a moment and try again."
         case .offline: "The connection was lost. Check your network and try again."
         case .storage: "Couldn’t update the saved sign-in on this device. Try again."
-        case .unsupported: "This version can’t play this file directly. Try another version of the title."
+        case .unsupported: "Jellyfin didn’t offer a playable copy. Check that the file is available on the server."
+        case .unknownDuration: "Jellyfin couldn’t read the running time. Wait a moment, then try again."
+        #if FOYER_HOUSEHOLD
+        case .sourceCheck: "Couldn’t check whether this download has finished. Please try again."
+        case .arriving: "You can play this title when the download finishes. Check its progress in Downloads."
+        #endif
         case .interrupted: "Playback stopped unexpectedly. You can try again from here."
         case .changed: "Your place changed on another device."
         }

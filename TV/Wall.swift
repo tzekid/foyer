@@ -8,6 +8,7 @@ final class Wall: LibraryPage, UICollectionViewDataSource, UICollectionViewDeleg
     private let count = UILabel()
     private let criteria = UILabel()
     private let order = Command("Sort and filter", "Sort and filter", .pill, size: 29)
+    private lazy var orderGap = stage.bridge(66, 184, 942, 8)
     private let empty = Plane()
     private var pager: Task<Void,Never>?
     private var opening: Task<Void,Never>?
@@ -51,8 +52,7 @@ final class Wall: LibraryPage, UICollectionViewDataSource, UICollectionViewDeleg
         criteria.textColor = Ink.muted
         stage.place(order, 994 - order.idealWidth, 119, order.idealWidth, 64)
         order.activate = { [weak self] in self?.edit() }
-        let step = stage.bridge(66, 184, 942, 8)
-        step.preferredFocusEnvironments = [order]
+        orderGap.preferredFocusEnvironments = [order]
         grid.contentInsetAdjustmentBehavior = .never
         grid.backgroundColor = .clear
         grid.showsVerticalScrollIndicator = false
@@ -80,6 +80,16 @@ final class Wall: LibraryPage, UICollectionViewDataSource, UICollectionViewDeleg
         if let filters { return filters.first }
         if visible.isEmpty { return empty.subviews.first(where: { $0 is Command }) ?? order }
         return grid.cellForItem(at: IndexPath(item: position, section: 0)) ?? grid
+    }
+
+    override func didUpdateFocus(in context: UIFocusUpdateContext, with coordinator: UIFocusAnimationCoordinator) {
+        super.didUpdateFocus(in: context, with: coordinator)
+        if context.nextFocusedView === order {
+            // Down returns to the same poster, including after closing a filter.
+            orderGap.preferredFocusEnvironments = first.flatMap { $0 === order ? nil : [$0] } ?? []
+        } else {
+            orderGap.preferredFocusEnvironments = [order]
+        }
     }
 
     override var pageBack: Bool { filters != nil }

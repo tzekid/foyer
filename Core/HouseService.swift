@@ -1,8 +1,47 @@
 #if FOYER_HOUSEHOLD
 import Foundation
 
+extension Transport {
+    /// A growing file may look seekable long before its last byte arrives.
+    /// Hold it outside the player, with no start or progress report.
+    func requireFinished(item: String, source: String) async throws {
+        guard server.hasHousehold else { return }
+        struct Status: Decodable, Sendable {
+            let version: Int
+            let state: String
+            let buffered_bytes, total_bytes: Int64?
+        }
+        let status: Status
+        do {
+            status = try await household(.source,["item":item,"source":source])
+        } catch HouseIssue.notManaged {
+            // A regular Jellyfin link has no entry in the download service.
+            return
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch HouseIssue.denied {
+            throw Failure.refused
+        } catch {
+            throw Failure.sourceCheck
+        }
+        guard status.version == 1 else { throw Failure.sourceCheck }
+        switch status.state {
+        case "complete": return
+        case "ready":
+            var percent: Int?
+            if let bytes = status.buffered_bytes, bytes >= 0,
+               let total = status.total_bytes, total > 0, bytes <= total {
+                percent = min(99, Int(Double(bytes) / Double(total) * 100))
+            }
+            throw Failure.arriving(percent)
+        default: throw Failure.sourceCheck
+        }
+    }
+}
+
 extension House {
     enum Route: String {
+        case source = "tv/source"
         case catalog, details = "movie", contents, jobs, storage, download
         case removePreview = "storage/preview", remove = "storage/delete"
         case cancelPreview = "download/cancel-preview", cancel = "download/cancel"

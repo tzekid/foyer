@@ -37,7 +37,7 @@ while let line = readLine() {
         states += 1
         continue
     }
-    precondition(v.count == 11)
+    precondition(v.count == 12)
     let b = v.prefix(4).map { $0 == "true" }
     let report = Decisions.report(viewer: b[0], settled: b[1], reachable: b[2], unchanged: b[3])
     let cast = Decisions.inScene(edition: b[0], credit: b[1], start: b[2] ? 7 : 8, end: b[3] ? 8 : 7, time: 7)
@@ -52,10 +52,12 @@ while let line = readLine() {
     precondition(String(skip) == v[9])
     let start = Decisions.canStartOnTV(permission:b[0], viewer:b[1], idle:b[2], edition:b[3])
     precondition(String(start) == v[10])
+    let route = Decisions.staticRoute(http:b[0], file:b[1], remote:b[2], dynamic:b[3])
+    precondition(String(route) == v[11])
     count += 1
 }
 precondition(count == 16 && states == Decisions.Phase.allCases.count * (Decisions.Event.allCases.count + 2))
-print(count * 7 + states, "Swift results match Lean")
+print(count * 8 + states, "Swift results match Lean")
 SWIFT
 xcrun swiftc -O "$scratch/Decisions.swift" "$scratch/main.swift" -o "$scratch/read"
 "$scratch/read" < "$scratch/examples"

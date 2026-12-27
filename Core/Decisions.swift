@@ -49,10 +49,15 @@ enum Decisions {
         .waitForPicture, .waitForPicture, .waitForPicture, .waitForPicture,
         .retry, .retry, .ask, .send,
     ]
+    private static let routes = [false, false, false, false, true, false, false, false, true, false, true, false, true, false, true, false]
     private static let windows = [false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, true]
 
     private static func key(_ a: Bool, _ b: Bool, _ c: Bool, _ d: Bool) -> Int {
         (a ? 8 : 0) + (b ? 4 : 0) + (c ? 2 : 0) + (d ? 1 : 0)
+    }
+
+    static func staticRoute(http: Bool, file: Bool, remote: Bool, dynamic: Bool) -> Bool {
+        routes[key(http, file, remote, dynamic)]
     }
 
     static func report(viewer: Bool, settled: Bool, reachable: Bool, unchanged: Bool) -> Report {

@@ -58,7 +58,13 @@ final class PreferencesPage: LibraryPage {
     private var rows: [Part:Command] = [:]
     private var choices: [(Command, () -> Bool)] = []
     private var selectedButton: Command?
-    private var inPanel = false
+    private lazy var crossing = stage.bridge(996, 142, 49, 845)
+    private var inPanel = false {
+        didSet {
+            if inPanel, let row = first { crossing.preferredFocusEnvironments = [row] }
+            else { crossing.preferredFocusEnvironments = [detail] }
+        }
+    }
     private let preview = Captions()
     private let image = Picture()
     private var probe: Task<Void,Never>?
@@ -83,8 +89,6 @@ final class PreferencesPage: LibraryPage {
             stage.place(item, 79, 156 + CGFloat(index)*103, 912, 85)
             rows[part] = item
         }
-        let guide = stage.bridge(996, 142, 49, 845)
-        guide.preferredFocusEnvironments = [detail]
         job = Task { [weak self,library] in
             guard let feed = try? await library.home(), !Task.isCancelled, let self else { return }
             if let art = feed.picks.compactMap(\.landscape).first { image.display(art, in: gallery, width: 1200) }

@@ -716,6 +716,12 @@ private extension Player {
     func ask(_ title: String, note: String, actions: [(String,(Player) -> Void)]) {
         projection?.pause()
         clear(.blocked)
+        if !settled {
+            overlay.titleArtwork(item,in:gallery)
+            let caption = item.episode ? item.headline + "   " + item.number : item.line
+            overlay.line(caption,88,209,995,52,32,weight:.semibold)
+            overlay.fitted(item.Name,84,276,985,78,lines:2,weight:.bold,title:true)
+        }
         let height = 220 + CGFloat(actions.count)*88
         let paper = overlay.place(Plane(), 80, 999-height, 1070, height)
         paper.backgroundColor = UIColor(white: 0.045, alpha: 0.955)
@@ -796,14 +802,14 @@ private extension Player {
     func problem(_ error: Failure) {
         pause()
         guard mode != .leaving || closeAfterReport else { return }
-        let whereStopped = actual > 0 ? "   " + FilmTime.stamp(actual) : ""
+        let whereStopped = settled && actual > 0 ? "   " + FilmTime.stamp(actual) : ""
         if error == .expired || error == .identity {
             remember()
             navigation?.expired()
             return
         }
         if settled { interrupted = remember() }
-        let text = closeAfterReport ? "Couldn’t confirm your place" : (settled ? "Playback paused" : "Couldn’t play this title")
+        let text = closeAfterReport ? "Couldn’t confirm your place" : (settled ? "Playback paused" : (error.playbackHeading ?? "Couldn’t play this title"))
         ask(text, note: Failure.message(error) + whereStopped, actions: [
             ("Try again", { page in
                 if page.closeAfterReport, page.settled { page.leave() }

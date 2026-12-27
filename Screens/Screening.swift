@@ -18,6 +18,7 @@ final class Screening {
     private(set) var length: Int64
     private(set) var waitText: String?
     private(set) var fault: String?
+    private(set) var faultTitle = "Playback stopped"
     private(set) var subtitle = ""
     private(set) var pictures: [SubtitleImage] = []
     private(set) var previewImage: CGImage?
@@ -476,6 +477,7 @@ final class Screening {
         stopClock()
         holdPosition()
         phase = .issue
+        faultTitle = settled ? "Playback stopped" : ((error as? Failure)?.playbackHeading ?? "Couldn’t play this title")
         fault = Failure.message(error)
         panel = nil
         person = nil

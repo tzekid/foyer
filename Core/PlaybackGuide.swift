@@ -29,8 +29,8 @@ extension Title {
         guard play, let sources = MediaSources, sources.count > 1 else { return [] }
         var seen = Set<String>()
         let choices = sources.enumerated().compactMap { index,source -> Cut? in
-            guard let key = source.Id, key.isServiceID, source.IsRemote != true,
-                  source.RequiresOpening != true, source.SupportsDirectPlay != false,
+            guard let key = source.Id, key.isServiceID, source.canStreamStatically,
+                  source.SupportsDirectPlay != false,
                   seen.insert(key).inserted else { return nil }
             let name = (source.Name ?? "").trimmingCharacters(in:.whitespacesAndNewlines)
             let duration = source.RunTimeTicks.flatMap { $0 > 0 ? FilmTime.stamp($0) : nil }

@@ -404,7 +404,7 @@ struct PlaybackView: View {
                 Button(device + "   " + FilmTime.stamp(local)) { model.choose(server:false) }.buttonStyle(CinemaButton())
                 Button("Decide later") { model.leave() }.buttonStyle(.plain)
             } else if let fault = model.fault {
-                Text("Playback stopped").font(.marquee(31))
+                Text(model.faultTitle).font(.marquee(31))
                 Text(fault).fixedSize(horizontal:false,vertical:true)
                 if model.position > 0 { Text("At " + FilmTime.stamp(model.position)).foregroundStyle(Light.quieter) }
                 HStack {

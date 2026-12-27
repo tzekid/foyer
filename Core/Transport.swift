@@ -181,6 +181,7 @@ extension Transport {
                 return try JSONDecoder().decode(T.self,from:body)
             case 401,403: throw HouseIssue.denied
             case 404,409,410,400:
+                if endpoint == .source && http.statusCode == 404 { throw HouseIssue.notManaged }
                 if endpoint.removal { throw HouseIssue.stale }
                 if endpoint == .details || endpoint == .contents || endpoint == .download { throw HouseIssue.changed }
                 throw HouseIssue.unavailable

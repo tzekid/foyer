@@ -22,6 +22,21 @@ final class Find: LibraryPage, UITextFieldDelegate {
     private var search: Task<Void,Never>?
     private var query: String { field.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "" }
 
+    // Both sides of a gap need a destination. A fixed target traps Up
+    // on the first genre and sends a wide result to the nearest genre.
+    private weak var lastGenre: Command?
+    private lazy var fieldGap = stage.bridge(76, 226, 921, 11)
+    private lazy var resultGap = stage.bridge(76, 328, 921, 54)
+
+    private func routeFocus(_ next: UIView?) {
+        let inGenres = next?.isDescendant(of: shortcuts) == true
+        let inResults = next?.isDescendant(of: list) == true
+        if inGenres, let choice = next as? Command { lastGenre = choice }
+        guard let genre = lastGenre else { return }
+        fieldGap.preferredFocusEnvironments = inGenres || inResults ? [field] : [genre]
+        resultGap.preferredFocusEnvironments = inResults ? [genre] : keys.first.map { [$0] } ?? []
+    }
+
     override var first: UIView? { field }
     override var pageBack: Bool { !field.isFocused && !field.isFirstResponder }
 
@@ -79,10 +94,8 @@ final class Find: LibraryPage, UITextFieldDelegate {
                     x += key.idealWidth + 14
                 }
                 shortcuts.contentSize = CGSize(width:x, height:75)
-                let step = stage.bridge(76, 226, 907, 11)
-                if let first = shortcuts.subviews.first(where: { $0 is Command }) {
-                    step.preferredFocusEnvironments = [first]
-                }
+                lastGenre = shortcuts.subviews.compactMap { $0 as? Command }.first
+                routeFocus(preferred)
             } catch {
                 if error as? Failure == .expired && self?.current == true { self?.navigation?.expired() }
             }
@@ -94,7 +107,10 @@ final class Find: LibraryPage, UITextFieldDelegate {
 
     private func set(_ phrase: String) {
         field.text = phrase
-        if phrase.isEmpty { shortcuts.setContentOffset(.zero, animated: false) }
+        if phrase.isEmpty {
+            lastGenre = shortcuts.subviews.compactMap { $0 as? Command }.first
+            shortcuts.setContentOffset(.zero, animated: false)
+        }
         focusResult = !phrase.isEmpty
         focus(field)
         searchChanged()
@@ -102,6 +118,8 @@ final class Find: LibraryPage, UITextFieldDelegate {
 
     override func didUpdateFocus(in context: UIFocusUpdateContext, with coordinator: UIFocusAnimationCoordinator) {
         super.didUpdateFocus(in: context, with: coordinator)
+        routeFocus(context.nextFocusedView)
+        if !context.focusHeading.isEmpty { focusResult = false }
         if context.nextFocusedView === field && focusResult {
             coordinator.addCoordinatedAnimations(nil) { [weak self] in self?.showFirstResult() }
         }
@@ -186,6 +204,7 @@ final class Find: LibraryPage, UITextFieldDelegate {
             y += 94
         }
         list.contentSize = CGSize(width:944, height:y)
+        routeFocus(preferred)
         if let first = entries.first { preview(first) }
     }
 

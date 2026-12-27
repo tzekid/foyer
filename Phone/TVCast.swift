@@ -108,7 +108,7 @@ struct TVCast: View {
             try Task.checkCancellation()
             item = film
             guard let id = session.sourceID, session.hasTime, film.duration == session.item.duration,
-                  let media = film.MediaSources?.first(where: { $0.Id == id && $0.IsRemote != true }),
+                  let media = film.MediaSources?.first(where: { $0.Id == id && $0.canStreamStatically }),
                   let duration = media.RunTimeTicks, duration == session.item.duration,
                   let size = media.Size, let tag = media.ETag else { return }
             let edition = SceneCredits.Edition(server:library.account.serverID,item:film.id,

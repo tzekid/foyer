@@ -32,20 +32,7 @@ final class Feature: Screen {
         resetStage()
         people.removeAll()
         shelf = nil
-        stage.place(Tint.room(), 0, 0, 1920, 1080)
-        let ink = UIColor(red: 0.075, green: 0.103, blue: 0.117, alpha: 1)
-        if let backdrop = item.landscape {
-            let wash = stage.place(Picture(), 0, 0, 1920, 1080)
-            wash.display(backdrop, in: gallery, width: 1920)
-            stage.place(Tint([ink, ink.withAlphaComponent(0.94), ink.withAlphaComponent(0.26), .clear],
-                             at: [0, 0.24, 0.62, 0.85], from: CGPoint(x: 0, y: 0.52),
-                             to: CGPoint(x: 1, y: 0.52)), 0, 0, 1920, 1080)
-            stage.place(Tint([.clear, ink], at: [0.42, 0.93]), 0, 0, 1920, 1080)
-        } else if let poster = item.poster {
-            let art = stage.place(Picture(), 1240, 115, 516, 764)
-            art.round(14)
-            art.display(poster, in: gallery, width: 900)
-        }
+        stage.titleArtwork(item,in:gallery)
         let info = stage.place(Plane(), 80, 0, 1050, 800)
         var y: CGFloat = 0
         if item.episode {

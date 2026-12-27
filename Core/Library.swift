@@ -78,6 +78,16 @@ struct Media: Decodable, Sendable {
     let RunTimeTicks: Int64?
     let Container: String?
     let IsRemote: Bool?
+    let `Protocol`: String?
+    let IsInfiniteStream: Bool?
+
+    /// Jellyfin can read an HTTP source and serve its bytes at the same
+    /// authenticated static endpoint as a file. Never follow the source path.
+    var canStreamStatically: Bool {
+        let kind = self.`Protocol`?.lowercased()
+        return Decisions.staticRoute(http:kind == "http",file:kind == nil || kind == "file",
+                                     remote:IsRemote == true,dynamic:RequiresOpening == true || IsInfiniteStream == true)
+    }
     let SupportsDirectPlay: Bool?
     let RequiresOpening: Bool?
     let DefaultAudioStreamIndex: Int?

@@ -30,6 +30,8 @@ Jellyfin can put the last version watched first in a playback response. The firs
 4. **Report.** Serialize writes for the active viewer. Check progress on the server before sending a report and read it back after. The extra requests help detect viewing on another device and Jellyfin’s treatment of the beginning and end of a film. A second client could write between the checks.
 5. **Leave.** Save a local recovery point before waiting for a stop. A completed stop can clear its own receipt. A failure leaves a choice if the server and local copy later disagree.
 
+A `.strm` entry can point to an HTTP file. Jellyfin calls the source remote because it lives elsewhere. If Jellyfin offers direct play, Foyer asks the signed-in server for the selected edition’s bytes. It never opens the path from the library record. The [route rule](../Proof/Decisions.lean) rejects live sources and those that need a separate opening step. Requiring a known running time prevents a first progress report from marking an unscanned file as watched.
+
 The application builds authenticated media requests from the server you chose. [Transport](../Core/Transport.swift) rejects redirects and uses an ephemeral session. [Tools/prepare](../Tools/prepare) checks a pinned engine source, applies a loopback-only listener change and checks the result. The local relay should stay on the playing device. AirPlay and playback through external receivers have not been qualified.
 
 ### Browsing while the server is busy

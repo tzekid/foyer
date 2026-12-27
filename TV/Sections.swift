@@ -96,7 +96,8 @@ final class Sections: Screen {
         time.font = Ink.font(31, .medium)
         time.textAlignment = .right
         time.adjustsFontSizeToFitWidth = true
-        route = stage.bridge(55, 118, 1800, 18)
+        // Leave the guide between the tab bar and the highest content button.
+        route = stage.bridge(55, 112, 1800, 6)
         display(.watch)
     }
 
