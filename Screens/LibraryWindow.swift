@@ -49,7 +49,7 @@ struct LibraryWindow: View {
         .alert("Foyer",isPresented:Binding(get:{ room.issue != nil },set:{ if !$0 { room.issue = nil } })) {
             Button("OK") { room.issue = nil }
         } message: { Text(room.issue ?? "") }
-        .task(id:room.now?.id) {
+        .task(id:room.now?.copy == nil ? room.now?.id : nil) {
             guard let ticket = room.now, ticket.copy == nil else { return }
             while !Task.isCancelled {
                 do { try await Task.sleep(for:.seconds(30)) } catch { return }

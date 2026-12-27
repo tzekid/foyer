@@ -48,21 +48,23 @@ final class ViewerLink {
         do {
             if saved == nil && canRemember { saved = try SignIns.saved() }
             guard let saved else { return }
+            try DeviceCopy.migrate(saved)
             let candidate = saved.library()
             do {
                 let allowed = try await candidate.verify()
                 guard request == generation else { candidate.connection.close(); return }
                 access = candidate
                 room?.permitted = allowed
-                if !allowed { room?.copies.clear() }
+                room?.copies.setAccess(allowed)
             } catch {
                 guard request == generation else { candidate.connection.close(); return }
-                guard error as? Failure == .offline || error as? Failure == .busy else {
-                    if [.refused,.expired,.identity].contains(error as? Failure) {
-                        DeviceShelf(candidate).clear()
-                    }
-                    throw error
-                }
+                let failure = error as? Failure
+                if failure == .refused || failure == .expired { DeviceCopy.setAccess(false,for:saved) }
+                // A captive portal or unavailable gateway cannot verify the
+                // viewer. Only offer previously authorized, local playback.
+                guard !Task.isCancelled,
+                      [.offline,.busy,.unavailable,.invalid,.redirect,.missing].contains(failure)
+                else { throw error }
                 let local = ScreeningRoom(candidate)
                 guard !local.copies.entries.isEmpty else { throw error }
                 local.offlineOnly = true
@@ -91,8 +93,9 @@ final class ViewerLink {
             throw error
         }
         let old = access
-        if let room { room.copies.clear() }
-        else if let saved { DeviceShelf(saved.library()).clear() }
+        room?.copies.halt()
+        DeviceCopy.discard(except:remember && canRemember ? account : nil)
+        DeviceCopy.setAccess(permitted,for:account)
         generation += 1
         access = candidate
         room?.permitted = permitted
@@ -107,7 +110,8 @@ final class ViewerLink {
 
     func expire() {
         generation += 1
-        room?.copies.clear()
+        room?.copies.halt()
+        if let saved { DeviceCopy.setAccess(false,for:saved) }
         access?.connection.close()
         access = nil
         busy = false
@@ -130,8 +134,8 @@ final class ViewerLink {
         }
         generation += 1
         let old = access ?? saved?.library()
-        if let room { room.copies.clear() }
-        else if let old { DeviceShelf(old).clear() }
+        room?.copies.halt()
+        DeviceCopy.discard()
         saved = nil
         access = nil
         switching = false
@@ -151,11 +155,12 @@ final class ViewerLink {
             let allowed = try await access.verify()
             if generation == turn && !Task.isCancelled {
                 room?.permitted = allowed
-                if !allowed { room?.copies.clear() }
+                room?.copies.setAccess(allowed)
                 blocked = false
             }
         } catch {
             guard generation == turn, !Task.isCancelled else { return }
+            if error as? Failure == .refused { room?.copies.setAccess(false) }
             if error as? Failure == .expired { expire() }
             else { problem = Failure.accessError(error) }
         }
@@ -199,14 +204,15 @@ extension ViewerLink {
             let allowed = try await session.library.verify()
             guard room === session, !Task.isCancelled else { return false }
             session.permitted = allowed
-            if !allowed { session.copies.clear() }
+            session.copies.setAccess(allowed)
             if session.offlineOnly { session.offlineOnly = false }
             return true
         } catch {
             guard !Task.isCancelled, room === session else { return false }
             if error as? Failure == .expired { expire() }
             else if error as? Failure == .identity || error as? Failure == .refused {
-                session.copies.clear()
+                if error as? Failure == .refused { session.copies.setAccess(false) }
+                else { session.copies.halt() }
                 blocked = true
                 problem = Failure.accessError(error)
             }

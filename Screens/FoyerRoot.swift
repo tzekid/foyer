@@ -3,6 +3,7 @@ import SwiftUI
 struct FoyerRoot: View {
     @State private var viewer = ViewerLink()
     @State private var leftApp = false
+    @State private var confirmingSignOut = false
     @State private var returning:Task<Void,Never>?
     private var covered:Bool {
         #if os(iOS)
@@ -40,7 +41,10 @@ struct FoyerRoot: View {
                     Button("Change server") { viewer.switching = true }
                         .buttonStyle(CinemaButton())
                     if viewer.saved != nil {
-                        Button("Sign out",role:.destructive) { viewer.signOut() }.buttonStyle(.plain)
+                        Button("Sign out",role:.destructive) { confirmingSignOut = true }.buttonStyle(.plain)
+                            .confirmationDialog("Sign out of this library?",isPresented:$confirmingSignOut,titleVisibility:.visible) {
+                                Button("Sign out",role:.destructive) { viewer.signOut() }
+                            } message: { Text("Signing out removes any downloads on this device. Your server keeps the originals.") }
                     }
                 }
                 .multilineTextAlignment(.center)

@@ -58,10 +58,12 @@ For a first check, start a film, pause it somewhere in the middle and leave play
 
 On iPhone or Mac, leave **Stay signed in** on when you connect. Your Jellyfin profile needs playback and download permission without viewing hours.
 
-1. Open a movie or choose an episode and select **Download**. If the film has multiple versions, choose the one you want first. Foyer saves the original quality and audio tracks, so a film can take several gigabytes.
+1. Open a movie or choose an episode and select **Download to iPhone** or **Download to Mac**. For a regular file, Foyer shows the size when available. Choose the version you want first. A version needs its own downloadable Jellyfin item or a verified, complete server import. Foyer saves the original quality and audio tracks, so a film can take several gigabytes.
 2. On **Watch**, choose the down arrow. Look for **On this iPhone** or **On this Mac**. Keep Foyer open on Wi-Fi until the card offers **Play**. You can queue several titles. A paused download can continue from its last complete part when the server confirms the file is unchanged.
-3. When you’re offline, open Foyer. If the server can’t be reached, your saved videos appear after a brief connection check. If you’re still in the library, use the same down arrow. Select **Play** or **Resume** there to use the device copy.
-4. To free space, open the card’s **…** menu and remove the download. Your server keeps the original. Signing out or changing accounts clears this device’s downloads.
+3. When you’re offline, open Foyer. If the server can’t be reached, your saved videos appear after a brief connection check. If you’re still in the library, use the same down arrow. Select **Play** or **Resume** there to use the device copy. If the server goes offline while you’re browsing, Play on an open film or episode can use the matching download too.
+4. To free space, open the card’s **…** menu and remove the download. Your server keeps the original. Signing out, changing viewers or connecting to a different server address clears downloads on this device.
+
+If your session expires, sign in again with **Stay signed in** at the same address with the same account. Your downloads reappear when Jellyfin confirms access. If the server refuses access, the videos stay locked even if you disconnect.
 
 Your place is saved on the device. Opening the title online checks for progress from other devices before updating Jellyfin. Foyer includes embedded subtitles and tries to save supported external tracks. The card tells you if a subtitle file couldn’t be saved.
 

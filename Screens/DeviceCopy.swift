@@ -14,11 +14,52 @@ struct DeviceCopy: Codable, Sendable, Identifiable {
     var missingCaptions = 0
     var id: String { edition.item }
 
-    static func folder(for account: Account) -> URL {
-        let scope = SHA256.hash(data:Data((account.id + "|" + account.device).utf8))
-            .map { String(format:"%02x",$0) }.joined()
-        return URL.applicationSupportDirectory.appending(path:"Offline/\(scope)",directoryHint:.isDirectory)
+    private static let shelf = URL.applicationSupportDirectory.appending(path:"Offline",directoryHint:.isDirectory)
+
+    private static func directory(_ key: String) -> URL {
+        let scope = SHA256.hash(data:Data(key.utf8)).map { String(format:"%02x",$0) }.joined()
+        return shelf.appending(path:scope,directoryHint:.isDirectory)
     }
+
+    /// Keep a viewer's copies across a session renewal at the same server address.
+    static func folder(for account: Account) -> URL { directory(account.id) }
+
+    /// Build 41 included the per-login device ID. Move before verifying the old
+    /// session, while the keychain still has that ID. A rename doesn't copy video.
+    static func migrate(_ account: Account) throws {
+        let legacy = directory(account.id + "|" + account.device)
+        let current = folder(for:account)
+        let fm = FileManager.default
+        if fm.fileExists(atPath:legacy.path), !fm.fileExists(atPath:current.path) {
+            do { try fm.moveItem(at:legacy,to:current) }
+            catch { throw Failure.storage }
+        }
+    }
+
+    /// Only a deliberate change of viewer or sign-out discards another shelf.
+    static func discard(except account: Account? = nil) {
+        let keeping = account.map { folder(for:$0).lastPathComponent }
+        let fm = FileManager.default
+        for dir in (try? fm.contentsOfDirectory(at:shelf,includingPropertiesForKeys:nil)) ?? [] {
+            let name = dir.lastPathComponent
+            guard name != keeping, name.count == 64, name.allSatisfy(\.isHexDigit) else { continue }
+            try? fm.removeItem(at:dir)
+        }
+    }
+
+    // Remember a denial across restarts. A later connection failure cannot
+    // grant access. Only a verified, unrestricted viewer unlocks this shelf.
+    static func setAccess(_ allowed: Bool, for account: Account) {
+        let key = "locked." + folder(for:account).lastPathComponent
+        if allowed { UserDefaults.standard.removeObject(forKey:key) }
+        else { UserDefaults.standard.set(true,forKey:key) }
+    }
+
+    static func locked(_ account: Account) -> Bool {
+        UserDefaults.standard.bool(forKey:"locked." + folder(for:account).lastPathComponent)
+    }
+
+    var resumable: Bool { modified != nil || media.Protocol?.lowercased() == "http" }
 
     static func bytes(_ url: URL) -> Int64 {
         // A resumed transfer appends to this same URL. Discard its old size.
@@ -60,7 +101,7 @@ struct DeviceCopy: Codable, Sendable, Identifiable {
 
     func plan(in library: Library) throws -> ViewingPlan {
         let dir = Self.folder(for:library.account).appending(path:id)
-        guard ready(in:dir), Self.read(dir,account:library.account)?.edition == edition else {
+        guard !Self.locked(library.account), ready(in:dir), Self.read(dir,account:library.account)?.edition == edition else {
             throw Failure.missing
         }
         let source = FilmSource(title:title,media:media,session:"",edition:edition,
@@ -193,8 +234,9 @@ actor DeviceTransfer {
         }
     }
 
-    /// Keep a prefix only with a matching edition, total and HTTP validator.
-    /// A managed server without a validator gets one continuous request.
+    /// Resume exact editions only. Ordinary files need a server validator.
+    /// The household service pins a completed import to its backing file and
+    /// rejects changed bytes even when Jellyfin omits Last-Modified.
     func fetch(_ item: Title, dir: URL, update: @escaping Update) async throws -> DeviceCopy {
         try await authorize()
         let plan = try await ViewingPlan.prepare(item,in:library)
@@ -210,8 +252,9 @@ actor DeviceTransfer {
             try fm.removeItem(at:finished)
         }
         var offset = DeviceCopy.bytes(part)
-        var chunked = source.media.Protocol?.lowercased() == "file"
-        if !chunked || old?.modified == nil || offset >= total || old?.edition != source.edition || old?.total != total {
+        let managed = source.media.Protocol?.lowercased() == "http"
+        var chunked = true
+        if old?.resumable != true || offset > total || old?.edition != source.edition || old?.total != total {
             if fm.fileExists(atPath:part.path) { try fm.removeItem(at:part) }
             offset = 0
         }
@@ -248,7 +291,7 @@ actor DeviceTransfer {
                 try record.write(dir)
                 try fm.moveItem(at:temp,to:part)
             } else {
-                guard record.modified == stamp, stamp != nil else { throw CopyProblem.changed }
+                guard record.modified == stamp, managed || stamp != nil else { throw CopyProblem.changed }
                 let handle = try FileHandle(forWritingTo:part)
                 defer { try? handle.close() }
                 guard try handle.seekToEnd() == UInt64(offset) else { throw CopyProblem.incomplete }
@@ -256,7 +299,7 @@ actor DeviceTransfer {
             }
             offset += count
             await update(record,offset)
-            if offset < total && stamp == nil {
+            if offset < total && stamp == nil && !managed {
                 // Older servers omit validators. Restart once as a single response.
                 guard chunked else { throw CopyProblem.incomplete }
                 chunked = false

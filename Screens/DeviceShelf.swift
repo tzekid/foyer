@@ -27,6 +27,11 @@ final class DeviceShelf {
         self.library = library
         worker = DeviceTransfer(library)
         root = DeviceCopy.folder(for:library.account)
+        load()
+    }
+
+    private func load() {
+        guard !DeviceCopy.locked(library.account) else { return }
         for dir in (try? FileManager.default.contentsOfDirectory(at:root,includingPropertiesForKeys:nil)) ?? [] {
             guard let copy = DeviceCopy.read(dir,account:library.account) else { continue }
             let ready = copy.ready(in:dir)
@@ -36,10 +41,16 @@ final class DeviceShelf {
         entries.sort { ($0.copy?.date ?? .distantPast) > ($1.copy?.date ?? .distantPast) }
     }
 
+    func setAccess(_ allowed: Bool) {
+        DeviceCopy.setAccess(allowed,for:library.account)
+        if !allowed { halt() }
+        else if entries.isEmpty { load() }
+    }
+
     func directory(_ id: String) -> URL { root.appending(path:id,directoryHint:.isDirectory) }
 
     func save(_ title: Title) {
-        guard title.play, title.id.isServiceID, running != title.id, !queue.contains(title.id) else { return }
+        guard !DeviceCopy.locked(library.account), title.play, title.id.isServiceID, running != title.id, !queue.contains(title.id) else { return }
         if let index = entries.firstIndex(where:{ $0.id == title.id }) {
             if entries[index].ready { return }
             entries[index].problem = nil
@@ -53,7 +64,7 @@ final class DeviceShelf {
         let id = queue.removeFirst()
         guard let title = entries.first(where:{ $0.id == id })?.title else { return }
         running = id
-        if let index = entries.firstIndex(where:{ $0.id == id }), entries[index].copy?.modified == nil {
+        if let index = entries.firstIndex(where:{ $0.id == id }), entries[index].copy?.resumable != true {
             entries[index].received = 0
         }
         generation += 1
@@ -129,13 +140,12 @@ final class DeviceShelf {
         entries.removeAll { $0.id == id }
     }
 
-    func clear() {
+    func halt() {
         generation += 1
         queue.removeAll()
         task?.cancel()
         task = nil
         running = nil
         entries.removeAll()
-        try? FileManager.default.removeItem(at:root)
     }
 }

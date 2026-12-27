@@ -9,7 +9,7 @@ final class Screening {
     enum Panel: Equatable { case people, tracks }
 
     let room: ScreeningRoom
-    let ticket: Showing
+    private(set) var ticket: Showing
     private(set) var projection: Projection?
     private(set) var item: Title
     private(set) var phase: Phase = .opening
@@ -110,7 +110,24 @@ final class Screening {
                 try Task.checkCancellation()
                 let plan: ViewingPlan
                 if let copy = self?.ticket.copy { plan = try copy.plan(in:library) }
-                else { plan = try await ViewingPlan.prepare(item,in:library) }
+                else {
+                    do { plan = try await ViewingPlan.prepare(item,in:library) }
+                    catch let error as Failure {
+                        // A film may still be open on screen when the network drops.
+                        // Preserve normal online progress checks while connected.
+                        try Task.checkCancellation()
+                        guard [.offline,.busy,.unavailable,.redirect,.invalid].contains(error),
+                              let self, !closed, room.now?.id == ticket.id,
+                              let copy = room.copies.entries.first(where:{ $0.id == item.id && $0.ready })?.copy,
+                              item.playbackMedia?.Id.map({ $0 == copy.edition.source }) ?? true
+                        else { throw error }
+                        plan = try copy.plan(in:library)
+                        seasons?.cancel()
+                        order = nil
+                        ticket.copy = copy
+                        room.now = ticket
+                    }
+                }
                 guard let self, !closed else { return }
                 let source = plan.source, remote = plan.history
                 self.item = source.title

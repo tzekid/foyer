@@ -39,12 +39,17 @@ struct DeviceAction: View {
     var compact = false
 
     @ViewBuilder var body: some View {
-        if item.play {
+        if item.play && (viewer.canRemember || viewer.saved != nil) {
             let shelf = room.copies
             let entry = shelf.entries.first { $0.id == item.id }
             let active = shelf.running == item.id || shelf.queue.contains(item.id)
+            let size = item.playbackMedia.flatMap { media -> Int64? in
+                guard media.Protocol?.lowercased() == "file", let count = media.Size, count > 0 else { return nil }
+                return count
+            }
+            let download = "Download to \(Device.name)" + (size.map { " · " + Device.bytes($0) } ?? "")
             let label = entry?.ready == true ? "On this \(Device.name)" :
-                active ? "Downloading" : entry == nil ? "Download" : entry?.problem == nil ? "View download" : "Check download"
+                active ? "Downloading" : entry == nil ? download : entry?.problem == nil ? "View download" : "Check download"
             Button {
                 if entry != nil { room.showCopies = true }
                 else if viewer.saved?.device != room.library.account.device {
@@ -223,7 +228,7 @@ private struct LocalCard: View {
                         if active || queued {
                             Button("Pause") { shelf.stop(entry.id) }
                         } else if !room.offlineOnly {
-                            Button(entry.problem == nil && entry.received > 0 && entry.copy?.modified != nil ? "Continue" : "Retry") {
+                            Button(entry.received > 0 && entry.copy?.resumable == true ? "Continue" : "Retry") {
                                 shelf.save(item)
                             }
                         }
