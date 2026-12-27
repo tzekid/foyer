@@ -20,6 +20,18 @@ struct LibraryWindow: View {
             viewer.attach(room)
         }
         #if FOYER_HOUSEHOLD
+        .overlay(alignment:.top) {
+            if let message = room.serverMessage, room.transfers == nil, room.now == nil {
+                Text(message.text).font(.headline).padding(14)
+                    .background(.regularMaterial,in:.rect(cornerRadius:15)).padding()
+                    .allowsHitTesting(false)
+                    .task(id:message.id) {
+                        AccessibilityNotification.Announcement(message.text).post()
+                        do { try await Task.sleep(for:.seconds(6)) } catch { return }
+                        if room.serverMessage?.id == message.id { room.serverMessage = nil }
+                    }
+            }
+        }
         .sheet(item:$room.transfers) { flow in
             ServerDownloads(room:room,flow:flow)
         }

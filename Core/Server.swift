@@ -2,7 +2,7 @@ import Foundation
 
 enum Failure: Error, Equatable, LocalizedError {
     case address, insecure, unavailable, invalid, redirect, identity, signIn, refused
-    case expired, missing, busy, offline, storage, unsupported, unknownDuration, interrupted, changed
+    case expired, missing, busy, offline, storage, unsupported, unknownDuration, interrupted, changed, seek
 
     #if FOYER_HOUSEHOLD
     case sourceCheck, arriving(Int?)
@@ -16,6 +16,7 @@ enum Failure: Error, Equatable, LocalizedError {
         case .sourceCheck: "Download status unavailable"
         #endif
         case .unknownDuration: "Video isn’t ready"
+        case .seek: "Couldn’t jump there"
         default: nil
         }
     }
@@ -37,6 +38,7 @@ enum Failure: Error, Equatable, LocalizedError {
         case .refused: "This account doesn’t have permission to do that."
         case .expired: "Sign in again to continue watching."
         case .missing: "This item is no longer available."
+        case .seek: "The video didn’t reach that point. Try the jump again or go back to the title."
         case .busy: "The server is busy. Give it a moment and try again."
         case .offline: "The connection was lost. Check your network and try again."
         case .storage: "Couldn’t update the saved sign-in on this device. Try again."

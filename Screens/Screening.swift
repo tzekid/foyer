@@ -348,7 +348,9 @@ final class Screening {
                 reveal()
                 heartbeat()
             } catch {
-                if !Task.isCancelled { self?.fail(error) }
+                guard !Task.isCancelled else { return }
+                self?.initial = self?.target
+                self?.fail(error)
             }
         }
     }

@@ -55,7 +55,7 @@ extension Library {
     fileprivate func playbackChoices(_ title: Title) async throws -> Choices {
         let id = try title.id.validID()
         guard title.play else { throw Failure.unsupported }
-        let requested = title.MediaSources?.first(where: { $0.Id == id })?.Id
+        let requested = title.playbackMedia?.Id
         let preferences = Preferences(UserId: userID, MediaSourceId: requested)
         return try await connection.post("Items/\(id)/PlaybackInfo", preferences)
     }
@@ -65,7 +65,7 @@ extension Library {
         guard title.play else { throw Failure.unsupported }
         // Jellyfin can put the most recently viewed version first, even on a
         // different cut's page. Each cut also has its own progress record.
-        let requested = title.MediaSources?.first(where: { $0.Id == id })?.Id
+        let requested = title.playbackMedia?.Id
         guard let session = answer.PlaySessionId, session.isServiceID,
               let media = answer.MediaSources.first(where: { source in
                   source.SupportsDirectPlay == true && source.canStreamStatically &&

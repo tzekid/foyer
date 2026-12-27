@@ -125,9 +125,8 @@ private struct CatalogStory:View {
 
     var body:some View {
         VStack(alignment:.leading,spacing:16) {
-            CatalogHeader(gallery:room.gallery,film:film)
+            CatalogHeader(gallery:room.gallery,film:film,versions:show)
             if unavailable { Text("Preview unavailable. Open versions to try again.").foregroundStyle(Light.quieter) }
-            Button("View versions",action:show).buttonStyle(CinemaButton(primary:true))
         }
         .padding(12)
         .task {
@@ -143,6 +142,7 @@ private struct CatalogStory:View {
 struct CatalogHeader:View {
     let gallery:Gallery
     let film:House.Film
+    var versions: (() -> Void)? = nil
     @State private var artwork:CGImage?
 
     var body:some View {
@@ -157,6 +157,11 @@ struct CatalogHeader:View {
                     Text(film.facts).foregroundStyle(Light.quieter)
                     if !film.scores.isEmpty { Text(film.scores).foregroundStyle(Light.blue) }
                 }
+            }
+            if let versions {
+                Button(action:versions) {
+                    Label("View versions",systemImage:"rectangle.stack").frame(maxWidth:.infinity)
+                }.buttonStyle(CinemaButton(primary:true))
             }
             if let text = film.overview, !text.isEmpty { Text(text).fixedSize(horizontal:false,vertical:true) }
             if let who = film.directors, !who.isEmpty { Text("Directed by " + who).foregroundStyle(Light.quieter) }

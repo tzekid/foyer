@@ -171,6 +171,8 @@ final class Sections: Screen {
     func update(_ title: Title) { for page in pages.values { page.update(title) } }
 
     #if FOYER_HOUSEHOLD
+    override func serverChanged() { pages.values.forEach { $0.serverChanged() } }
+
     func browseCatalog() {
         display(.search)
         (current as? Find)?.browseCatalog()

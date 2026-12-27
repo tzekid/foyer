@@ -164,6 +164,8 @@ final class Transport: Sendable {
 
 #if FOYER_HOUSEHOLD
 extension Transport {
+    private struct SourceProblem: Decodable { let error: String }
+
     func household<T: Decodable & Sendable>(_ endpoint: House.Route,
                                             _ query: [String:String] = [:], data: Data? = nil,
                                             item:String? = nil) async throws -> T {
@@ -173,7 +175,7 @@ extension Transport {
         var request = try request("filelist/api/" + endpoint.rawValue + suffix,query:query)
         request.setValue("FoyerTV " + (try token.validID()),forHTTPHeaderField:"Authorization")
         request.setValue("application/json",forHTTPHeaderField:"Accept")
-        request.timeoutInterval = endpoint.changesFiles ? 30 : 14
+        request.timeoutInterval = endpoint == .source ? 8 : (endpoint.changesFiles ? 30 : 14)
         if let data {
             request.httpMethod = "POST"
             request.httpBody = data
@@ -182,16 +184,42 @@ extension Transport {
         let failure = endpoint.changesFiles ? HouseIssue.uncertain : .unavailable
         do {
             try Task.checkCancellation()
-            let (body,response) = try await transfer(request)
+            var (body,response) = try await transfer(request)
+            // A single short retry is safe for the read-only readiness probe.
+            // A lost confirmation must never resubmit a server change.
+            if endpoint == .source, data == nil, let http = response as? HTTPURLResponse,
+               [502,503,504].contains(http.statusCode), http.value(forHTTPHeaderField:"Retry-After") == nil {
+                try await Task.sleep(for:.milliseconds(220))
+                request.timeoutInterval = 3
+                (body,response) = try await transfer(request)
+            }
             try Task.checkCancellation()
             guard let http = response as? HTTPURLResponse else { throw failure }
             switch http.statusCode {
             case 200...299:
                 guard body.count <= 12 * 1024 * 1024 else { throw failure }
                 return try JSONDecoder().decode(T.self,from:body)
+            case 401 where endpoint == .source:
+                // A household proxy can have its own sign-in problem. Only
+                // Jellyfin itself can tell us this viewer needs to sign in again.
+                do { _ = try await send("Users/Me") }
+                catch Failure.expired { throw Failure.expired }
+                catch is CancellationError { throw CancellationError() }
+                catch { throw HouseIssue.unavailable }
+                throw HouseIssue.denied
             case 401,403: throw HouseIssue.denied
+            case 410 where endpoint == .source: throw Failure.missing
+            case 404 where endpoint == .source:
+                // The service uses the same HTTP status for ordinary links
+                // and unavailable managed media. Only the former may play.
+                guard body.count <= 4096,
+                      let problem = try? JSONDecoder().decode(SourceProblem.self,from:body) else { throw HouseIssue.unavailable }
+                switch problem.error {
+                case "Not a managed source.": throw HouseIssue.notManaged
+                case "Source unavailable.": throw Failure.missing
+                default: throw HouseIssue.unavailable
+                }
             case 404,409,410,400:
-                if endpoint == .source && http.statusCode == 404 { throw HouseIssue.notManaged }
                 if endpoint.removal || [.pin,.archivePreview,.move,.restore].contains(endpoint) { throw HouseIssue.stale }
                 if endpoint == .context { throw HouseIssue.notManaged }
                 if endpoint == .details || endpoint == .contents || endpoint == .download { throw HouseIssue.changed }
@@ -199,6 +227,7 @@ extension Transport {
             default: throw failure
             }
         } catch let error as HouseIssue { throw error }
+        catch let error as Failure where endpoint == .source { throw error }
         catch is CancellationError { throw CancellationError() }
         catch { throw failure }
     }

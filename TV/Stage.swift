@@ -242,6 +242,9 @@ class Screen: UIViewController {
     }
 
     func playPause() -> Bool { false }
+    #if FOYER_HOUSEHOLD
+    func serverChanged() {}
+    #endif
 
     override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
         if presses.contains(where: { $0.type == .playPause }), playPause() { return }

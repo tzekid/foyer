@@ -7,9 +7,6 @@ final class Feature: Screen {
     var startWithCast = false
     var onChange: ((Title) -> Void)?
     let library: Library
-    #if FOYER_HOUSEHOLD
-    var manage: ((Screen, String) -> Void)?
-    #endif
     let gallery: Gallery
     private var favoriteJob: Task<Void, Never>?
     private let actions = Plane()
@@ -107,10 +104,6 @@ final class Feature: Screen {
         } else {
             selection = add(item.UserData?.IsFavorite == true ? "♥  In favorites" : "♡  Favorite", "Favorite") { $0.toggleFavorite() }
         }
-        #if FOYER_HOUSEHOLD
-        // Changing cuts changes the library ID. Manage the cut on screen.
-        if let manage { add("Manage", "Manage title") { manage($0, $0.item.id) } }
-        #endif
         if x < 1530 { add("Back", "Back") { _ = $0.back() } }
         if startWithCast,let first = people.first {
             preferred = first
@@ -143,12 +136,21 @@ final class Feature: Screen {
 
     private func options() {
         guard favoriteJob == nil else { return }
-        let dialog = UIAlertController(title:item.Name, message:nil, preferredStyle:.actionSheet)
         let favorite = item.UserData?.IsFavorite == true ? "Remove from favorites" : "Add to favorites"
+        let status = item.UserData?.seen == true ? "Mark as unwatched" : "Mark as watched"
+        #if FOYER_HOUSEHOLD
+        if library.account.server.hasHousehold && !item.episode {
+            show(ManageFiles(item,library:library,gallery:gallery,personal:[
+                (favorite,"Favorite",{ [weak self] in self?.toggleFavorite() }),
+                (status,"Seen",{ [weak self] in self?.toggleSeen() })
+            ]))
+            return
+        }
+        #endif
+        let dialog = UIAlertController(title:item.Name, message:nil, preferredStyle:.actionSheet)
         dialog.addAction(UIAlertAction(title:favorite, style:.default) { [weak self] _ in
             self?.toggleFavorite()
         })
-        let status = item.UserData?.seen == true ? "Mark as unwatched" : "Mark as watched"
         dialog.addAction(UIAlertAction(title:status, style:.default) { [weak self] _ in
             self?.toggleSeen()
         })
@@ -205,7 +207,9 @@ final class Feature: Screen {
         let language = voice?.Language.map { Locale.current.localizedString(forLanguageCode: $0) ?? $0.uppercased() }
         let captions = streams.contains { $0.Type == "Subtitle" } ? "Subtitles" : nil
         let rating = item.CommunityRating.flatMap { $0 > 0 ? String(format: "Community %.1f/10", $0) : nil }
-        return [cut?.name, quality, language, captions, rating].compactMap { $0 }.joined(separator: "    ")
+        let favorite = item.UserData?.IsFavorite == true ? "♥  Favorite" : nil
+        let seen = item.UserData?.seen == true ? "✓  Watched" : nil
+        return [favorite,seen,cut?.name, quality, language, captions, rating].compactMap { $0 }.joined(separator: "    ")
     }
 
     private func toggleSeen() {
@@ -238,6 +242,11 @@ final class Feature: Screen {
                 guard let self, !Task.isCancelled else { return }
                 self.item = fresh
                 onChange?(fresh)
+                if item.play {
+                    draw()
+                    focus(actions.subviews.first { $0.accessibilityIdentifier == "Title options" })
+                    return
+                }
                 let text = fresh.UserData?.IsFavorite == true ? "♥  In favorites" : "♡  Favorite"
                 selection?.name.text = text
                 selection?.accessibilityLabel = text

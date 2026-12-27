@@ -26,7 +26,7 @@ enum HouseIssue: LocalizedError {
         case .overlong: "Use a shorter title. The limit is 150 characters."
         case .inProgress: "The server is already processing this selection."
         case .stale: "The preview expired or the files changed. Check the list again."
-        case .notManaged: "This title has no managed server files. You can still open it in your library."
+        case .notManaged: "This title has no managed files on the server."
         case .notReady: "This title hasn’t appeared in your library yet. Refresh once the import finishes."
         }
     }
@@ -49,10 +49,31 @@ enum House {
         parts.compactMap{$0}.filter{!$0.isEmpty}.joined(separator:"   ·   ")
     }
 
-    struct Item: Decodable, Sendable { let id: String }
+    struct Item: Decodable, Sendable {
+        let id: String
+        let storage_id: String?
+    }
 
     struct Queue: Decodable, Sendable {
-        let jobs: [Job]
+        private(set) var jobs: [Job]
+
+        /// Several complete season requests can open the same series. Keep
+        /// one path to that exact library item, never merge pending actions.
+        mutating func organize() {
+            var result: [Job] = []
+            var places: [String:Int] = [:]
+            for job in jobs {
+                if let id = job.libraryID {
+                    if let index = places[id] {
+                        result[index].include(job)
+                        continue
+                    }
+                    places[id] = result.count
+                }
+                result.append(job)
+            }
+            jobs = result
+        }
         let downloadable_gb, available_gb: Double
         let reserved_pending_bytes: Double?
         let can_manage_storage, can_cancel_downloads: Bool
@@ -61,16 +82,35 @@ enum House {
     }
     struct Job: Decodable, Sendable, Identifiable {
         let hash: String
-        let title, movie, state, cancellation: String?
+        let title, movie, state, cancellation, removal: String?
+        private(set) var seasons: [Int]?
+        var libraryID: String? {
+            guard !changing, let id = available?.id, id.isServiceID else { return nil }
+            return id
+        }
+
+        fileprivate mutating func include(_ other:Self) {
+            seasons = Set((seasons ?? []) + (other.seasons ?? [])).sorted()
+        }
+
+        var scope: String? {
+            guard let seasons, let first = seasons.first else { return nil }
+            if seasons.count == 1 { return first == 0 ? "Specials" : "Season \(first)" }
+            return "\(seasons.count) seasons"
+        }
         let progress_percent, download_bytes_per_second, eta_seconds: Double?
         let available: Item?
         let deleting: Bool?
         var id: String { hash }
         var name: String { title ?? movie ?? "Download" }
         var progress: Double { min(100,max(0,progress_percent ?? 0)) }
-        var changing: Bool { cancellation != nil || deleting == true }
-        var status: String {
+        var changing: Bool { cancellation != nil || deleting == true || removal != nil }
+        var needsReview: Bool { removal == "failed" || removal == "check" }
+        var status: String { line(scope,progressLabel) }
+        private var progressLabel: String {
             if let cancellation { return cancellation == "working" ? "Cancelling" : "Check cancellation" }
+            if removal == "failed" { return "Removal stopped" }
+            if removal == "check" { return "Check removal" }
             if deleting == true { return "Removing" }
             if available?.id.isServiceID == true { return "In library" }
             if let state, ["error","missingfiles"].contains(state.lowercased()) { return "Needs attention" }
@@ -177,6 +217,113 @@ enum House {
             return line(count,resolution,formats?.prefix(2).joined(separator:" · "))
         }
     }
+    /// One list for progress and files. Only pair a job with the folder
+    /// resolved by the server, never with a name, year or approximate size.
+    struct Downloads: Sendable {
+        struct Section: Sendable, Identifiable {
+            let name: String
+            let rows: [Row]
+            var id: String { name }
+        }
+
+        enum Row: Sendable, Identifiable {
+            case transfer(Job)
+            case stored(Storage.Group, Job?)
+            case archived(Transfer)
+
+            var id: String {
+                if case .stored(_,let job?) = self { return "job." + job.id }
+                switch self {
+                case .transfer(let entry): return "job." + entry.id
+                case .stored(let group,_): return "file." + group.id
+                case .archived(let value): return "archive." + value.id
+                }
+            }
+
+            var job: Job? {
+                switch self {
+                case .transfer(let entry): entry
+                case .stored(_,let entry): entry
+                case .archived: nil
+                }
+            }
+
+            var group: Storage.Group? {
+                if case .stored(let group,_) = self { return group }
+                return nil
+            }
+
+            var libraryID: String? { job?.libraryID }
+
+            var name: String {
+                switch self {
+                case .transfer(let job): job.name
+                case .stored(let group,let job): job?.name ?? group.item.title
+                case .archived(let transfer): transfer.title
+                }
+            }
+
+            var status: String {
+                switch self {
+                case .transfer(let job): job.status
+                case .stored(let group,_):
+                    group.needsReview ? "Review removal" : group.item.status
+                case .archived(let transfer): transfer.subtitle
+                }
+            }
+        }
+
+        let queue: Queue
+        let storage: Storage?
+        let sections: [Section]
+        let archive: Archive?
+        let warning: String?
+        var updating: Bool {
+            if let archive {
+                return archive.entries.contains { !$0.inCloud && !["failed","paused"].contains($0.status) }
+            }
+            return queue.jobs.contains { $0.libraryID == nil && !$0.needsReview }
+        }
+
+        init(_ queue: Queue,storage:Storage? = nil,archive:Archive? = nil,warning:String? = nil) {
+            self.queue = queue
+            self.storage = queue.can_manage_storage ? storage : nil
+            self.archive = queue.can_manage_storage ? archive : nil
+            self.warning = warning
+            if let archive = self.archive {
+                let rows = archive.entries.map(Row.archived)
+                sections = rows.isEmpty ? [] : [Section(name:"Archive",rows:rows)]
+                return
+            }
+
+            var remaining = Set(queue.jobs.map(\.id))
+            var attention: [Row] = []
+            var available: [Row] = []
+            let linked = Dictionary(grouping:queue.jobs.filter { $0.libraryID != nil },
+                                    by:{ $0.available?.storage_id ?? "" })
+            for group in self.storage?.groups ?? [] {
+                let file = group.item
+                if file.kind == "download", let id = file.job_id,
+                   remaining.contains(id), !group.needsReview { continue }
+                let matches = linked[group.id] ?? []
+                let job = file.wholeTitle && matches.count == 1 ? matches.first : nil
+                if let job { remaining.remove(job.id) }
+                if group.needsReview { attention.append(.stored(group,nil)) }
+                else { available.append(.stored(group,job)) }
+            }
+
+            var arriving: [Row] = []
+            for job in queue.jobs where remaining.contains(job.id) {
+                if job.needsReview { attention.append(.transfer(job)) }
+                else if job.libraryID == nil { arriving.append(.transfer(job)) }
+                else { available.append(.transfer(job)) }
+            }
+            sections = [Section(name:"Needs attention",rows:attention),
+                        Section(name:"In progress",rows:arriving),
+                        Section(name:"On this server",rows:available)].filter { !$0.rows.isEmpty }
+        }
+    }
+
     struct Storage: Decodable, Sendable {
         let items: [File]
         let free_bytes, used_bytes, total_bytes: Double
@@ -184,6 +331,7 @@ enum House {
             let item: File
             let seasons: [File]
             var id: String { item.id }
+            var needsReview: Bool { item.retry == true || seasons.contains(where:{ $0.retry == true }) }
             var detail: String {
                 guard !seasons.isEmpty else { return item.scope }
                 return seasons.count == 1 ? "1 season" : "\(seasons.count) seasons"
@@ -220,7 +368,7 @@ enum House {
         let deletable: Bool
         let notes: [String]?
         let problem: String?
-        let kind, parent: String?
+        let kind, parent, job_id: String?
         let year, files, download_count: Int?
         let backed, retry: Bool?
         var emptyFolder: Bool {

@@ -222,11 +222,19 @@ final class Projection {
             case .began, .stalled: break
             }
         }
-        defer { observation.cancel() }
-        await engine.seek(to:seconds,exact:true)
+        // A remote reader can suspend inside seek itself. Start the deadline
+        // before asking for the frame. Only the matching landing can commit.
         let deadline = ContinuousClock.now.advanced(by:.seconds(12))
+        let request = Task { [engine] in
+            guard !Task.isCancelled else { return }
+            await engine.seek(to:seconds,exact:true)
+        }
+        defer {
+            observation.cancel()
+            request.cancel()
+        }
         while !Task.isCancelled && !released {
-            if failed || broken || .now > deadline { throw Failure.interrupted }
+            if failed || broken || .now > deadline { throw Failure.seek }
             if landed, !activeSeek, await rendered() {
                 try Task.checkCancellation()
                 return
@@ -236,10 +244,20 @@ final class Projection {
         throw CancellationError()
     }
 
-    func frame(near time: Int64, localOnly: Bool = false) async -> CGImage? {
+    #if os(iOS)
+    /// The portrait timeline is optional. Only use Jellyfin's small preview
+    /// images, never a second video reader or a burst of full-size sheets.
+    func filmstrip() async -> [CGImage] {
+        guard !released, let stills, length > 0 else { return [] }
+        let frames = await stills.filmstrip(length:length)
+        return released || Task.isCancelled ? [] : frames
+    }
+    #endif
+
+    func frame(near time: Int64) async -> CGImage? {
         guard !released, !Task.isCancelled else { return nil }
         let seconds = Double(max(0, min(time, length))) / Double(FilmTime.unit)
-        if !localOnly, let image = await stills?.image(at:time) {
+        if let image = await stills?.image(at:time) {
             return released || Task.isCancelled ? nil : image
         }
         guard !released, !Task.isCancelled else { return nil }
@@ -249,7 +267,7 @@ final class Projection {
            abs(frame.actualSeconds - seconds) <= 2 {
             return released || Task.isCancelled ? nil : frame.image
         }
-        guard !released, !Task.isCancelled, !localOnly else { return nil }
+        guard !released, !Task.isCancelled else { return nil }
         if extractor == nil {
             extractor = FrameExtractor(url:source.url,httpHeaders:["Authorization":source.authorization])
         }

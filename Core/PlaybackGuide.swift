@@ -8,11 +8,12 @@ struct Cut: Identifiable, Sendable {
 }
 
 extension Library {
-    func version(_ id: String) async throws -> Title {
+    /// A remote request selects a Jellyfin item. A local version picker
+    /// selects a specific file, whose ID must still match on arrival.
+    func version(_ id: String, fromRemote: Bool = false) async throws -> Title {
         let detail = try await title(id)
-        guard detail.play, detail.MediaSources?.contains(where:{ $0.Id == id }) == true else {
-            throw Failure.unsupported
-        }
+        guard detail.play, let choice = detail.playbackMedia, choice.canStreamStatically,
+              choice.Id == id || fromRemote else { throw Failure.unsupported }
         return detail
     }
 }
@@ -25,6 +26,13 @@ struct ChapterPoint: Identifiable, Sendable {
 }
 
 extension Title {
+    var playbackMedia: Media? {
+        guard let sources = MediaSources,
+              let source = sources.first(where:{ $0.Id == id }) ?? (sources.count == 1 ? sources.first : nil),
+              source.Id?.isServiceID == true else { return nil }
+        return source
+    }
+
     var cuts: [Cut] {
         guard play, let sources = MediaSources, sources.count > 1 else { return [] }
         var seen = Set<String>()

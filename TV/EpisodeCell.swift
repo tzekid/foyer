@@ -106,10 +106,14 @@ final class EpisodeCell: UICollectionViewCell {
         play.alpha = value ? 1 : 0.025
         still.isHidden = item.primary == nil && item.episodeBackground == nil && !hasFrame
         frameRequest?.cancel()
-        if value, item.primary == nil, item.Trickplay != nil, !hasFrame, let gallery {
+        if item.primary == nil, item.Trickplay != nil, !hasFrame, let gallery {
             frameRequest = Task { [weak self] in
+                if !value {
+                    do { try await Task.sleep(for:.milliseconds(400)) } catch { return }
+                    guard self?.window != nil else { return }
+                }
                 guard let frame = await gallery.episodeStill(item), !Task.isCancelled, let self,
-                      self.item?.id == item.id, expanded else { return }
+                      self.item?.id == item.id, self.window != nil else { return }
                 hasFrame = true
                 still.clear()
                 still.image = UIImage(cgImage:frame)

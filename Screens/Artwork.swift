@@ -98,6 +98,8 @@ struct CinemaPoster: View {
 struct Lineup: View {
     let shelf: WatchShelf
     let room: ScreeningRoom
+    var chosen: String?
+    let choose: (Title) -> Void
 
     var body: some View {
         VStack(alignment:.leading,spacing:11) {
@@ -110,14 +112,23 @@ struct Lineup: View {
             ScrollView(.horizontal) {
                 LazyHStack(spacing:10) {
                     ForEach(shelf.items,id:\.id) { title in
-                        Button { room.present(title) } label: {
+                        Button { choose(title) } label: {
                             CinemaPoster(item:title,gallery:room.gallery)
                                 #if os(macOS)
                                 .frame(width:115)
                                 #else
                                 .frame(width:117)
+                                .overlay {
+                                    if chosen == title.showID {
+                                        RoundedRectangle(cornerRadius:7).strokeBorder(Light.paper,lineWidth:3)
+                                    }
+                                }
                                 #endif
                         }.buttonStyle(.plain)
+                        #if os(iOS)
+                        .accessibilityAddTraits(chosen == title.showID ? .isSelected : [])
+                        .accessibilityHint(chosen == title.showID ? "Closes the preview." : "Shows a preview below this row.")
+                        #endif
                     }
                 }.padding(.horizontal,18)
             }.scrollIndicators(.hidden)

@@ -41,6 +41,9 @@ private struct TitleStory: View {
     @State private var toTV:Title?
     @State private var updating = false
     @State private var loading = true
+    #if FOYER_HOUSEHOLD
+    @State private var managedID:String?
+    #endif
 
     private var item:Title { response ?? preview }
     private var desktop: Bool { full && width >= 820 }
@@ -81,6 +84,14 @@ private struct TitleStory: View {
         .disabled(version != nil && version != item.id)
         .overlay { if version != nil && version != item.id { ProgressView().controlSize(.large) } }
         .task(id:"\(room.refresh)|\(version ?? preview.id)") { await populate() }
+        #if FOYER_HOUSEHOLD
+        .task(id:item.id) {
+            managedID = nil
+            let title = item
+            guard full, await room.library.household.managed(title), !Task.isCancelled else { return }
+            managedID = title.id
+        }
+        #endif
     }
 
     private var heading:some View {
@@ -187,7 +198,7 @@ private struct TitleStory: View {
                 Button { update(favorite:true) } label:{
                     Image(systemName:favorite ? "heart.fill" : "heart").font(.headline)
                         .foregroundStyle(favorite ? .pink : Light.paper)
-                        .frame(width:42,height:42).background(.white.opacity(0.085),in:.circle)
+                        .frame(width:44,height:44).background(.white.opacity(0.085),in:.circle)
                 }.buttonStyle(.plain)
                     .accessibilityLabel(favorite ? "Remove from favorites" : "Add to favorites")
                     .help(favorite ? "Remove from favorites" : "Add to favorites")
@@ -195,7 +206,16 @@ private struct TitleStory: View {
                 if item.play {
                     Menu {
                         Button(played ? "Mark as unwatched" : "Mark as watched") { update(favorite:false) }
-                    } label: { Image(systemName:"ellipsis").frame(width:30,height:33) }
+                        #if FOYER_HOUSEHOLD
+                        if managedID == item.id {
+                            Divider()
+                            Button("Manage on server",systemImage:"internaldrive") { room.manage(item) }
+                        }
+                        #endif
+                    } label: {
+                        Image(systemName:"ellipsis").frame(width:44,height:44)
+                            .background(.white.opacity(0.085),in:.circle)
+                    }
                     .menuStyle(.borderlessButton)
                     .fixedSize().accessibilityLabel("More options")
                     .disabled(updating)

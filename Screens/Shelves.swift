@@ -47,6 +47,17 @@ final class Shelves {
         apply()
     }
 
+    #if FOYER_HOUSEHOLD
+    func remove(_ id:String) {
+        guard all.contains(where:{ $0.id == id }) else { return }
+        let index = currentIndex
+        pending.remove(id)
+        populate(all.filter { $0.id != id })
+        total = all.count
+        if !titles.isEmpty { selected = titles[min(index,titles.count-1)].id }
+    }
+    #endif
+
     func changed(_ id: String, replacement: Title? = nil) {
         guard let index = all.firstIndex(where:{ $0.id == id }) else { return }
         guard let replacement, replacement.id == id else {

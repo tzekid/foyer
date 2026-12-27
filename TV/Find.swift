@@ -57,6 +57,15 @@ final class Find: LibraryPage, UITextFieldDelegate {
         return !field.isFocused && !field.isFirstResponder
     }
 
+    #if FOYER_HOUSEHOLD
+    override func serverChanged() {
+        guard scope == .titles, !catalog else { return }
+        let wasInList = preferred.map { $0.isDescendant(of:list) } == true
+        if wasInList { preferred = field }
+        searchChanged()
+    }
+    #endif
+
     override func viewDidLoad() {
         super.viewDidLoad()
         stage.place(Tint.room(cool:true),0,0,1920,1080)

@@ -1,11 +1,11 @@
 #if FOYER_HOUSEHOLD
 import SwiftUI
 
-/// The queue, directory and one-off reviews have the lifetime of the sheet.
+/// Keep changes and receipts with the viewer if they close the sheet.
 /// Nothing in this workflow is written to the viewer's library search history.
 @MainActor @Observable
 final class HouseholdFlow: Identifiable {
-    enum Area:String, CaseIterable { case queue = "Downloads", server = "Storage", archive = "Archive" }
+    enum Area:String, CaseIterable { case queue = "On server", archive = "Archive" }
     enum Item { case stored(House.Storage.Group), library(String) }
     enum Page {
         case catalog(String), film(String), order(House.Film,House.Copy)
@@ -25,19 +25,18 @@ final class HouseholdFlow: Identifiable {
     var area = Area.queue
 
     var failed:String?
+    var onReply: ((String,String?) -> Void)?
 
     init(_ service:House.Service) { self.service = service }
 
     func open(_ search:String?) {
         area = .queue
         path.removeAll()
-        if !sending { receipt = nil; failed = nil }
         if let search { push(.catalog(search)) }
     }
 
     func push(_ page:Page) {
-        receipt = nil
-        failed = nil
+        if !sending { receipt = nil; failed = nil }
         path.append(Stop(page:page))
     }
 
@@ -47,18 +46,29 @@ final class HouseholdFlow: Identifiable {
               onFailure:@escaping @MainActor (String) -> Void) {
         guard !sending, let origin = path.last else { return }
         sending = true
+        // Capture the exact initiating route before the sheet can be dismissed.
+        let source = path.compactMap { step -> String? in
+            if case .manage(.library(let id)) = step.page { return id }
+            return nil
+        }.last
+        let removed:String?
+        if case .review(.remove(let file)) = origin.page, file.wholeTitle { removed = source }
+        else { removed = nil }
         Task {
             defer { sending = false; refresh += 1 }
             do {
-                receipt = try await action()
+                let text = try await action()
+                receipt = text
+                onReply?(text,removed)
                 if path.last == origin {
                     area = destination
                     path.removeAll()
                 }
             } catch {
                 let text = HouseIssue.message(error)
+                failed = text
+                onReply?(text,nil)
                 if path.last == origin { onFailure(text) }
-                else { failed = text }
             }
         }
     }
@@ -153,17 +163,15 @@ private struct ServerPage<Content:View>:View {
 private struct ServerQueue:View {
     let room:ScreeningRoom
     @Bindable var flow:HouseholdFlow
-    @State private var queue:House.Queue?
-    @State private var archive:House.Archive?
-    @State private var files:House.Storage?
+    @State private var list:House.Downloads?
     @State private var problem:String?
     @State private var loading = false
 
     var body:some View {
-        ServerPage(flow.area.rawValue) {
-            VStack(alignment:.leading,spacing:13) {
-                if queue?.can_manage_storage == true {
-                    Picker("Server space",selection:$flow.area) {
+        ServerPage("Downloads") {
+            VStack(alignment:.leading,spacing:10) {
+                if list?.queue.can_manage_storage == true || flow.area == .archive {
+                    Picker("Server files",selection:$flow.area) {
                         ForEach(HouseholdFlow.Area.allCases,id:\.self) { value in Text(value.rawValue).tag(value) }
                     }.pickerStyle(.segmented).labelsHidden()
                 }
@@ -176,6 +184,14 @@ private struct ServerQueue:View {
                         Image(systemName:"arrow.clockwise").frame(width:44,height:44)
                     }.buttonStyle(.plain).accessibilityLabel("Refresh").disabled(loading)
                 }
+                if let storage = list?.storage {
+                    Text(House.bytes(storage.free_bytes) + " free of " + House.bytes(storage.total_bytes))
+                        .font(.subheadline).foregroundStyle(Light.quieter)
+                    ProgressView(value:min(1,max(0,storage.used_bytes/max(storage.total_bytes,1))))
+                        .accessibilityLabel("Storage used")
+                } else if let list, flow.area != .archive {
+                    Text(list.queue.capacity).foregroundStyle(Light.quieter)
+                }
                 if flow.sending {
                     ProgressView("Waiting for the server…")
                 } else if let failure = flow.failed {
@@ -183,91 +199,91 @@ private struct ServerQueue:View {
                 } else if let receipt = flow.receipt {
                     Label(receipt,systemImage:"checkmark.circle.fill").foregroundStyle(Light.blue)
                 }
-                if let problem {
-                    Text(problem).foregroundStyle(Light.paper)
-                }
-                if loading { ProgressView().frame(maxWidth:.infinity) }
+                if let problem = problem ?? list?.warning { Text(problem) }
+                if loading && list == nil { ProgressView().frame(maxWidth:.infinity) }
             }
             .padding(.horizontal,21)
             ScrollView {
-                LazyVStack(alignment:.leading,spacing:14) {
-                    if flow.area == .archive, let archive {
-                        if archive.entries.isEmpty { Text("No archived titles or active transfers.") }
-                        ForEach(archive.entries) { transfer in
-                            Button { flow.push(.review(.restore(transfer,archive.providers))) } label:{
-                                storageRow(transfer.name,House.line(transfer.destination, transfer.subtitle))
-                            }.buttonStyle(.plain)
+                if let list {
+                    LazyVStack(alignment:.leading,spacing:12) {
+                        if list.sections.isEmpty {
+                            if flow.area == .archive { Text("No archived titles or active transfers.") }
+                            else {
+                                ContentUnavailableView("No downloads",systemImage:"arrow.down.circle",
+                                    description:Text("Find a film or show in FileList to add it to this server."))
+                            }
                         }
-                    } else if flow.area == .server, let files {
-                        Text(files.capacity).foregroundStyle(Light.quieter)
-                        ProgressView(value:min(1,max(0,files.used_bytes/max(files.total_bytes,1))))
-                        let groups = files.groups
-                        if groups.isEmpty { Text("No files to manage.") }
-                        ForEach(groups) { entry in
-                            Button { flow.push(.manage(.stored(entry))) } label: {
-                                storageRow(entry.item.name,House.line(entry.detail,entry.item.status))
-                            }.buttonStyle(.plain)
+                        ForEach(list.sections) { section in
+                            Text(section.name).font(.headline).accessibilityAddTraits(.isHeader)
+                            ForEach(section.rows) { row in
+                                entry(row,in:list)
+                            }
                         }
-                    } else if flow.area == .queue, let queue {
-                        Text(queue.capacity).foregroundStyle(Light.quieter)
-                        if queue.jobs.isEmpty {
-                            ContentUnavailableView("Nothing downloading",systemImage:"arrow.down.circle",
-                                description:Text("Find a film or show in FileList to add it to this server."))
-                        }
-                        ForEach(queue.jobs) { job in
-                            VStack(alignment:.leading,spacing:10) {
-                                Text(job.name).font(.headline)
-                                ProgressView(value:job.progress,total:100)
-                                Text(job.detail).foregroundStyle(Light.quieter)
-                                if let id = job.available?.id, id.isServiceID {
-                                    LibraryShortcut(room:room,id:id)
-                                    if queue.can_manage_storage && !job.changing {
-                                        Button("Manage on server") { flow.push(.manage(.library(id))) }.buttonStyle(CinemaButton())
-                                    }
-                                } else if !job.changing && job.progress < 100 && queue.can_cancel_downloads {
-                                    Button("Review cancellation") { flow.push(.review(.cancel(job))) }
-                                        .buttonStyle(CinemaButton())
-                                }
-                            }.panelRow()
-                        }
-                    }
-                }.padding(21)
+                    }.padding(21)
+                }
             }
             .refreshable { flow.refresh += 1 }
         }
         .task(id:Snapshot(area:flow.area,change:flow.refresh)) {
+            let area = flow.area
+            var previous:House.Downloads?
             while !Task.isCancelled {
-                let area = flow.area
                 loading = true
                 do {
-                    if area == .archive {
-                        let snapshot = try await flow.service.archive()
-                        try Task.checkCancellation()
-                        archive = snapshot
-                    } else if area == .server {
-                        let space = try await flow.service.storage()
-                        try Task.checkCancellation()
-                        files = space
-                    } else {
-                        let snapshot = try await flow.service.jobs()
-                        try Task.checkCancellation()
-                        queue = snapshot
-                    }
+                    let result = try await flow.service.downloads(archive:area == .archive,previous:previous)
+                    try Task.checkCancellation()
                     problem = nil
+                    list = result
+                    if !result.queue.can_manage_storage && area == .archive { flow.area = .queue }
+                    previous = result
                 } catch {
                     guard !Task.isCancelled else { return }
+                    list = nil
                     problem = HouseIssue.message(error)
-                    if area == .server { files = nil } else if area == .archive { archive = nil } else { queue = nil }
                 }
                 loading = false
-                guard area == .queue, problem == nil, queue?.jobs.contains(where:{$0.available == nil}) == true else { break }
-                try? await Task.sleep(for:.seconds(12))
+                guard let list, list.updating else { return }
+                try? await Task.sleep(for:.seconds(5))
             }
         }
-        .onChange(of:flow.area) { _,new in
-            if new != .server { files = nil }
-            if new != .archive { archive = nil }
-            flow.receipt = nil
+        .onChange(of:flow.area) { _,_ in list = nil; flow.receipt = nil }
+    }
+
+    @ViewBuilder private func entry(_ row:House.Downloads.Row,in list:House.Downloads) -> some View {
+        if case .archived(let transfer) = row, let archive = list.archive {
+            Button { flow.push(.review(.restore(transfer,archive.providers))) } label:{
+                storageRow(transfer.name,House.line(transfer.destination, transfer.subtitle))
+            }.buttonStyle(.plain)
+        } else if let id = row.libraryID {
+            VStack(alignment:.leading,spacing:12) {
+                Text(row.name).font(.headline)
+                Text(House.line(row.group?.detail,row.status)).foregroundStyle(Light.quieter)
+                ViewThatFits(in:.horizontal) {
+                    HStack { actions(id,list.queue) }
+                    VStack(alignment:.leading) { actions(id,list.queue) }
+                }
+            }.panelRow()
+        } else if let group = row.group {
+            Button { flow.push(.manage(.stored(group))) } label: {
+                storageRow(group.item.name,House.line(group.detail,row.status))
+            }.buttonStyle(.plain)
+        } else if let job = row.job {
+            VStack(alignment:.leading,spacing:10) {
+                Text(job.name).font(.headline)
+                if !job.changing { ProgressView(value:job.progress,total:100) }
+                Text(job.detail).foregroundStyle(Light.quieter)
+                if !job.changing && job.progress < 100 && list.queue.can_cancel_downloads {
+                    Button("Review cancellation") { flow.push(.review(.cancel(job))) }
+                        .buttonStyle(CinemaButton())
+                }
+            }.panelRow()
+        }
+    }
+
+    @ViewBuilder private func actions(_ id:String,_ queue:House.Queue) -> some View {
+        LibraryShortcut(room:room,id:id)
+        if queue.can_manage_storage {
+            Button("Manage on server") { flow.push(.manage(.library(id))) }.buttonStyle(CinemaButton())
         }
     }
 
@@ -495,7 +511,7 @@ private struct ServerItem:View {
                                     flow.push(.manage(.stored(.init(item:season,seasons:[]))))
                                 } label: {
                                     HStack {
-                                        Text(season.scope)
+                                        Text(House.line(season.scope,season.retry == true ? "Review removal" : nil))
                                         Spacer()
                                         Text(season.size)
                                         Image(systemName:"chevron.right")

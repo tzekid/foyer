@@ -617,18 +617,25 @@ final class Player: Screen, UIGestureRecognizerDelegate {
         settled = false
         pause()
         clear(.opening)
-        let wait = overlay.line("Seeking to " + FilmTime.stamp(ticks), 250, 848, 1420, 80, 46, weight: .bold)
-        wait.textAlignment = .center
+        attempt = ticks
+        retryPaused = !resume
         seek = Task { [weak self] in
+            let waiting = Task { [weak self] in
+                do { try await Task.sleep(for:.milliseconds(350)) } catch { return }
+                guard let self, mode == .opening, projection === engine else { return }
+                showWait("Moving to " + FilmTime.stamp(ticks))
+            }
+            defer { waiting.cancel() }
             do {
                 try await engine.seek(ticks)
                 guard let self, !Task.isCancelled, projection === engine else { return }
                 settled = true
+                attempt = nil
                 actual = engine.ticks
                 if resume { engine.play(); bare() } else { pause(); controls() }
                 publish()
             } catch {
-                if !Task.isCancelled { self?.problem(.interrupted) }
+                if !Task.isCancelled { self?.problem(error as? Failure ?? .seek) }
             }
         }
     }

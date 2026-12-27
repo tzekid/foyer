@@ -12,6 +12,9 @@ struct EpisodeBrowser: View {
     @State private var choosingSeason = false
     @State private var choosingEpisode = false
     @State private var requested:String?
+    #if FOYER_HOUSEHOLD
+    @State private var managedID:String?
+    #endif
     @Environment(\.accessibilityReduceMotion) private var reduced
 
     private var item:Title { info ?? show }
@@ -83,6 +86,14 @@ struct EpisodeBrowser: View {
             }
         }
         .task(id:room.refresh+attempt) { await populate() }
+        #if FOYER_HOUSEHOLD
+        .task(id:item.id) {
+            managedID = nil
+            let title = item
+            guard await room.library.household.managed(title), !Task.isCancelled else { return }
+            managedID = title.id
+        }
+        #endif
     }
 
     private func jump(_ id:String?,in reader:ScrollViewProxy) {
@@ -155,6 +166,12 @@ struct EpisodeBrowser: View {
                     HStack { actions(guide) }
                     VStack(alignment:.leading) { actions(guide) }
                 }
+                #if FOYER_HOUSEHOLD
+                if managedID == item.id {
+                    Button("Manage on server",systemImage:"internaldrive") { room.manage(item) }
+                        .buttonStyle(CinemaButton(compact:true))
+                }
+                #endif
             }
             .padding(.horizontal,20).padding(.bottom,20)
         }
@@ -293,7 +310,7 @@ struct EpisodeBrowser: View {
                     Button { selected = episode.id; requested = episode.id } label:{
                         HStack(alignment:.center,spacing:12) {
                             if let photo = episode.primary ?? episode.episodeBackground {
-                                ArtworkView(photo,in:room.gallery,width:active ? 420 : 225,fallback:episode.episodeBackground,episode:active ? episode : nil)
+                                ArtworkView(photo,in:room.gallery,width:active ? 420 : 225,fallback:episode.episodeBackground,episode:episode)
                                     .frame(width:active ? 111 : 83,height:active ? 76 : 51)
                                     .clipShape(.rect(cornerRadius:7))
                             }

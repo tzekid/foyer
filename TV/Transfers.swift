@@ -4,11 +4,13 @@ import UIKit
 @MainActor
 final class HouseList: UIScrollView {
     private(set) var keys: [Command] = []
-    private var step: CGFloat { 95 }
+    private let step: CGFloat = 95
+    private var end: CGFloat = 8
 
     func reset() {
-        for key in keys { key.removeFromSuperview() }
+        subviews.filter { $0 is Command || $0 is UILabel }.forEach { $0.removeFromSuperview() }
         keys = []
+        end = 8
         contentOffset = .zero
         contentSize = .zero
     }
@@ -17,20 +19,31 @@ final class HouseList: UIScrollView {
     func row(_ title: String, _ id: String, _ note: String?, enter: (() -> Void)? = nil,
              action: @escaping () -> Void) -> Command {
         let key = Command(title,id,.row,detail:note,size:32,action:action)
-        place(key,12,8 + CGFloat(keys.count)*step,bounds.width-24,80)
+        place(key,12,end,bounds.width-24,80)
+        end += step
         key.entered = { [weak self,weak key] in
             guard let self, let key else { return }
-            scrollRectToVisible(key.frame.insetBy(dx:0,dy:-6),animated:!UIAccessibility.isReduceMotionEnabled)
+            let above: CGFloat = key === keys.first ? key.frame.minY : 6
+            scrollRectToVisible(CGRect(x:0,y:key.frame.minY-above,width:bounds.width,height:key.frame.height+above+6),
+                                animated:!UIAccessibility.isReduceMotionEnabled)
             enter?()
         }
         keys.append(key)
-        contentSize = CGSize(width:bounds.width,height:step*CGFloat(keys.count))
+        contentSize = CGSize(width:bounds.width,height:end)
         return key
+    }
+
+    func heading(_ text: String) {
+        if end > 8 { end += 10 }
+        let label = line(text,16,end,bounds.width-32,46,28,weight:.medium,color:Ink.muted)
+        label.accessibilityTraits.insert(.header)
+        end += 54
+        contentSize = CGSize(width:bounds.width,height:end)
     }
 }
 
 extension Screen {
-    func openLibraryItem(_ id:String, library:Library, gallery:Gallery, manage:((Screen, String) -> Void)? = nil) {
+    func openLibraryItem(_ id:String, library:Library, gallery:Gallery) {
         job?.cancel()
         job = Task { [weak self] in
             do {
@@ -38,11 +51,9 @@ extension Screen {
                 guard let self, !Task.isCancelled, viewIfLoaded?.window != nil else { return }
                 if item.series {
                     let page = Episodes(item,library:library,gallery:gallery)
-                    page.manage = manage
                     show(page)
                 } else {
                     let page = Feature(item,library:library,gallery:gallery)
-                    if !item.episode { page.manage = manage }
                     show(page)
                 }
             } catch {
@@ -52,73 +63,97 @@ extension Screen {
     }
 }
 
-/// A permanent row above the list lets the remote leave an empty or failed
-/// queue. Network updates never take focus from it or remove a focused row.
+/// Keep server work and completed titles together. Focus follows an entry
+/// across progress, a section change and a refresh, including on failure.
 final class Transfers: LibraryPage {
+    private typealias Row = House.Downloads.Row
     private var service: House.Service { library.household }
     private let list = HouseList()
-    private let storage = Command("Storage","Storage",.pill)
     private let find = Command("Search FileList","Search FileList",.pill)
+    private let archive = Command("Archive","Archive",.pill)
     private let reload = Command("Refresh","Refresh downloads",.pill)
     private let info = Plane()
     private let scene = Picture()
-    private var reading: Task<Void,Never>?
-    private var details: Title?
+    private let capacity = UILabel()
+    private let track = Plane()
+    private let used = Plane()
     private let note = UILabel()
     private let manage = Command("Manage on server","Manage download",.pill,size:30)
-    private lazy var bridge = stage.bridge(1065,433,38,558)
-    private var queue: House.Queue?
-    private var activeRow: House.Job?
+    private lazy var bridge = stage.bridge(1065,361,38,630)
+    private lazy var toolbarGap = stage.bridge(68,319,993,32)
+    private weak var lastAction: Command?
+    private var snapshot:House.Downloads?
+    private var rows:[Row] = []
+    private var activeID:String?
+    private var activeRow: Row? { rows.first(where:{ $0.id == activeID }) }
     private var loading = false
+    private var again = false
+    private var reading: Task<Void,Never>?
+    private var fetch: Task<Void,Never>?
+    private var details: Title?
     private var lastLoaded: ContinuousClock.Instant?
     private var autoUpdate: Task<Void,Never>?
 
     override var first: UIView? { find }
-    override var pageBack: Bool { manage.isFocused || list.keys.contains(where:\.isFocused) }
+    override var pageBack: Bool { archive.current || manage.isFocused || list.keys.contains(where:\.isFocused) }
 
     override func viewDidLoad() {
         super.viewDidLoad()
         stage.place(Tint.room(cool:true),0,0,1920,1080)
-        stage.line("Downloads",80,151,1114,84,66,weight:.bold,title:true)
-        stage.place(note,80,237,1730,50)
-        note.font = Ink.font(32,.medium)
-        note.textColor = Ink.muted
-        stage.place(find,80,315,find.idealWidth,76)
-        stage.place(storage,find.frame.maxX+24,315,storage.idealWidth,76)
-        stage.place(reload,storage.frame.maxX+24,315,reload.idealWidth,76)
-        storage.isHidden = true
+        stage.line("Downloads",80,137,965,82,66,weight:.bold,title:true)
+        stage.place(find,80,237,find.idealWidth,76)
+        stage.place(archive,find.frame.maxX+20,237,archive.idealWidth,76)
+        stage.place(reload,archive.frame.maxX+20,237,reload.idealWidth,76)
+        archive.isHidden = true
         reload.activate = { [weak self] in self?.refresh() }
         find.activate = { [weak self] in self?.shell?.browseCatalog() }
-        storage.activate = { [weak self] in
-            guard let self else { return }
-            let space = StoragePage(service:service)
-            space.changed = { [weak self] in self?.refresh() }
-            show(space)
-        }
-        stage.place(list,68,431,993,560)
-        stage.place(scene,1110,151,717,323)
-        scene.round(18)
-        stage.place(info,1110,487,722,340)
-        stage.place(manage,1110,833,manage.idealWidth,74)
+        archive.activate = { [weak self] in self?.toggleArchive() }
+        stage.place(list,68,353,993,633)
+        stage.place(capacity,1110,150,720,53)
+        capacity.font = Ink.font(32,.semibold)
+        capacity.textColor = Ink.chalk
+        capacity.adjustsFontSizeToFitWidth = true
+        stage.place(track,1110,215,717,10).backgroundColor = .white.withAlphaComponent(0.13)
+        track.round(5)
+        track.place(used,0,0,0,10).backgroundColor = Ink.cool
+        track.isHidden = true
+        stage.place(note,1110,238,727,86)
+        note.numberOfLines = 2
+        note.font = Ink.font(28,.medium)
+        note.textColor = Ink.muted
+        stage.place(scene,1110,336,717,279)
+        scene.round(16)
+        stage.place(info,1110,631,722,346)
+        stage.place(manage,1110,918,manage.idealWidth,71)
         manage.isHidden = true
         manage.activate = { [weak self] in
-            guard let self, let id = activeRow?.available?.id else { return }
-            manageTitle(id,from:self)
+            guard let self, let row = activeRow, snapshot?.queue.can_manage_storage == true else { return }
+            if let id = row.libraryID { show(ManageFiles(service:service,item:id)) }
         }
         preferred = find
         refresh()
     }
 
+    private func toggleArchive() {
+        archive.current.toggle()
+        archive.name.text = archive.current ? "On server" : "Archive"
+        archive.accessibilityLabel = archive.name.text
+        archive.frame.size.width = archive.idealWidth
+        reload.frame.origin.x = archive.frame.maxX + 20
+        clearRows()
+        refresh()
+    }
+
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
-        if let lastLoaded, ContinuousClock.now-lastLoaded > .seconds(8) { refresh() }
+        if !loading && (lastLoaded.map { .now - $0 > .seconds(8) } ?? true) { refresh() }
         autoUpdate?.cancel()
         autoUpdate = Task { [weak self] in
             while !Task.isCancelled {
-                do { try await Task.sleep(for:.seconds(12)) } catch { break }
+                do { try await Task.sleep(for:.seconds(5)) } catch { break }
                 guard let self, current else { break }
-                if queue?.jobs.contains(where: { $0.available == nil }) == true,
-                   !pageBack, presentedViewController == nil { refresh(quiet:true) }
+                if snapshot?.updating == true,
+                   presentedViewController == nil { refresh(quiet:true) }
             }
         }
     }
@@ -128,157 +163,247 @@ final class Transfers: LibraryPage {
     }
     override func didUpdateFocus(in context:UIFocusUpdateContext,with coordinator:UIFocusAnimationCoordinator) {
         super.didUpdateFocus(in:context,with:coordinator)
-        if manage.isFocused {
-            let index = queue?.jobs.firstIndex(where:{ $0.id == activeRow?.id })
-            bridge.preferredFocusEnvironments = index.map { [list.keys[$0]] } ?? []
+        updateBridge()
+    }
+
+    private func updateBridge() {
+        // Up from the full-width row should undo Down from any toolbar action.
+        let inList = list.keys.contains(where:\.isFocused)
+        if let action = [find,archive,reload].first(where:\.isFocused) {
+            lastAction = action
+            toolbarGap.preferredFocusEnvironments = list.keys.first.map { [$0] } ?? []
+        } else if inList {
+            let previous = lastAction ?? find
+            toolbarGap.preferredFocusEnvironments = [previous.isHidden ? find : previous]
         } else {
-            bridge.preferredFocusEnvironments = !manage.isHidden && list.keys.contains(where:\.isFocused) ? [manage] : []
+            toolbarGap.preferredFocusEnvironments = []
+        }
+        if manage.isFocused {
+            let index = rows.firstIndex(where:{ $0.id == activeID })
+            if let index, list.keys.indices.contains(index) {
+                bridge.preferredFocusEnvironments = [list.keys[index]]
+            } else {
+                bridge.preferredFocusEnvironments = []
+            }
+        } else {
+            bridge.preferredFocusEnvironments = !manage.isHidden && inList ? [manage] : []
         }
     }
 
     override func back() -> Bool {
-        if manage.isFocused,let index = queue?.jobs.firstIndex(where:{ $0.id == activeRow?.id }) {
+        if manage.isFocused,let index = rows.firstIndex(where:{ $0.id == activeID }) {
             focus(list.keys[index])
-        } else { focus(find) }
+        } else if archive.current && !list.keys.contains(where:\.isFocused) {
+            toggleArchive()
+            focus(archive)
+        } else { focus(lastAction.flatMap { $0.isHidden ? nil : $0 } ?? find) }
         return true
     }
 
     func refresh(quiet:Bool = false) {
-        guard !loading else { return }
+        guard !loading else { if !quiet { again = true }; return }
         loading = true
+        let cloud = archive.current
+        let previous = quiet ? snapshot : nil
         if !quiet { note.text = "Checking the server…" }
-        job = Task { [weak self,service] in
-            defer { self?.loading = false }
+        fetch = Task { [weak self,service] in
+            defer {
+                self?.loading = false
+                if let self, again { again = false; refresh() }
+            }
             do {
-                let update = try await service.jobs()
-                guard let self, !Task.isCancelled else { return }
-                if quiet && pageBack { return }
-                draw(update)
+                let fresh = try await service.downloads(archive:cloud,previous:previous)
+                guard let self, !Task.isCancelled, archive.current == cloud else { return }
+                if quiet && !current { return }
+                if !fresh.queue.can_manage_storage { archive.current = false }
+                draw(fresh)
                 lastLoaded = .now
             } catch {
-                if !Task.isCancelled { self?.note.text = HouseIssue.message(error) }
+                guard let self, !Task.isCancelled else { return }
+                if case HouseIssue.denied = error {
+                    if pageBack || archive.isFocused { focus(reload) }
+                    archive.current = false
+                    archive.isHidden = true
+                    reload.frame.origin.x = find.frame.maxX+20
+                    clearRows()
+                    capacity.text = nil
+                    track.isHidden = true
+                }
+                note.text = HouseIssue.message(error)
             }
         }
     }
 
-    private func draw(_ update:House.Queue) {
-        let wasManaging = manage.isFocused || manage === shell?.preferred
-        queue = update
-        note.text = update.capacity
-        if !update.can_manage_storage && storage.isFocused { focus(reload) }
-        storage.isHidden = !update.can_manage_storage
-        reload.frame.origin.x = (storage.isHidden ? find : storage).frame.maxX+24
-        // A review can finish while this page is covered. The old row is
-        // still the bar's return target, even though it no longer has focus.
-        let focused = wasManaging ? 0 : list.keys.firstIndex { $0.isFocused || $0 === shell?.preferred }
-        let previous = activeRow?.id
-        list.reset()
-        manage.isHidden = true
-        info.subviews.forEach { $0.removeFromSuperview() }
-        for item in update.jobs {
-            list.row(item.name,"Download \(list.keys.count)",item.status,enter:{ [weak self] in
-                self?.describe(item)
-            }) { [weak self] in self?.choose(item) }
-        }
-        let row = focused.flatMap { index in
-            update.jobs.firstIndex(where:{ $0.id == previous }) ?? (update.jobs.isEmpty ? nil : min(index,update.jobs.count-1))
-        }
-        if let selected = row.map({ update.jobs[$0] }) ?? update.jobs.first { describe(selected) }
-        else {
-            reading?.cancel()
-            scene.clear()
-            details = nil
-            activeRow = nil
-            info.line("Nothing downloading",0,10,716,70,44,weight:.bold)
-            info.fitted("Use Search FileList to find a title for this server.",0,93,695,33,lines:3,color:Ink.muted)
-        }
-        if focused != nil {
-            let target = row.map { list.keys[$0] } ?? find
-            preferred = target
-            shell?.preferred = target
-            if shell?.navigation?.topViewController === shell { shell?.focus(target) }
-        }
+    override func serverChanged() {
+        lastLoaded = nil
+        if current { refresh() }
     }
 
-    private func describe(_ item:House.Job) {
-        activeRow = item
-        manage.isHidden = queue?.can_manage_storage != true || item.available?.id.isServiceID != true || item.changing
+    private func clearRows() {
         reading?.cancel()
+        snapshot = nil
+        details = nil
+        rows = []
+        activeID = nil
+        manage.isHidden = true
+        list.reset()
         info.subviews.forEach { $0.removeFromSuperview() }
-        if let id = item.available?.id, id.isServiceID, !item.changing {
-            if let details, details.id == id { render(details,job:item); return }
-            scene.clear()
-            details = nil
-            render(nil,job:item)
-            reading = Task { [weak self,library] in
-                do {
-                    try await Task.sleep(for:.milliseconds(160))
-                    let title = try await library.title(id)
-                    guard !Task.isCancelled, let self, activeRow?.available?.id == title.id else { return }
-                    details = title
-                    if let image = title.landscape {
-                        scene.display(image,in:gallery,width:1040)
+        scene.clear()
+        updateBridge()
+    }
+
+    private func draw(_ next:House.Downloads) {
+        defer { updateBridge() }
+        let admin = next.queue.can_manage_storage
+        if !admin && archive.isFocused { focus(reload) }
+        archive.isHidden = !admin
+        reload.frame.origin.x = (admin ? archive : find).frame.maxX+20
+        if let storage = next.storage {
+            capacity.text = House.bytes(storage.free_bytes) + " free of " + House.bytes(storage.total_bytes)
+            track.isHidden = false
+            used.frame.size.width = 717 * min(1,max(0,storage.used_bytes / max(storage.total_bytes,1)))
+        } else if !archive.current {
+            capacity.text = next.queue.capacity
+            track.isHidden = true
+        }
+        note.text = next.warning ?? (archive.current ? "Archived titles and transfers" : admin ? next.queue.capacity : nil)
+        let wasManaging = manage.isFocused || manage === shell?.preferred
+        let held = list.keys.firstIndex { $0.isFocused || $0 === shell?.preferred }
+        let newRows = next.sections.flatMap(\.rows)
+        let same = newRows.map(\.id) == rows.map(\.id)
+            && next.sections.map(\.id) == snapshot?.sections.map(\.id)
+            && next.sections.map({ $0.rows.count }) == snapshot?.sections.map({ $0.rows.count })
+        rows = newRows
+        snapshot = next
+        if same {
+            for (key,row) in zip(list.keys,rows) {
+                guard key.note.text != row.status || key.name.text != row.name else { continue }
+                key.note.text = row.status
+                key.name.text = row.name
+                key.accessibilityValue = row.status
+                key.accessibilityLabel = row.name
+                key.setNeedsLayout()
+            }
+        } else {
+            let origin = list.contentOffset.y
+            list.reset()
+            for section in next.sections {
+                list.heading(section.name + "   ·   " + String(section.rows.count))
+                for row in section.rows {
+                    let id = row.id
+                    list.row(row.name,"Download \(list.keys.count)",row.status,enter:{ [weak self] in
+                        self?.describe(id)
+                    }) { [weak self] in
+                        guard let self,let current = rows.first(where:{ $0.id == id }) else { return }
+                        choose(current)
                     }
-                    render(title,job:item)
-                } catch {
-                    if !Task.isCancelled, error as? Failure == .expired { self?.navigation?.expired() }
                 }
             }
+            list.contentOffset.y = min(origin,max(0,list.contentSize.height-list.bounds.height))
+        }
+        guard !rows.isEmpty else {
+            if wasManaging || held != nil { focus(find) }
+            activeID = nil
+            reading?.cancel()
+            manage.isHidden = true
+            scene.clear()
+            info.subviews.forEach { $0.removeFromSuperview() }
+            info.frame.origin.y = 444
+            info.fitted(archive.current ? "Nothing archived" : "No downloads",0,0,716,47,weight:.bold,title:true)
             return
         }
-        scene.clear()
-        details = nil
-        info.frame.origin.y = 424
-        let title = info.fitted(item.name,0,9,711,53,lines:2,weight:.bold,title:true)
-        let y = title.frame.maxY + 31
-        let rail = info.place(Plane(),0,y,700,10)
-        rail.backgroundColor = .white.withAlphaComponent(0.20)
-        rail.round(5)
-        rail.place(UIView(),0,0,7*item.progress,10).backgroundColor = Ink.cool
-        info.line(item.detail,0,y+35,711,55,33,weight:.medium)
-        let action: String
-        if item.changing { action = "The server is updating this download." }
-        else if item.progress < 100 && !item.changing && queue?.can_cancel_downloads == true {
-            action = "Select to review cancellation."
-        } else { action = "Check again when the server finishes importing the title." }
-        info.fitted(action,0,y+111,698,31,lines:3,color:Ink.muted)
-    }
-
-    private func render(_ film:Title?,job item:House.Job) {
-        info.frame.origin.y = film?.landscape == nil ? 390 : 487
-        info.subviews.forEach { $0.removeFromSuperview() }
-        let title = info.fitted(film?.Name ?? item.name,0,7,710,51,lines:2,weight:.bold,title:true)
-        let meta = info.fitted(film?.line ?? "In your library",0,title.frame.maxY+14,710,30,lines:1,weight:.medium,color:Ink.cool)
-        if let overview = film?.Overview, !overview.isEmpty {
-            info.fitted(overview,0,meta.frame.maxY+19,706,31,lines:3,color:Ink.chalk)
-        } else {
-            info.fitted("Select to open in your library.",0,meta.frame.maxY+19,706,31,lines:2,color:Ink.muted)
-        }
-    }
-
-    private func manageTitle(_ id:String, from sender:Screen) {
-        guard queue?.can_manage_storage == true else { return }
-        let page = ManageFiles(service:service,item:id)
-        page.changed = { [weak self] in self?.refresh() }
-        sender.show(page)
-    }
-
-    private func choose(_ item:House.Job) {
-        if let id = item.available?.id, id.isServiceID {
-            var options:((Screen, String) -> Void)?
-            if queue?.can_manage_storage == true, !item.changing {
-                options = { [weak self] page, selected in self?.manageTitle(selected,from:page) }
+        let index = rows.firstIndex { $0.id == activeID } ?? min(held ?? 0,rows.count-1)
+        describe(rows[index].id)
+        if (!same && held != nil) || (wasManaging && manage.isHidden) {
+            let key = list.keys[index]
+            preferred = key
+            if shell?.current === self {
+                shell?.preferred = key
+                if current { focus(key) }
             }
-            openLibraryItem(id,library:library,gallery:gallery,manage:options)
-            return
         }
-        guard !loading, !item.changing, item.progress < 100, queue?.can_cancel_downloads == true else {
-            refresh()
-            return
+    }
+
+    private func describe(_ id:String) {
+        guard let row = rows.first(where:{ $0.id == id }) else { return }
+        activeID = id
+        manage.isHidden = snapshot?.queue.can_manage_storage != true || row.libraryID == nil
+        reading?.cancel()
+        if details?.id != row.libraryID || row.libraryID == nil { scene.clear(); details = nil }
+        render(row)
+        guard let item = row.libraryID, details == nil else { return }
+        reading = Task { [weak self,library] in
+            do {
+                try await Task.sleep(for:.milliseconds(160))
+                let title = try await library.title(item)
+                guard !Task.isCancelled, let self, activeID == id, let current = activeRow,
+                      current.libraryID == title.id else { return }
+                details = title
+                if let image = title.landscape {
+                    scene.display(image,in:gallery,width:1040)
+                }
+                render(current)
+            } catch {
+                if !Task.isCancelled, error as? Failure == .expired { self?.navigation?.expired() }
+            }
         }
-        let review = ServerReview(service:service,review:.cancel(item))
-        review.changed = { [weak self] in self?.refresh() }
-        show(review)
+    }
+
+    private func render(_ row:Row) {
+        info.subviews.forEach { $0.removeFromSuperview() }
+        let art = details?.landscape != nil
+        info.frame.origin.y = art ? 626 : 417
+        let title = info.fitted(details?.Name ?? row.name,0,6,716,art ? 48 : 56,lines:2,weight:.bold,title:true)
+        var y = title.frame.maxY+14
+        let sub:String
+        let text:String
+        if row.libraryID != nil {
+            sub = House.line(details?.line,row.group?.item.size)
+            text = details.flatMap { $0.descriptionLine.isEmpty ? nil : $0.descriptionLine } ?? "Select to open in your library."
+        } else if let file = row.group {
+            sub = House.line(file.detail,file.item.status)
+            text = file.needsReview ? "Removal stopped. Select to review the remaining files." : file.item.availability
+        } else if case .archived(let transfer) = row, let archive = snapshot?.archive {
+            sub = House.line(transfer.destination, transfer.subtitle)
+            text = transfer.explanation(archive.providers)
+        } else if let job = row.job {
+            if !job.changing {
+                let rail = info.place(Plane(),0,y+7,700,10)
+                rail.backgroundColor = .white.withAlphaComponent(0.20)
+                rail.round(5)
+                rail.place(UIView(),0,0,7*job.progress,10).backgroundColor = Ink.cool
+                y += 38
+            }
+            sub = job.detail
+            if job.needsReview { text = "Review the interrupted removal under Needs attention, or refresh to check the server." }
+            else if job.changing { text = "The server is updating this download." }
+            else if job.progress < 100 && snapshot?.queue.can_cancel_downloads == true {
+                text = "Select to review cancellation."
+            } else { text = "This title will appear in your library after the import finishes." }
+        } else { return }
+        if !sub.isEmpty {
+            let line = info.fitted(sub,0,y,710,29,lines:art ? 1 : 2,weight:.medium,color:Ink.cool)
+            y = line.frame.maxY+14
+        }
+        let room = manage.isHidden ? 971 : 900
+        let lines = max(1,min(6,Int((CGFloat(room) - info.frame.minY - y)/38)))
+        info.fitted(text,0,y,710,31,lines:lines,color:Ink.chalk)
+    }
+
+    private func choose(_ row:Row) {
+        if let id = row.libraryID {
+            openLibraryItem(id,library:library,gallery:gallery)
+        } else if let group = row.group {
+            show(ManageFiles(service:service,root:group))
+        } else if case .archived(let transfer) = row, let archive = snapshot?.archive {
+            show(ServerReview(service:service,review:.restore(transfer,archive.providers)))
+        } else if let item = row.job {
+            guard !item.changing, item.progress < 100, snapshot?.queue.can_cancel_downloads == true else {
+                refresh()
+                return
+            }
+            show(ServerReview(service:service,review:.cancel(item)))
+        }
     }
 }
 #endif

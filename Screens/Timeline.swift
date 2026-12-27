@@ -3,9 +3,10 @@ import SwiftUI
 struct Timeline: View {
     let model: Screening
     let portrait: Bool
-    @State private var stills: [Int:CGImage] = [:]
+    @State private var stills: [CGImage] = []
     @State private var dragging = false
 
+    private var illustrated: Bool { portrait && stills.count == 6 }
     private var moving: Bool { model.phase == .preview || model.phase == .seeking }
     private var position: Int64 { moving ? model.target : model.position }
     private var fraction: CGFloat { min(1,max(0,CGFloat(position)/CGFloat(max(1,model.length)))) }
@@ -15,29 +16,26 @@ struct Timeline: View {
             let width = max(1,proxy.size.width)
             let x = min(width-4,max(4,width*fraction))
             ZStack {
-                if portrait {
+                if illustrated {
                     HStack(spacing:2) {
                         ForEach(0..<6,id:\.self) { i in
                             Light.cold
                                 .overlay {
-                                    if let frame = stills[i] {
-                                        Image(decorative:frame,scale:1).resizable().scaledToFill()
-                                    }
+                                    Image(decorative:stills[i],scale:1).resizable().scaledToFill()
                                 }.clipped()
                         }
                     }
                     .clipShape(.rect(cornerRadius:6))
-                    .opacity(stills.isEmpty ? 0.3 : 1)
                 }
                 VStack(spacing:0) {
-                    if portrait { Spacer(minLength:0) }
+                    if illustrated { Spacer(minLength:0) }
                     ZStack(alignment:.leading) {
                         Capsule().fill(.white.opacity(0.35))
                         Capsule().fill(.white).frame(width:width*fraction)
                     }.frame(height:4)
                 }
                 Capsule().fill(.white)
-                    .frame(width:portrait ? 4 : 7,height:portrait ? 54 : 18)
+                    .frame(width:illustrated ? 4 : 7,height:illustrated ? 50 : 18)
                     .shadow(color:.black.opacity(0.6),radius:3)
                     .position(x:x,y:proxy.size.height/2)
             }
@@ -80,15 +78,15 @@ struct Timeline: View {
         .accessibilityValue(FilmTime.stamp(position) + " of " + FilmTime.stamp(model.length))
         .accessibilityAdjustableAction { direction in model.skip(direction == .increment ? 10 : -10) }
         .task(id:model.projection.map(ObjectIdentifier.init)) {
-            stills = [:]
+            stills = []
+            #if os(iOS)
             guard portrait,let screen = model.projection else { return }
-            for i in [3,0,5,1,4,2] {
-                guard !Task.isCancelled,screen === model.projection else { return }
-                let time = Int64(Double(model.length) * ((Double(i)+0.5)/6))
-                let frame = await screen.frame(near:time,localOnly:true)
-                guard !Task.isCancelled,screen === model.projection,!dragging else { return }
-                if let frame { stills[i] = frame }
-            }
+            do { try await Task.sleep(for:.milliseconds(450)) } catch { return }
+            guard !dragging else { return }
+            let frames = await screen.filmstrip()
+            guard !Task.isCancelled,screen === model.projection,!dragging else { return }
+            stills = frames
+            #endif
         }
     }
 }

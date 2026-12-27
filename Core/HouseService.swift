@@ -13,7 +13,7 @@ extension Transport {
         }
         let status: Status
         do {
-            status = try await household(.source,["item":item,"source":source])
+            status = try await household(.source,["item":item,"source":source,"status":"only"])
         } catch HouseIssue.notManaged {
             // A regular Jellyfin link has no entry in the download service.
             return
@@ -21,6 +21,8 @@ extension Transport {
             throw CancellationError()
         } catch HouseIssue.denied {
             throw Failure.refused
+        } catch let error as Failure {
+            throw error
         } catch {
             throw Failure.sourceCheck
         }
@@ -93,10 +95,12 @@ extension House {
         init(_ connection: Transport) { self.connection = connection }
 
         func jobs() async throws -> Queue {
-            try await connection.household(.jobs,["view":"tv"])
+            var queue: Queue = try await connection.household(.jobs,["view":"tv"])
+            queue.organize()
+            return queue
         }
         func storage() async throws -> Storage {
-            try await connection.household(.storage)
+            try await connection.household(.storage,["view":"tv"])
         }
         func catalog(_ phrase: String, filter: CatalogFilter = .all, cursor: String? = nil) async throws -> Page {
             let text = phrase.trimmingCharacters(in:.whitespacesAndNewlines)
@@ -137,9 +141,44 @@ extension House {
             return result.already_submitted == true ? "Already in Downloads" : "Added to Downloads"
         }
 
-        func group(for item:String) async throws -> Storage.Group {
+        func downloads(archive showArchive:Bool, previous:Downloads? = nil) async throws -> Downloads {
+            let queue = try await jobs()
+            guard queue.can_manage_storage else { return Downloads(queue) }
+            if showArchive { return Downloads(queue,archive:try await archive()) }
+            // Progress is inexpensive to refresh. Inventory is a disk walk.
+            // Reuse it for a quiet poll only while the same jobs are arriving.
+            if let previous, let files = previous.storage,
+               previous.queue.jobs.map(\.id) == queue.jobs.map(\.id),
+               previous.queue.jobs.map(\.libraryID) == queue.jobs.map(\.libraryID),
+               !previous.queue.jobs.contains(where:\.changing),
+               !queue.jobs.contains(where:\.changing) {
+                return Downloads(queue,storage:files)
+            }
+            do { return Downloads(queue,storage:try await storage()) }
+            catch HouseIssue.denied { throw HouseIssue.denied }
+            catch is CancellationError { throw CancellationError() }
+            catch {
+                return Downloads(queue,warning:"Couldn’t load server files. Refresh to try again.")
+            }
+        }
+
+        /// A Jellyfin episode maps to the *whole show* on the server. Never
+        /// offer that scope as an operation on an individual episode.
+        func managed(_ title:Title) async -> Bool {
+            guard connection.server.hasHousehold, title.series || title.Type == "Movie",
+                  let context = try? await context(for:title.id) else { return false }
+            return context.kind == (title.series ? "series" : "movie")
+        }
+
+        private func context(for item:String) async throws -> Context {
             guard item.count == 32, item.allSatisfy(\.isHexDigit) else { throw HouseIssue.changed }
             let target:Context = try await connection.household(.context,item:item)
+            guard target.id.count == 24, target.id.allSatisfy(\.isHexDigit) else { throw HouseIssue.changed }
+            return target
+        }
+
+        func group(for item:String) async throws -> Storage.Group {
+            let target = try await context(for:item)
             let current = try await storage()
             guard let group = current.groups.first(where:{ $0.id == target.id }),
                   group.item.kind == target.kind, group.item.wholeTitle else { throw HouseIssue.changed }

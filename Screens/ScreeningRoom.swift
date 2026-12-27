@@ -52,6 +52,34 @@ final class ScreeningRoom {
     #if FOYER_HOUSEHOLD
     private let downloadsFlow: HouseholdFlow
     var transfers: HouseholdFlow?
+    struct Message: Identifiable {
+        let id = UUID()
+        let text: String
+    }
+    var serverMessage: Message?
+
+    func manage(_ item:Title) {
+        guard item.series || item.Type == "Movie", transfers == nil else { return }
+        downloads()
+        // While a confirmed operation is in flight, show its progress.
+        if !downloadsFlow.sending { transfers?.push(.manage(.library(item.id))) }
+    }
+
+    private func received(_ result:String,removed:String?) {
+        if transfers == nil { serverMessage = Message(text:result) }
+        if let removed {
+            for tab in Array(path.keys) {
+                path[tab]?.removeAll { $0.code == removed || $0.preview?.showID == removed }
+            }
+            films.remove(removed)
+            shows.remove(removed)
+            for note in LocalPlace.latest(library.account) where note.edition.item == removed {
+                note.clear(for:library.account)
+            }
+        }
+        changes += 1
+        refresh += 1
+    }
     func downloads(search: String? = nil) {
         guard library.account.server.hasHousehold, transfers == nil, now == nil else { return }
         downloadsFlow.open(search)
@@ -100,5 +128,8 @@ final class ScreeningRoom {
         downloadsFlow = HouseholdFlow(library.household)
         #endif
         preferences = Preferences.forViewer(library.account)
+        #if FOYER_HOUSEHOLD
+        downloadsFlow.onReply = { [weak self] text,removed in self?.received(text,removed:removed) }
+        #endif
     }
 }

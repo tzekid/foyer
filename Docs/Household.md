@@ -14,13 +14,15 @@ For a show with several seasons, choose a season first. Compare the picture qual
 
 ### Make room
 
-Open **Storage** to see how much space is free. The size of a series already includes its seasons. Open the series to choose a single season or the whole show. For a finished download, you can go straight to **Manage on server**. On Apple TV you can also open the film or series from Downloads and choose **Manage**.
+Open **Downloads** to see free space, transfers and stored titles together. Select a series to see its seasons. The size of the series already includes them. Check which season or series you’ve chosen before you confirm.
+
+For a film or show in your library, choose **Options** on Apple TV or **Manage on server** on iPhone or Mac. You can also reach the files from the finished download.
 
 - **Pin on server** keeps a title out of automatic archiving. Unpin it before moving or removing it.
-- **Archive** moves a copy to a configured destination. After verification, the server can free the space. Open **Archive** in Storage and choose a title to restore it. A backup can exist while the title is still on the server.
+- **Archive** moves a copy to a configured destination. After verification, the server can free the space. Open **Archive** in Downloads and choose a title to restore it. A backup can exist while the title is still on the server.
 - **Remove from server** deletes the selected files for everyone. Check the title, year, scope and backup information before you confirm. **Keep** or Back leaves the files alone.
 
-If the connection drops during confirmation, check Downloads or Storage before trying again. The server may have received the request. Some controls depend on the viewer’s permissions and the archive providers on the server.
+If the connection drops during confirmation, check Downloads before trying again. The server may have received the request. Some controls depend on the viewer’s permissions and the archive providers on the server.
 
 ## Building the optional client
 
@@ -50,4 +52,6 @@ The service is separate from this project. The client uses the [requests and con
 
 When you browse FileList or open details, Foyer can load a poster from `image.tmdb.org` or `m.media-amazon.com`. This contacts the image host directly. It gets an image request without your Jellyfin credential. No other website is needed to open a library title.
 
-For HTTP library sources the service needs to distinguish an unmanaged link from an unfinished transfer at `tv/source`. Management uses the library item’s storage identity at `archive/context`. A title or a filename alone cannot identify the files to remove. The [archive actions](../Core/Archive.swift) also need the service’s provider and restore information.
+For HTTP library sources, `tv/source` must distinguish an unmanaged link from a transfer that hasn’t finished. The app asks for status alone. If the check fails, wait for the service or try another version. An incomplete file can start playing and still freeze when you jump ahead.
+
+The service can link a finished download to an entry in `storage?view=tv` by returning an exact `available.storage_id` for that viewer. Management uses the library item’s storage identity at `archive/context`. A title or a filename alone cannot identify the files to remove. The [archive actions](../Core/Archive.swift) also need the service’s provider and restore information.

@@ -42,16 +42,18 @@ final class Gallery {
         return await fetch(key, width: width) { [library] in try await library.image(art, width: width) }
     }
 
-    /// Only the expanded row asks for an episode-specific still. Prefer a
+    /// Visible rows can request an episode-specific still. Prefer a
     /// published image, then a frame from this episode's own preview grid.
     /// No opening the video, seeking it, or reporting progress while browsing.
     func episodeStill(_ item:Title) async -> CGImage? {
-        guard item.primary == nil, item.episode, item.duration > 0,
+        guard item.primary == nil, item.episode, let grid = item.Trickplay?.grid(for:item.id),
               let stills = VideoStills(item,source:item.id,connection:library.connection) else { return nil }
-        let key = "episode/\(item.id)/\(item.duration)" as NSString
+        let key = "episode/\(item.id)/\(grid.Interval)/\(grid.ThumbnailCount)" as NSString
         if let frame = images.object(forKey:key) { return frame }
         do { try await Task.sleep(for:.milliseconds(360)) } catch { return nil }
-        let time = min(item.duration / 8, 90 * FilmTime.unit)
+        // A linked episode may have a preview index before its duration
+        // is known. Choose an actual tile beyond most opening credits.
+        let time = Int64((grid.ThumbnailCount - 1) / 4) * Int64(grid.Interval) * 10_000
         guard let frame = await stills.image(at:time,browsing:true), !Task.isCancelled else { return nil }
         images.setObject(frame,forKey:key,cost:frame.height * frame.bytesPerRow)
         return frame

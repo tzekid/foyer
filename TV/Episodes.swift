@@ -4,7 +4,32 @@ import UIKit
 final class Episodes: Screen, UICollectionViewDataSource, UICollectionViewDelegateFlowLayout {
     let library: Library
     #if FOYER_HOUSEHOLD
-    var manage: ((Screen, String) -> Void)?
+    var showID:String { series.showID }
+    override func serverChanged() {
+        requested = chosen?.id
+        load()
+    }
+
+    private func options() {
+        let favorite = series.UserData?.IsFavorite == true ? "Remove from favorites" : "Add to favorites"
+        show(ManageFiles(series,library:library,gallery:gallery,personal:[
+            (favorite,"Favorite",{ [weak self] in self?.favoriteSeries() })
+        ]))
+    }
+
+    private func favoriteSeries() {
+        let title = series
+        Task { [weak self,library] in
+            do {
+                let fresh = try await library.favorite(title,value:title.UserData?.IsFavorite != true)
+                guard let self, series.id == fresh.id else { return }
+                series = fresh
+                (navigation?.viewControllers.first(where:{ $0 is Sections }) as? Sections)?.update(fresh)
+                showSide()
+                focus(side.subviews.first { $0.accessibilityIdentifier == "Title options" })
+            } catch { self?.alert(error) }
+        }
+    }
     #endif
     let gallery: Gallery
     private var series: Title
@@ -89,6 +114,7 @@ final class Episodes: Screen, UICollectionViewDataSource, UICollectionViewDelega
                 guard title.series else { throw Failure.missing }
                 let loaded = try await run
                 guard !Task.isCancelled, let self else { return }
+                let returning = preferred?.accessibilityIdentifier
                 self.series = title
                 guide = loaded
                 position = loaded.position(requested) ?? loaded.position(loaded.following?.id) ?? 0
@@ -104,6 +130,9 @@ final class Episodes: Screen, UICollectionViewDataSource, UICollectionViewDelega
                 list.place(grid,0,69,1090,898)
                 grid.reloadData()
                 land(position)
+                if let returning, let control = side.subviews.first(where:{ $0.accessibilityIdentifier == returning }) {
+                    focus(control)
+                }
                 let action = entry
                 entry = .browse
                 if action == .shuffle { deal() }
@@ -147,6 +176,7 @@ final class Episodes: Screen, UICollectionViewDataSource, UICollectionViewDelega
         let title = side.fitted(series.headline,-1,y,568,series.headline.count > 23 ? 63 : 76,weight:.bold,title:true)
         y = title.frame.maxY+7
         var summary: [String] = []
+        if series.UserData?.IsFavorite == true { summary.append("♥  Favorite") }
         if let year = series.ProductionYear { summary.append(String(year)) }
         if let guide {
             if guide.seasons.count > 1 { summary.append("\(guide.seasons.count) seasons") }
@@ -161,10 +191,8 @@ final class Episodes: Screen, UICollectionViewDataSource, UICollectionViewDelega
         let controlsY: CGFloat = many ? 701 : 815
         var wide:CGFloat = 565
         #if FOYER_HOUSEHOLD
-        if let manage {
-            let key = Command("Manage","Manage title",.pill,size:28) { [weak self] in
-                if let self { manage(self, series.id) }
-            }
+        if library.account.server.hasHousehold && series.series {
+            let key = Command("Options","Title options",.pill,size:28) { [weak self] in self?.options() }
             wide -= key.idealWidth + 18
             side.place(key,wide+18,controlsY-85,key.idealWidth,68)
         }

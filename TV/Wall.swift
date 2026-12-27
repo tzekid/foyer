@@ -101,6 +101,20 @@ final class Wall: LibraryPage, UICollectionViewDataSource, UICollectionViewDeleg
 
     private var selected: Title? { visible.indices.contains(position) ? visible[position] : nil }
 
+    #if FOYER_HOUSEHOLD
+    override func serverChanged() {
+        pager?.cancel()
+        pager = nil
+        source = []
+        visible = []
+        seen = []
+        offset = 0
+        complete = false
+        grid.reloadData()
+        loadPage()
+    }
+    #endif
+
     private func loadPage() {
         guard pager == nil, !complete else { return }
         retryRequired = false
@@ -140,6 +154,7 @@ final class Wall: LibraryPage, UICollectionViewDataSource, UICollectionViewDeleg
         empty.isHidden = true
         grid.isHidden = false
         if start == 0 {
+            position = min(position,visible.count-1)
             grid.reloadData()
             grid.layoutIfNeeded()
             info.display(visible[position])

@@ -66,7 +66,7 @@ final class Home: LibraryPage {
         guard let id = acceptedItem() else { return }
         do {
             try await library.verify()
-            let chosen = try await library.version(id)
+            let chosen = try await library.version(id,fromRemote:true)
             guard acceptedItem() == id, !chosen.offline else { return }
             activate(chosen)
         } catch {
@@ -80,6 +80,10 @@ final class Home: LibraryPage {
         super.viewDidLoad()
         refresh()
     }
+
+    #if FOYER_HOUSEHOLD
+    override func serverChanged() { refresh() }
+    #endif
 
     func refresh() {
         job?.cancel()

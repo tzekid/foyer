@@ -40,7 +40,7 @@ open Foyer.xcodeproj
 
 **On Mac**, use ⌘F to search by title, person or year. The arrow keys move between posters. Press Return for the full page and ⌘[ to go back.
 
-**On iPhone**, watch directly on the phone. Choose a season, jump to an episode or read about it before playing. Tap a cast member to see their other films on your server. Or use [TV Remote](Docs/Setup.md#use-your-iphone-as-a-remote) to pause, skip, seek or stop a video on Apple TV. Open Cast on the phone to look up an actor while the film keeps playing.
+**On iPhone**, tap a card in Watch to see the story and time left. Press **Resume** when you’re ready. Choose a season, jump to an episode or read about it before playing. Tap a cast member to see their other films on your server. Or use [TV Remote](Docs/Setup.md#use-your-iphone-as-a-remote) to pause, skip, seek or stop a video on Apple TV. Open Cast on the phone to look up an actor while the film keeps playing.
 
 | Apple TV | iPhone |
 | --- | --- |
