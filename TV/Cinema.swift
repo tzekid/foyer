@@ -29,7 +29,7 @@ final class CinemaStack: UINavigationController {
     private(set) var access: Library?
     private(set) var remote:RemoteListener?
     private var guardTask: Task<Void,Never>?
-    private let curtain = UIView()
+    private let curtain = ViewerCheck()
     private var player: Player? { viewControllers.compactMap { $0 as? Player }.last }
 
     private var watch:Home? { (topViewController as? Sections)?.current as? Home }
@@ -53,14 +53,20 @@ final class CinemaStack: UINavigationController {
         guardTask?.cancel()
         player?.suspend()
         curtain.frame = view.bounds
-        curtain.backgroundColor = .black
+        view.isUserInteractionEnabled = false
         curtain.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         view.addSubview(curtain)
     }
 
+    private func revealLibrary() {
+        view.isUserInteractionEnabled = true
+        curtain.removeFromSuperview()
+        setNeedsFocusUpdate()
+    }
+
     func returnToViewer() {
         guard curtain.superview != nil else { player?.wake(); watch?.listenForStarts(); return }
-        guard let access else { curtain.removeFromSuperview(); return }
+        guard let access else { revealLibrary(); return }
         monitor(access, reenter: true)
     }
 
@@ -95,7 +101,7 @@ final class CinemaStack: UINavigationController {
                 guard !Task.isCancelled, self?.access?.connection === library.connection else { return }
                 if foreground {
                     foreground = false
-                    self?.curtain.removeFromSuperview()
+                    self?.revealLibrary()
                     if let current = self?.player { current.wake() }
                     else { self?.watch?.refresh(); self?.watch?.listenForStarts() }
                 }
@@ -164,7 +170,7 @@ final class CinemaStack: UINavigationController {
         let gate = EntranceScreen()
         setViewControllers([gate], animated:false)
         gate.restricted(library.account)
-        curtain.removeFromSuperview()
+        revealLibrary()
     }
 
     func expired() {
@@ -172,7 +178,7 @@ final class CinemaStack: UINavigationController {
         guardTask?.cancel()
         old.connection.close()
         player?.dispose(revoked: true)
-        curtain.removeFromSuperview()
+        revealLibrary()
         try? SignIns.forget()
         remote?.disconnect()
         remote = nil

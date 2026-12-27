@@ -11,7 +11,6 @@ final class Wall: LibraryPage, UICollectionViewDataSource, UICollectionViewDeleg
     private lazy var orderGap = stage.bridge(66, 184, 942, 8)
     private let empty = Plane()
     private var pager: Task<Void,Never>?
-    private var opening: Task<Void,Never>?
     private var source: [Title] = []
     private var seen = Set<String>()
     private var visible: [Title] = []
@@ -248,7 +247,7 @@ final class Wall: LibraryPage, UICollectionViewDataSource, UICollectionViewDeleg
         let item = visible[position]
         info.display(item)
         if position >= visible.count - 45, !retryRequired { loadPage() }
-        if let previous = context.previouslyFocusedIndexPath, previous != next { opening?.cancel() }
+        if let previous = context.previouslyFocusedIndexPath, previous != next { cancelDetails() }
     }
 
     func collectionView(_ collectionView: UICollectionView, didSelectItemAt path: IndexPath) {
@@ -256,17 +255,7 @@ final class Wall: LibraryPage, UICollectionViewDataSource, UICollectionViewDeleg
         guard filters == nil, visible.indices.contains(path.item) else { return }
         let item = visible[path.item]
         position = path.item
-        opening?.cancel()
-        opening = Task { [weak self, library] in
-            do {
-                let title = try await library.title(item.id)
-                guard let self, !Task.isCancelled, current, selected?.id == title.id else { return }
-                details(title)
-            } catch {
-                guard !Task.isCancelled else { return }
-                self?.alert(error)
-            }
-        }
+        requestDetails(item)
     }
 
     override func playPause() -> Bool {

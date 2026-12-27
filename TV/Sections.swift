@@ -31,6 +31,53 @@ class LibraryPage: Screen {
         show(Episodes(title,library:library,gallery:gallery,entry:entry))
     }
 
+    private var detailRequest: Task<Void,Never>?
+    private var requestedID: String?
+    var awaitingDetails: Bool { requestedID != nil }
+
+    func cancelDetails() {
+        detailRequest?.cancel()
+        detailRequest = nil
+        requestedID = nil
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        cancelDetails()
+        super.viewWillDisappear(animated)
+    }
+
+    override func didUpdateFocus(in context: UIFocusUpdateContext, with coordinator: UIFocusAnimationCoordinator) {
+        super.didUpdateFocus(in:context,with:coordinator)
+        if context.previouslyFocusedView !== context.nextFocusedView { cancelDetails() }
+    }
+
+    func requestDetails(_ item: Title) {
+        guard current, requestedID != item.id else { return }
+        cancelDetails()
+        requestedID = item.id
+        let waiting = stage.place(Plane(),1800,102,54,54)
+        waiting.isUserInteractionEnabled = false
+        waiting.activity("Loading details",0,0)
+        detailRequest = Task { [weak self,library] in
+            defer {
+                waiting.removeFromSuperview()
+                if !Task.isCancelled {
+                    self?.detailRequest = nil
+                    self?.requestedID = nil
+                }
+            }
+            do {
+                let fresh = try await library.title(item.id)
+                guard !Task.isCancelled, let self, current else { return }
+                details(fresh)
+            } catch {
+                guard !Task.isCancelled, let self, current else { return }
+                if error as? Failure == .expired { navigation?.expired() }
+                else { alert(error) }
+            }
+        }
+    }
+
     func details(_ title: Title) {
         if title.series { episodes(title); return }
         let detail = Feature(title, library: library, gallery: gallery)

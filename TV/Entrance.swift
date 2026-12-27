@@ -267,8 +267,12 @@ final class EntranceScreen: Screen, UITextFieldDelegate {
     func restore(_ account: Account) {
         loadViewIfNeeded()
         server.text = account.server.display
-        draw("Welcome back", caption: account.name, explanation: "Opening \(account.viewer.Name)’s library…",
-             actions: [button("Change server", "Change server") { $0.address() }])
+        // A Select meant to launch Foyer must never activate Change server.
+        job?.cancel()
+        goBack = nil
+        updateBackKey()
+        resetStage()
+        stage.place(ViewerCheck(),0,0,1920,1080)
         perform { page, id in
             do {
                 try await account.library().verify()

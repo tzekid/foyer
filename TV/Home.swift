@@ -8,7 +8,6 @@ final class Home: LibraryPage {
     private var feed: Tonight?
     private var stale = false
     private var below: [WatchShelf] = []
-    private var opening: Task<Void,Never>?
     private var undo: Title?
     private var undoRow = 0
     private var topGuide: UIFocusGuide?
@@ -62,7 +61,7 @@ final class Home: LibraryPage {
             guard !Task.isCancelled else { return nil }
             return request.firstItem(for:library.userID,
                                      allowed:Preferences.forViewer(library.account).remoteMode == .start,
-                                     idle:visibleWatch && opening == nil)
+                                     idle:visibleWatch && !awaitingDetails)
         }
         guard let id = acceptedItem() else { return }
         do {
@@ -315,22 +314,7 @@ final class Home: LibraryPage {
         show(player)
     }
 
-    private func open(_ item: Title) {
-        guard opening == nil, current else { return }
-        opening = Task { [weak self, library] in
-            guard let self else { return }
-            defer { opening = nil }
-            do {
-                let result = try await library.title(item.id)
-                guard !Task.isCancelled, current else { return }
-                self.details(result)
-            } catch {
-                guard !Task.isCancelled else { return }
-                if (error as? Failure) == .expired { navigation?.expired(); return }
-                if current { alert(error) }
-            }
-        }
-    }
+    private func open(_ item: Title) { requestDetails(item) }
 
     override var first: UIView? { selected?.card ?? preferred }
 

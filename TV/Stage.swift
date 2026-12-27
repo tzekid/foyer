@@ -75,6 +75,38 @@ extension UIView {
     }
 }
 
+final class ViewerCheck: Plane {
+    private let room = Tint.room(cool:true)
+    private let hint = UIActivityIndicatorView(style:.large)
+
+    override init() {
+        super.init()
+        addSubview(room)
+        addSubview(hint)
+        accessibilityViewIsModal = true
+        hint.accessibilityLabel = "Checking access to your library"
+        hint.accessibilityIdentifier = "Checking access"
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        room.frame = bounds
+        hint.center = CGPoint(x:bounds.midX,y:bounds.midY)
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        hint.stopAnimating()
+        guard window != nil else { return }
+        Task { [weak self] in
+            if !UIAccessibility.isVoiceOverRunning { try? await Task.sleep(for:.milliseconds(600)) }
+            guard let self, window != nil else { return }
+            hint.startAnimating()
+        }
+    }
+}
+
+@MainActor
 final class Tint: Plane {
     override class var layerClass: AnyClass { CAGradientLayer.self }
     var shade: CAGradientLayer { layer as! CAGradientLayer }
