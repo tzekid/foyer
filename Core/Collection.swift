@@ -122,6 +122,32 @@ struct Filmography: Sendable {
 enum LibrarySearch: String, CaseIterable, Sendable {
     case titles = "Library", actors = "Actors", directors = "Directors", people = "All people"
 
+    struct Filters: Hashable, Sendable {
+        enum Kind: String, CaseIterable, Sendable {
+            case all = "All titles", films = "Films", shows = "Shows", episodes = "Episodes"
+            var types: String? {
+                switch self {
+                case .all: nil
+                case .films: "Movie"
+                case .shows: "Series"
+                case .episodes: "Episode"
+                }
+            }
+        }
+
+        var kind = Kind.all
+        var genre: String?
+        var unwatched = false
+        var initial: String?
+
+        static let letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ".map(String.init)
+        var empty: Bool { self == Self() }
+        var label: String {
+            [kind == .all ? nil : kind.rawValue, genre, unwatched ? "Unwatched" : nil, initial]
+                .compactMap { $0 }.joined(separator:" · ")
+        }
+    }
+
     struct Page: Sendable {
         let items: [Title]
         let total: Int?
@@ -147,7 +173,8 @@ extension Library {
 
     /// The cursor is the number of records consumed from Jellyfin, before deduplication.
     /// Search for a numeric title as well as a year, e.g. 1917.
-    func lookup(_ text: String, in section: LibrarySearch, genres: [String], from offset: Int) async throws -> LibrarySearch.Page {
+    func lookup(_ text: String, in section: LibrarySearch, genres: [String], from offset: Int,
+                filters: LibrarySearch.Filters = .init()) async throws -> LibrarySearch.Page {
         let phrase = text.split(whereSeparator:\.isWhitespace).joined(separator:" ")
         let limit = 48
         var query = ["userId":userID, "recursive":"true", "includeItemTypes":"Movie,Series,Episode",
@@ -156,23 +183,28 @@ extension Library {
         if section == .titles {
             query["fields"] = "Overview,Genres"
             query["collapseBoxSetItems"] = "false"
+            if let type = filters.kind.types { query["includeItemTypes"] = type }
+            if filters.unwatched { query["isPlayed"] = "false" }
+            query["genres"] = filters.genre
             let words = phrase.split(separator:" ").map(String.init)
             let year = words.first { $0.count == 4 && (1870...2200).contains(Int($0) ?? 0) }
             let rest = words.filter { $0 != year }.joined(separator:" ")
-            let genre = genres.first { $0.localizedCaseInsensitiveCompare(rest) == .orderedSame }
+            // An explicit genre leaves the text free for a title, including one named after a genre.
+            let genre = filters.genre == nil ? genres.first { $0.localizedCaseInsensitiveCompare(rest) == .orderedSame } : nil
             if offset == 0, year != nil || genre != nil {
                 literal = query
                 literal?["searchTerm"] = phrase
             }
             if phrase.isEmpty || genre != nil {
-                query["includeItemTypes"] = "Movie,Series"
+                query["includeItemTypes"] = filters.kind.types ?? "Movie,Series"
                 query["sortBy"] = phrase.isEmpty ? "DateCreated" : "ProductionYear"
                 query["sortOrder"] = "Descending"
-                query["genres"] = genre
+                query["genres"] = filters.genre ?? genre
             } else if !rest.isEmpty { query["searchTerm"] = rest }
             query["years"] = year
         } else {
             query["sortBy"] = "SortName"
+            query["nameStartsWith"] = filters.initial
             if !phrase.isEmpty { query["searchTerm"] = phrase }
             if section == .actors { query["personTypes"] = "Actor" }
             if section == .directors { query["personTypes"] = "Director" }
@@ -182,6 +214,14 @@ extension Library {
         let page: Shelf = try await connection.get(section == .titles ? "Items" : "Persons", query)
         let extra = try await names
         return .init(page,from:offset,limit:limit,extra:extra)
+    }
+
+    /// One cheap, local hint on an empty title result. Never sends the term to a catalog.
+    func matchingPeople(_ phrase:String) async throws -> Int? {
+        guard !phrase.isEmpty else { return nil }
+        let page:Shelf = try await connection.get("Persons",["userId":userID, "searchTerm":phrase,
+            "includeItemTypes":"Movie,Series,Episode", "limit":"1", "enableTotalRecordCount":"true"])
+        return page.TotalRecordCount
     }
 
     private func titleMatches(_ query: [String:String]?) async throws -> [Title] {

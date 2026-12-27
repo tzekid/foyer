@@ -3,6 +3,44 @@ import SwiftUI
 import AVFAudio
 #endif
 
+#if os(macOS)
+extension FocusedValues {
+    @Entry var foyerShowing: Screening?
+}
+
+struct PlayerCommands: Commands {
+    @FocusedValue(\.foyerShowing) private var screening
+
+    var body: some Commands {
+        CommandMenu("Playback") {
+            if let player = screening, player.adjustable {
+                Button(player.playing ? "Pause" : "Play") { player.toggle() }
+                    .keyboardShortcut(.space,modifiers:[])
+                    .disabled(player.phase != .playing)
+                Button("Skip Back 10 Seconds") { player.skip(-10) }
+                    .keyboardShortcut(.leftArrow,modifiers:.command)
+                Button("Skip Forward 10 Seconds") { player.skip(10) }
+                    .keyboardShortcut(.rightArrow,modifiers:.command)
+                Divider()
+                Button(player.room.muted ? "Unmute" : "Mute") { player.toggleMute() }
+                    .keyboardShortcut("m",modifiers:[])
+                Button("Volume Up") { player.setVolume(player.volume+0.1) }
+                    .keyboardShortcut(.upArrow,modifiers:[])
+                Button("Volume Down") { player.setVolume(player.volume-0.1) }
+                    .keyboardShortcut(.downArrow,modifiers:[])
+                Divider()
+                Button("Sound and Subtitles…") { player.present(.tracks) }
+                    .disabled(player.phase != .playing)
+                Button("Toggle Full Screen") { player.changeScreen() }
+                    .keyboardShortcut("f",modifiers:[])
+            } else {
+                Button("Play") {}.disabled(true)
+            }
+        }
+    }
+}
+#endif
+
 struct PlaybackView: View {
     @State private var model: Screening
     @Environment(\.scenePhase) private var phase
@@ -45,6 +83,7 @@ struct PlaybackView: View {
             #if os(macOS)
             .focusable()
             .focused($keyboard)
+            .focusedSceneValue(\.foyerShowing,model)
             .onAppear { keyboard = true }
             .onChange(of:model.panel == nil && model.phase == .playing) { _, visible in
                 if visible { keyboard = true }
@@ -53,7 +92,13 @@ struct PlaybackView: View {
             .onContinuousHover { point in
                 if case .active = point { model.reveal() }
             }
-            .onExitCommand { model.back() }
+            .onExitCommand { model.escape() }
+            .onKeyPress(keys:["f","m"]) { press in
+                guard model.adjustable,press.modifiers.isEmpty else { return .ignored }
+                if press.key == "m" { model.toggleMute() }
+                else { model.changeScreen() }
+                return .handled
+            }
             .onKeyPress(.space) {
                 guard model.panel == nil, model.phase == .playing else { return .ignored }
                 model.toggle()
@@ -63,6 +108,8 @@ struct PlaybackView: View {
                 guard model.panel == nil else { return }
                 if command == .left { model.skip(-10) }
                 if command == .right { model.skip(10) }
+                if command == .up { model.setVolume(model.volume+0.1) }
+                if command == .down { model.setVolume(model.volume-0.1) }
             }
             #endif
         }
@@ -165,6 +212,21 @@ struct PlaybackView: View {
         }
     }
 
+    #if os(macOS)
+    private var levels:some View {
+        HStack(spacing:3) {
+            circleButton(model.room.muted ? "Unmute" : "Mute",
+                         icon:model.room.muted ? "speaker.slash.fill" : "speaker.wave.2.fill") {
+                model.toggleMute()
+            }
+            Slider(value:Binding(get:{ model.volume },set:{ model.setVolume($0) }),in:0...1)
+                .labelsHidden()
+                .accessibilityLabel("Player volume")
+                .frame(width:102)
+        }
+    }
+    #endif
+
     private func theater(_ size:CGSize,visible:Bool) -> some View {
         let compact = size.height < 500
         let edge: CGFloat = compact ? 12 : 24
@@ -193,14 +255,17 @@ struct PlaybackView: View {
                         Text(timeLabel + " of " + FilmTime.stamp(model.length))
                             .font(.subheadline.monospacedDigit()).lineLimit(1).minimumScaleFactor(0.75)
                         Spacer(minLength:0)
-                        if size.width >= 930 {
+                        #if os(macOS)
+                        levels
+                        #endif
+                        if size.width >= 1170 {
                             Text(endTime).font(.subheadline.monospacedDigit()).foregroundStyle(Light.quieter)
                         }
-                        people(compact:size.width < 760)
-                        tracks(compact:size.width < 855)
+                        people(compact:size.width < 1040)
+                        tracks(compact:size.width < 1040)
                         #if os(macOS)
                         circleButton("Full screen",icon:"arrow.up.left.and.arrow.down.right") {
-                            NSApp.keyWindow?.toggleFullScreen(nil)
+                            model.changeScreen()
                         }
                         #else
                         // A physical rotation can also put us here. The visible layout

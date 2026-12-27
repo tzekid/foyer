@@ -49,6 +49,13 @@ final class ScreeningRoom {
     var section: RoomSection = .watch
     var path: [RoomSection:[Route]] = [:]
     var search = ""
+    #if os(macOS)
+    // Sound belongs to this viewer's window, including the next episode.
+    var level:Double = 1
+    var muted = false
+    var chooseResult = 0
+    var editSearch = 0
+    #endif
     #if FOYER_HOUSEHOLD
     private let downloadsFlow: HouseholdFlow
     var transfers: HouseholdFlow?

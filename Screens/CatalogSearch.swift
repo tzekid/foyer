@@ -5,17 +5,12 @@ struct CatalogSearch:View {
     let room:ScreeningRoom
     let phrase:String
     let previewWidth:CGFloat
+    let filter:House.CatalogFilter
     let open:(String) -> Void
-    @State private var filter = House.CatalogFilter.all
 
     var body:some View {
-        VStack(alignment:.leading,spacing:4) {
-            Picker("Filter",selection:$filter) {
-                ForEach(House.CatalogFilter.allCases,id:\.self) { value in Text(value.rawValue).tag(value) }
-            }.pickerStyle(.menu).padding(.horizontal,15)
-            CatalogMatches(room:room,phrase:phrase,filter:filter,previewWidth:previewWidth,open:open)
-                .id(SearchKey(text:phrase,filter:filter))
-        }
+        CatalogMatches(room:room,phrase:phrase,filter:filter,previewWidth:previewWidth,open:open)
+            .id(SearchKey(text:phrase,filter:filter))
     }
 
     private struct SearchKey:Hashable {

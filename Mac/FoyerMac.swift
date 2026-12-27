@@ -15,6 +15,7 @@ struct FoyerMac: App {
         .windowStyle(.hiddenTitleBar)
         .commands {
             CommandGroup(replacing:.newItem) {}
+            PlayerCommands()
         }
     }
 }

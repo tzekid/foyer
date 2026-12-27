@@ -212,6 +212,8 @@ final class OrderPage: Screen {
     private let note = UILabel()
     private let close = Command("Back","Back to versions",.pill)
     private let add = Command("Download","Download to server",.pill)
+    private let space = Command("Make space…","Make space",.pill)
+    private let check = Command("Check again","Check space again",.pill)
     private let detail = UILabel()
     private var sent = false
     private var contents: Task<Void,Never>?
@@ -245,28 +247,60 @@ final class OrderPage: Screen {
         stage.place(close,x,851,close.idealWidth,75)
         close.activate = { [weak self] in _ = self?.back() }
         stage.place(add,close.frame.maxX+24,851,add.idealWidth,75)
+        stage.place(space,add.frame.minX,851,space.idealWidth,75)
+        stage.place(check,space.frame.maxX+24,851,check.idealWidth,75)
+        check.activate = { [weak self] in self?.review() }
         add.isHidden = true
+        space.isHidden = true
+        check.isHidden = true
         preferred = close
-        review()
+    }
+
+    override func viewWillAppear(_ animated:Bool) {
+        super.viewWillAppear(animated)
+        if !sent { review() }
     }
 
     private func review() {
+        job?.cancel()
+        contents?.cancel()
+        focus(close)
+        note.text = "Checking space…"
+        add.isHidden = true
+        space.isHidden = true
+        check.isHidden = true
         job = Task { [weak self,service,film,copy] in
             do {
                 let choice = try await service.review(film,copy)
                 guard let self, !Task.isCancelled else { return }
-                note.text = choice.fits ? choice.queue.capacity : HouseIssue.noSpace.localizedDescription
+                note.text = House.line(choice.copy.spaceNeeded(choice.queue),choice.queue.capacity)
                 if choice.fits {
                     add.isHidden = false
                     add.activate = { [weak self] in self?.submit(choice) }
-                    focus(add)
+                    if viewIfLoaded?.window != nil { focus(add) } else { preferred = add }
+                } else {
+                    if choice.queue.can_manage_storage {
+                        space.isHidden = false
+                        space.activate = { [weak self] in self?.show(SpaceOptions(choice,service:service)) }
+                    } else { note.text = House.line(note.text,"Choose a smaller version.") }
+                    showCheck()
                 }
-            } catch { if !Task.isCancelled { self?.note.text = HouseIssue.message(error) } }
+            } catch {
+                if !Task.isCancelled {
+                    self?.note.text = HouseIssue.message(error)
+                    self?.showCheck()
+                }
+            }
         }
         contents = Task { [weak self,service,film,copy] in
             guard let details = try? await service.contents(film,copy), !Task.isCancelled else { return }
             self?.detail.text = House.line(copy.availability,details.summary)
         }
+    }
+
+    private func showCheck() {
+        check.frame.origin.x = (space.isHidden ? close : space).frame.maxX+24
+        check.isHidden = false
     }
 
     private func submit(_ selection:House.Selection) {
@@ -290,6 +324,11 @@ final class OrderPage: Screen {
                     shell.toDownloads()
                     navigation?.popToViewController(shell,animated:navigation?.reduceMotion != true)
                 }
+            } catch HouseIssue.noSpace {
+                guard let self, !Task.isCancelled else { return }
+                sent = false
+                note.text = HouseIssue.noSpace.localizedDescription
+                showCheck()
             } catch {
                 if !Task.isCancelled { self?.note.text = HouseIssue.message(error) }
             }
@@ -298,7 +337,73 @@ final class OrderPage: Screen {
 
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
+        job?.cancel()
         contents?.cancel()
+    }
+}
+
+/// This screen only chooses a title. The existing per-title review owns
+/// confirmation. Back checks the exact version again, without adding it.
+private final class SpaceOptions:Screen {
+    let choice: House.Selection
+    let service: House.Service
+    private let list = HouseList()
+    private let note = UILabel()
+    private let backToOrder = Command("Back to version","Back to version",.pill)
+
+    init(_ choice:House.Selection, service:House.Service) {
+        self.choice = choice
+        self.service = service
+        super.init()
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        stage.place(Tint.room(cool:true),0,0,1920,1080)
+        stage.line("Make space",80,119,770,86,67,weight:.bold,title:true)
+        let film = stage.fitted(choice.title.title,80,254,795,49,lines:2,weight:.semibold)
+        stage.fitted(House.line(choice.copy.part,choice.copy.format,choice.copy.size),
+                     80,film.frame.maxY+16,795,32,lines:2,color:Ink.muted)
+        stage.place(note,80,510,769,226)
+        note.font = Ink.font(35)
+        note.numberOfLines = 5
+        stage.place(backToOrder,80,794,backToOrder.idealWidth,76)
+        backToOrder.activate = { [weak self] in _ = self?.back() }
+        stage.line("On this server",937,137,905,58,42,weight:.bold,title:true)
+        stage.place(list,920,214,937,779)
+        preferred = backToOrder
+    }
+
+    override func viewWillAppear(_ animated:Bool) {
+        super.viewWillAppear(animated)
+        focus(backToOrder)
+        list.reset()
+        note.text = "Checking stored titles…"
+        job = Task { [weak self,service] in
+            do {
+                let groups = try await service.spaceOptions()
+                guard let self, !Task.isCancelled else { return }
+                if groups.isEmpty {
+                    note.text = "No eligible files. Choose a smaller version or check Downloads."
+                } else {
+                    note.text = House.line(choice.copy.spaceNeeded(choice.queue),choice.queue.capacity)
+                        + "\n\nSelect a title to review its files. Back checks space again."
+                }
+                for (i,group) in groups.enumerated() {
+                    list.row(group.item.name,"Review files \(i)",House.line(group.detail,group.item.size)) { [weak self] in
+                        self?.show(ManageFiles(service:service,root:group))
+                    }
+                }
+            } catch {
+                guard !Task.isCancelled else { return }
+                self?.note.text = HouseIssue.message(error)
+            }
+        }
+    }
+
+    override func viewDidDisappear(_ animated:Bool) {
+        super.viewDidDisappear(animated)
+        job?.cancel()
     }
 }
 #endif

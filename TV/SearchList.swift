@@ -6,6 +6,7 @@ import UIKit
 final class SearchList: UICollectionView, UICollectionViewDataSource, UICollectionViewDelegate {
     enum Match {
         case local(Title)
+        case clearFilters, people(Int)
         #if FOYER_HOUSEHOLD
         case catalog(House.Film)
         case tryCatalog
@@ -103,6 +104,10 @@ final class SearchList: UICollectionView, UICollectionViewDataSource, UICollecti
         case .catalog(let film):
             cell.set(film.title,detail:film.subtitle,identifier:"FileList result \(path.item)")
         #endif
+        case .clearFilters:
+            cell.set("Clear filters",detail:"Keep this search",identifier:"Remove result filters")
+        case .people(let count):
+            cell.set("Search people",detail:count == 1 ? "One match" : "\(count) matches",identifier:"See matching people")
         case .retry:
             cell.set("Try again",detail:nil,identifier:"Retry search")
         }

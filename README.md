@@ -38,7 +38,7 @@ open Foyer.xcodeproj
 
 ![Foyer on Mac. Open a film to read the story, see its cast and choose how to play it.](Docs/Watch.jpg)
 
-**On Mac**, use ⌘F to search by title, person or year. The arrow keys move between posters. Press Return for the full page and ⌘[ to go back.
+**On Mac**, use the arrow keys to preview titles on Watch. Press Return for details or ⌘[ to go back. Type ⌘F to search, then press ↓ to move into the results. During playback, use [the keyboard](Docs/Setup.md#watch-on-mac) to skip, mute or go full screen.
 
 **On iPhone**, swipe through the cards under the current film. Tap a title to expand it on Watch and see the story and time left. Tap **Play** or **Resume** when you’re ready. Choose a season, jump to an episode or read about it before playing. Tap a cast member to see their other films on your server. Or use [TV Remote](Docs/Setup.md#use-your-iphone-as-a-remote) to pause, skip, seek or stop a video on Apple TV. Open Cast on the phone to look up an actor while the film keeps playing.
 
@@ -54,7 +54,7 @@ These are native app captures from a local Jellyfin demo library. The iPhone exa
 
 Foyer plays the original file, including an HTTP link in a `.strm` entry when Jellyfin can serve it directly. If a title needs server conversion, keep another player handy. It uses ordinary Jellyfin credits. Identifying people at a particular second requires a [timing sheet in that exact cut](Docs/SceneCredits.md).
 
-Search starts with films and shows. Switch to **People** to find [actors and directors in your library](Docs/Setup.md#find-a-title-or-a-person).
+Narrow your search to unwatched films in a genre, or switch to **People** to find [actors and directors in your library](Docs/Setup.md#find-a-title-or-a-person).
 
 The standard build uses Jellyfin alone. If you already run a compatible server extension, a [private build can also search FileList, queue downloads and manage storage](Docs/Household.md).
 

@@ -1,7 +1,7 @@
 import UIKit
 
 @MainActor
-final class Find: LibraryPage, UITextFieldDelegate {
+final class Find: LibraryPage, UITextFieldDelegate, UIScrollViewDelegate {
     private let field = UITextField()
     private let clear = Command("Clear", "Clear search", .quiet, size:27)
     private let titles = Command("Library", "Library search", .pill, size:27)
@@ -21,6 +21,8 @@ final class Find: LibraryPage, UITextFieldDelegate {
     private var preview: Task<Void,Never>?
     private var open: Task<Void,Never>?
     private var search: Task<Void,Never>?
+    private var suggestion: Task<Void,Never>?
+    private let fadedEdge = CAGradientLayer()
     private var query: String { field.text?.trimmingCharacters(in:.whitespacesAndNewlines) ?? "" }
     #if FOYER_HOUSEHOLD
     private let outside = Command("FileList", "FileList", .pill, size:27)
@@ -35,22 +37,87 @@ final class Find: LibraryPage, UITextFieldDelegate {
     private let catalog = false
     #endif
 
+    private let refine = Command("Filters","Filter search",.pill,size:28)
+    private var titleFilters = LibrarySearch.Filters()
+    private var initials = LibrarySearch.Filters()
+    private var options: SearchOptions?
+    private var filters: LibrarySearch.Filters { scope == .titles ? titleFilters : initials }
+    private var baseControls: [UIView] {
+        var buttons:[UIView] = [field, clear, titles, people, refine, shortcuts, list]
+        #if FOYER_HOUSEHOLD
+        buttons.append(outside)
+        #endif
+        return buttons
+    }
+
+    private func editFilters() {
+        guard !catalog, options == nil else { return }
+        let editor = SearchOptions(filters,people:people.current)
+        options = editor
+        editor.apply = { [weak self] value in self?.closeFilters(value) }
+        editor.cancel = { [weak self] in self?.closeFilters(nil) }
+        focusResult = false
+        stage.place(editor,74,332,927,517)
+        baseControls.forEach { $0.isUserInteractionEnabled = false }
+        list.alpha = 0.32
+        fieldGap.isEnabled = false
+        resultGap.isEnabled = false
+        shell?.modal(true)
+        focus(editor.first)
+    }
+
+    private func closeFilters(_ selection:LibrarySearch.Filters?) {
+        guard let editor = options else { return }
+        options = nil
+        baseControls.forEach { $0.isUserInteractionEnabled = true }
+        list.alpha = 1
+        fieldGap.isEnabled = true
+        resultGap.isEnabled = true
+        shell?.modal(false)
+        focus(refine)
+        editor.removeFromSuperview()
+        guard let selection, selection != filters else { return }
+        if titles.current { titleFilters = selection } else { initials = selection }
+        searchChanged()
+    }
+
+    private func showFilterState() {
+        refine.isHidden = catalog
+        guard !catalog else { return }
+        let label = titles.current ? "Filters" : initials.initial ?? "A–Z"
+        refine.name.text = label
+        refine.accessibilityLabel = titles.current ? "Filters" : "First letter"
+        refine.accessibilityValue = filters.empty ? nil : filters.label
+        refine.current = !filters.empty
+        for key in shortcuts.subviews.compactMap({$0 as? Command}) {
+            if titles.current { key.current = key.name.text == titleFilters.genre }
+            else { key.current = key.name.text == scope.rawValue }
+        }
+    }
+
+    private func toggleGenre(_ name:String) {
+        titleFilters.genre = titleFilters.genre == name ? nil : name
+        focusResult = true
+        searchChanged()
+    }
+
     // Never leave a guide pointing back at the control it was entered from.
     private weak var lastChip: Command?
     private lazy var fieldGap = stage.bridge(76,226,921,11)
     private lazy var resultGap = stage.bridge(76,328,921,54)
 
     private func routeFocus(_ next:UIView?) {
-        let chips = next?.isDescendant(of:shortcuts) == true
+        let chips = next === refine || next?.isDescendant(of:shortcuts) == true
         let results = next?.isDescendant(of:list) == true
         if chips, let key = next as? Command { lastChip = key }
         let first = list.first
-        fieldGap.preferredFocusEnvironments = chips || results ? [field] : (lastChip ?? first).map { [$0] } ?? []
+        fieldGap.preferredFocusEnvironments = chips || results ? [field] : (lastChip ?? (refine.isHidden ? first : refine)).map { [$0] } ?? []
         resultGap.preferredFocusEnvironments = results ? [lastChip ?? field] : first.map { [$0] } ?? []
     }
 
-    override var first: UIView? { field }
+    override var first: UIView? { options?.first ?? field }
     override var pageBack: Bool {
+        if options != nil { return true }
         #if FOYER_HOUSEHOLD
         if fromDownloads && field.isFocused && !field.isEditing { return true }
         #endif
@@ -69,6 +136,12 @@ final class Find: LibraryPage, UITextFieldDelegate {
     override func viewDidLoad() {
         super.viewDidLoad()
         stage.place(Tint.room(cool:true),0,0,1920,1080)
+        // Keep the navigation bar continuous when the reading pane changes source.
+        let pane = stage.place(Plane(),1064,116,856,964)
+        pane.bounds.origin = CGPoint(x:4,y:116)
+        pane.clipsToBounds = true
+        pane.round(26)
+        pane.layer.maskedCorners = [.layerMinXMinYCorner]
         var right: CGFloat = 997
         func segment(_ item:Command) {
             let width = item.idealWidth-8
@@ -80,7 +153,7 @@ final class Find: LibraryPage, UITextFieldDelegate {
             segment(outside)
             outside.activate = { [weak self] in self?.switchTo(.titles,external:true) }
         }
-        stage.place(card,1060,0,860,1080)
+        pane.place(card,0,0,860,1080)
         card.isHidden = true
         #endif
         segment(people)
@@ -97,22 +170,29 @@ final class Find: LibraryPage, UITextFieldDelegate {
         field.clearButtonMode = .whileEditing
         field.font = Ink.font(31,.medium)
         field.addTarget(self,action:#selector(searchChanged),for:.editingChanged)
-        stage.place(shortcuts,72,242,937,75)
+        stage.place(refine,80,247,151,62)
+        refine.activate = { [weak self] in self?.editFilters() }
+        stage.place(shortcuts,240,242,769,75)
         shortcuts.contentInsetAdjustmentBehavior = .never
         shortcuts.showsHorizontalScrollIndicator = false
+        shortcuts.delegate = self
+        shortcuts.layer.mask = fadedEdge
+        fadedEdge.locations = [0,0.04,0.94,1]
+        fadedEdge.startPoint = CGPoint(x:0,y:0.5)
+        fadedEdge.endPoint = CGPoint(x:1,y:0.5)
         stage.place(heading,80,328,920,62)
         heading.textColor = Ink.muted
         heading.font = Ink.font(30,.medium)
-        stage.place(list,66,396,934,615)
+        stage.place(list,66,396,934,592)
         list.entered = { [weak self] in self?.highlight($0) }
         list.activated = { [weak self] in self?.activate($0) }
         list.approachingEnd = { [weak self] in
             if self?.more == true { self?.load() }
         }
-        stage.place(info,1060,0,860,1080)
+        pane.place(info,0,0,860,1080)
         info.isHidden = true
         info.error = { [weak self] _ in if self?.current == true { self?.navigation?.expired() } }
-        stage.place(known,1060,0,860,1080)
+        pane.place(known,0,0,860,1080)
         known.clipsToBounds = true
         preferred = field
         switchTo(.titles)
@@ -129,6 +209,7 @@ final class Find: LibraryPage, UITextFieldDelegate {
     }
 
     override func back() -> Bool {
+        if options != nil { closeFilters(nil); return true }
         #if FOYER_HOUSEHOLD
         if fromDownloads && field.isFocused {
             fromDownloads = false
@@ -168,9 +249,23 @@ final class Find: LibraryPage, UITextFieldDelegate {
         searchChanged()
     }
 
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        guard scrollView === shortcuts else { return }
+        let left = scrollView.bounds.minX > 2
+        let right = scrollView.bounds.maxX < scrollView.contentSize.width-2
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        fadedEdge.frame = scrollView.bounds
+        fadedEdge.colors = [left ? UIColor.clear.cgColor : UIColor.black.cgColor,
+                            UIColor.black.cgColor,UIColor.black.cgColor,
+                            right ? UIColor.clear.cgColor : UIColor.black.cgColor]
+        CATransaction.commit()
+    }
+
     private func drawChips() {
         shortcuts.subviews.compactMap { $0 as? Command }.forEach { $0.removeFromSuperview() }
         lastChip = nil
+        shortcuts.frame = CGRect(x:catalog ? 72 : 240,y:242,width:catalog ? 937 : 769,height:75)
         var x: CGFloat = 8
         func chip(_ text:String,_ id:String,active:Bool = false, action:@escaping () -> Void) {
             let key = Command(text,id,.pill,size:28)
@@ -186,7 +281,7 @@ final class Find: LibraryPage, UITextFieldDelegate {
         }
         if titles.current {
             for genre in genres {
-                chip(genre,"Genre " + genre) { [weak self] in self?.set(genre) }
+                chip(genre,"Genre " + genre,active:titleFilters.genre == genre) { [weak self] in self?.toggleGenre(genre) }
             }
         } else if people.current {
             for role in LibrarySearch.allCases where role != .titles {
@@ -207,13 +302,19 @@ final class Find: LibraryPage, UITextFieldDelegate {
         }
         #endif
         shortcuts.contentSize = CGSize(width:x,height:75)
+        showFilterState()
         shortcuts.contentOffset = .zero
+        if let lastChip { shortcuts.scrollRectToVisible(lastChip.frame.insetBy(dx:-6,dy:0),animated:false) }
+        scrollViewDidScroll(shortcuts)
         routeFocus(preferred)
     }
 
     private func set(_ phrase:String) {
         field.text = phrase
-        if phrase.isEmpty && titles.current { drawChips() }
+        if !catalog {
+            if titles.current { titleFilters = .init() } else { initials = .init() }
+            drawChips()
+        }
         focusResult = !phrase.isEmpty
         focus(field)
         searchChanged()
@@ -241,14 +342,11 @@ final class Find: LibraryPage, UITextFieldDelegate {
     }
 
     @objc private func searchChanged() {
-        clear.isHidden = query.isEmpty
+        clear.isHidden = query.isEmpty && (catalog || filters.empty)
         field.frame.size.width = (clear.isHidden ? clear.frame.maxX : clear.frame.minX-10) - field.frame.minX
-        if titles.current {
-            for key in shortcuts.subviews.compactMap({$0 as? Command}) {
-                key.current = key.name.text == query
-            }
-        }
+        showFilterState()
         search?.cancel()
+        suggestion?.cancel()
         search = nil
         clearDetails()
         start = 0
@@ -266,7 +364,7 @@ final class Find: LibraryPage, UITextFieldDelegate {
     private func load() {
         guard search == nil else { return }
         let phrase = query
-        search = Task { [weak self,library,scope,genres,start] in
+        search = Task { [weak self,library,scope,genres,start,filters] in
             do {
                 if start == 0 && !phrase.isEmpty { try await Task.sleep(for:.milliseconds(215)) }
                 #if FOYER_HOUSEHOLD
@@ -283,7 +381,7 @@ final class Find: LibraryPage, UITextFieldDelegate {
                     return
                 }
                 #endif
-                let page = try await library.lookup(phrase,in:scope,genres:genres,from:start)
+                let page = try await library.lookup(phrase,in:scope,genres:genres,from:start,filters:filters)
                 guard !Task.isCancelled, let self else { return }
                 let added = page.items.filter { seen.insert($0.id).inserted }
                 more = !added.isEmpty && page.next != nil
@@ -291,19 +389,35 @@ final class Find: LibraryPage, UITextFieldDelegate {
                 let count = page.total ?? seen.count
                 let label: String
                 if scope != .titles {
-                    label = scope.rawValue + "  ·  " + (page.total.map(String.init) ?? String(count))
+                    label = [scope.rawValue,filters.initial,String(count)].compactMap { $0 }.joined(separator:"  ·  ")
+                } else if !filters.empty {
+                    label = filters.label + "  ·  " + (more ? "In your library" : String(seen.count))
                 } else if phrase.isEmpty {
                     label = "Recently added"
                 } else {
                     label = more ? "In your library" : (seen.count == 1 ? "One result" : "\(seen.count) results")
                 }
-                let empty = scope == .titles ? "No titles found. Try another title or year." : "No matches. Try a different name."
-                #if FOYER_HOUSEHOLD
-                if scope == .titles, !phrase.isEmpty, library.account.server.hasHousehold, seen.isEmpty {
-                    finish([.tryCatalog],label:"Not in your library",empty:empty)
+                let empty = !filters.empty ? "No matches with these filters." :
+                    (scope == .titles ? "No titles found." : "No matches. Try a different name.")
+                if seen.isEmpty {
+                    var actions: [SearchList.Match] = []
+                    if !filters.empty { actions.append(.clearFilters) }
+                    if scope == .titles, !phrase.isEmpty {
+                        #if FOYER_HOUSEHOLD
+                        if library.account.server.hasHousehold { actions.append(.tryCatalog) }
+                        #endif
+                        // A slow names index must not delay clearing filters or opening FileList.
+                        suggestion = Task { [weak self,library] in
+                            guard let count = try? await library.matchingPeople(phrase), count > 0,
+                                  let self, !Task.isCancelled, titles.current, query == phrase else { return }
+                            list.append([.people(count)])
+                            routeFocus(preferred)
+                            showFirstResult()
+                        }
+                    }
+                    finish(actions,label:empty,empty:empty)
                     return
                 }
-                #endif
                 finish(added.map(SearchList.Match.local),label:label,empty:empty)
             } catch {
                 guard !Task.isCancelled, let self else { return }
@@ -349,7 +463,7 @@ final class Find: LibraryPage, UITextFieldDelegate {
         case .tryCatalog: clearDetails()
         case .catalog(let film): previewFilm(film)
         #endif
-        case .retry: clearDetails()
+        case .retry, .people, .clearFilters: clearDetails()
         }
     }
 
@@ -366,6 +480,16 @@ final class Find: LibraryPage, UITextFieldDelegate {
             page.changed = { [weak self] in self?.shell?.downloadsChanged() }
             show(page)
         #endif
+        case .people:
+            initials = .init()
+            focus(field)
+            switchTo(.people)
+            focusResult = true
+        case .clearFilters:
+            if titles.current { titleFilters = .init() } else { initials = .init() }
+            focus(refine)
+            focusResult = true
+            searchChanged()
         case .retry:
             heading.text = "Searching…"
             load()
@@ -425,8 +549,7 @@ final class Find: LibraryPage, UITextFieldDelegate {
 
     private func draw(_ person: Title, works: Filmography?) {
         known.subviews.forEach { $0.removeFromSuperview() }
-        let line = known.place(UIView(), 0, 0, 3, 1080)
-        line.backgroundColor = Ink.chalk.withAlphaComponent(0.33)
+        known.backgroundColor = UIColor.white.withAlphaComponent(0.05)
         let portrait = known.place(Picture(), 581, 158, 194, 242)
         portrait.round(14)
         portrait.display(person.primary, in: gallery, width: 430)
@@ -461,5 +584,82 @@ final class Find: LibraryPage, UITextFieldDelegate {
                 details(title)
             } catch { if !Task.isCancelled { self?.alert(error) } }
         }
+    }
+}
+
+/// Keep the story in view while narrowing the list. Back cancels the draft.
+@MainActor
+private final class SearchOptions: Plane {
+    private(set) var draft: LibrarySearch.Filters
+    private(set) var first: Command?
+    var apply: ((LibrarySearch.Filters) -> Void)?
+    var cancel: (() -> Void)?
+    private var kinds: [Command] = []
+    private let unwatched = Command("Unwatched only","Unwatched only",.pill,size:30)
+    private let caption = UILabel()
+
+    init(_ initial:LibrarySearch.Filters, people:Bool) {
+        draft = initial
+        super.init()
+        round(32)
+        clipsToBounds = true
+        backgroundColor = UIColor(red:0.06,green:0.14,blue:0.18,alpha:1)
+        layer.borderWidth = 2
+        layer.borderColor = UIColor.white.withAlphaComponent(0.14).cgColor
+        line(people ? "Starts with" : "Filter results",44,32,755,70,53,weight:.bold,title:true)
+        if people {
+            for (i,letter) in LibrarySearch.Filters.letters.enumerated() {
+                let key = Command(letter,"Starts with " + letter,.pill,size:31)
+                key.current = letter == initial.initial
+                key.activate = { [weak self] in self?.apply?(.init(initial:letter)) }
+                place(key,44 + 104*CGFloat(i%8),130 + 88*CGFloat(i/8),91,73)
+                if first == nil || key.current { first = key }
+            }
+            let clear = Command("All names","All names",.pill,size:30) { [weak self] in self?.apply?(.init()) }
+            place(clear,356,394,230,73)
+            dismiss(610,394,248)
+        } else {
+            place(caption,44,104,803,48)
+            caption.font = Ink.font(29,.medium)
+            caption.textColor = Ink.cool
+            var x:CGFloat = 44
+            for kind in LibrarySearch.Filters.Kind.allCases {
+                let key = Command(kind.rawValue,"Find " + kind.rawValue,.pill,size:29)
+                key.activate = { [weak self] in
+                    self?.draft.kind = kind
+                    self?.refresh()
+                }
+                place(key,x,180,key.idealWidth,70)
+                x = key.frame.maxX+12
+                kinds.append(key)
+                if kind == draft.kind { first = key }
+            }
+            unwatched.activate = { [weak self] in
+                self?.draft.unwatched.toggle()
+                self?.refresh()
+            }
+            place(unwatched,44,268,unwatched.idealWidth,70)
+            let done = Command("Show results","Show search results",.pill,size:30) { [weak self] in
+                if let self { apply?(draft) }
+            }
+            let reset = Command("Clear filters","Clear search filters",.quiet,size:30) { [weak self] in self?.apply?(.init()) }
+            place(done,44,390,274,76)
+            place(reset,340,390,248,76)
+            dismiss(610,390,211)
+            refresh()
+        }
+    }
+
+    private func dismiss(_ x:CGFloat,_ y:CGFloat,_ width:CGFloat) {
+        let back = Command("Cancel","Cancel search filters",.quiet,size:30) { [weak self] in self?.cancel?() }
+        place(back,x,y,width,73)
+    }
+
+    private func refresh() {
+        for (button,kind) in zip(kinds,LibrarySearch.Filters.Kind.allCases) {
+            button.current = draft.kind == kind
+        }
+        unwatched.current = draft.unwatched
+        caption.text = draft.empty ? "All titles" : draft.label
     }
 }

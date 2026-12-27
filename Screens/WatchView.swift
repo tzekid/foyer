@@ -16,6 +16,104 @@ struct WatchView: View {
     @State private var problem: String?
     @Environment(\.accessibilityReduceMotion) private var reduced
 
+    #if os(macOS)
+    @FocusState private var keys: Bool
+    @State private var rowName = ""
+    @State private var poster: String?
+
+    private var reading: Bool {
+        room.section == .watch && room.path[.watch]?.isEmpty != false && room.now == nil
+    }
+
+    private func move(_ press:KeyPress, rows:[WatchShelf]) -> KeyPress.Result {
+        guard reading, !rows.isEmpty else { return .ignored }
+        let row = rows.firstIndex { $0.name == rowName } ?? 0
+        let available = rows[row].items
+        guard !available.isEmpty else { return .ignored }
+        let currentID = rows[row].name.isEmpty ? selected : poster
+        let column = available.firstIndex { $0.showID == currentID } ?? 0
+        if press.key == .return {
+            room.present(available[column])
+            return .handled
+        }
+        let vertical = press.key == .downArrow ? 1 : press.key == .upArrow ? -1 : 0
+        let horizontal = press.key == .rightArrow ? 1 : press.key == .leftArrow ? -1 : 0
+        let targetRow = row+vertical
+        guard rows.indices.contains(targetRow), !rows[targetRow].items.isEmpty else { return .ignored }
+        let next = rows[targetRow]
+        let index = vertical != 0 && next.name.isEmpty
+            ? next.items.firstIndex { $0.showID == selected } ?? 0
+            : min(next.items.count-1,max(0,column+horizontal))
+        rowName = next.name
+        if next.name.isEmpty { selected = next.items[index].showID }
+        else { poster = next.items[index].showID }
+        return .handled
+    }
+
+    private func rowArrow(_ step:Int, items:[Title], index:Int) -> some View {
+        let target = index + step
+        let title = step < 0 ? "Previous title" : "Next title"
+        return Button {
+            guard items.indices.contains(target) else { return }
+            rowName = ""
+            selected = items[target].showID
+            keys = true
+        } label:{
+            Image(systemName:step < 0 ? "chevron.left" : "chevron.right").font(.title3.bold())
+                .frame(width:28,height:60).contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .disabled(!items.indices.contains(target))
+        .help(title).accessibilityLabel(title)
+    }
+
+    private func watchStrip(_ items:[Title], active:Title, width:CGFloat) -> some View {
+        let current = items.firstIndex { $0.id == active.id } ?? 0
+        let span = max(1,min(items.count,Int((width-60)/171)))
+        let tile = min(258,(width-72-CGFloat(span-1)*10)/CGFloat(span))
+        return HStack(spacing:8) {
+            rowArrow(-1,items:items,index:current)
+            ScrollViewReader { reader in
+                ScrollView(.horizontal) {
+                    LazyHStack(spacing:10) {
+                        ForEach(items,id:\.id) { title in
+                            let on = title.id == active.id
+                            Button {
+                                if on { room.present(title) }
+                                else {
+                                    rowName = ""
+                                    selected = title.showID
+                                    keys = true
+                                }
+                            } label:{
+                                CompactStory(title:title,room:room)
+                                    .frame(width:tile,height:max(94,tile*0.56))
+                                    .overlay {
+                                        if on {
+                                            RoundedRectangle(cornerRadius:10)
+                                                .strokeBorder(Light.blue,lineWidth:keys && rowName.isEmpty ? 3 : 1)
+                                        }
+                                    }
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityAddTraits(on ? .isSelected : [])
+                            .help(on ? "About " + title.headline : "Preview " + title.headline)
+                            .id(title.id)
+                        }
+                    }.scrollTargetLayout()
+                }
+                .scrollTargetBehavior(.viewAligned)
+                .scrollIndicators(.hidden)
+                .fixedSize(horizontal:false,vertical:true)
+                .onChange(of:active.id,initial:true) { old,id in
+                    withAnimation(old == id ? nil : expansion) { reader.scrollTo(id) }
+                }
+            }
+            rowArrow(1,items:items,index:current)
+        }
+    }
+    #endif
+
     private var shelves: [WatchShelf] {
         feed?.shelves(more:recommendations,hidden:hidden) ?? []
     }
@@ -42,7 +140,19 @@ struct WatchView: View {
                     .accessibilityHidden(true)
             }
             #else
-            content(width:geo.size.width)
+            ScrollViewReader { reader in
+                content(width:geo.size.width)
+                    .focusable()
+                    .focusEffectDisabled()
+                    .focused($keys)
+                    .onChange(of:reading,initial:true) { _, visible in
+                        if visible { keys = true }
+                    }
+                    .onKeyPress(keys:[.leftArrow,.rightArrow,.upArrow,.downArrow,.return]) { move($0,rows:shelves) }
+                    .onChange(of:rowName) { _, name in
+                        withAnimation(expansion) { reader.scrollTo(name) }
+                    }
+            }
             #endif
         }
         .background(Light.backdrop(cool:true))
@@ -102,6 +212,7 @@ struct WatchView: View {
                     if first.name.isEmpty {
                         selection(first.items,width:max(270,width-36))
                             .padding(.horizontal,18)
+                            .id(first.name)
                     }
                     ForEach(rows.filter { !$0.name.isEmpty },id:\.name) { row in
                         #if os(iOS)
@@ -126,7 +237,9 @@ struct WatchView: View {
                             }
                         }
                         #else
-                        Lineup(shelf:row,room:room,choose:room.present)
+                        Lineup(shelf:row,room:room,chosen:keys && rowName == row.name ? poster : nil,
+                               choose:room.present)
+                            .id(row.name)
                         #endif
                     }
                 } else if let problem {
@@ -185,36 +298,10 @@ struct WatchView: View {
     @ViewBuilder private func selection(_ items: [Title],width:CGFloat) -> some View {
         let active = items.first(where:{ $0.showID == selected }) ?? items[0]
         #if os(macOS)
-        let amount = min(items.count,width < 971 ? 3 : width < 1070 ? 4 : 5)
-        let open = amount == 1 ? width : max(480,width*0.53)
-        let gap: CGFloat = 9
-        let passive = max(116,(width-open)/CGFloat(max(1,amount-1))-gap)
-        let height = min(455,max(308,width*0.33))
-        ScrollViewReader { reader in
-            ScrollView(.horizontal) {
-                HStack(spacing:gap) {
-                    ForEach(items,id:\.id) { title in
-                        Group {
-                            if title.id == active.id {
-                                Hero(title:title,room:room,reason:reason(title),hide:{ hide(title) })
-                                    .frame(width:open,height:height)
-                            } else {
-                                Button {
-                                    withAnimation(expansion) {
-                                        selected = title.showID
-                                        reader.scrollTo(title.id,anchor:.center)
-                                    }
-                                } label: {
-                                    CompactStory(title:title,room:room)
-                                        .frame(width:passive,height:height)
-                                }.buttonStyle(.plain)
-                            }
-                        }.id(title.id)
-                    }
-                }
-            }
-            .scrollIndicators(.hidden)
-            .onAppear { reader.scrollTo(active.id,anchor:.leading) }
+        VStack(spacing:12) {
+            Hero(title:active,room:room,reason:reason(active),hide:{ hide(active) })
+                .frame(height:min(382,max(299,width*0.29)))
+            if items.count > 1 { watchStrip(items,active:active,width:width) }
         }
         #else
         if typeSize.isAccessibilitySize {
@@ -348,10 +435,9 @@ private struct CompactStory: View {
                     ArtworkView(wide,in:room.gallery,width:700)
                 } else if let art = title.poster {
                     #if os(macOS)
-                    GeometryReader { geo in
-                        ArtworkView(art,in:room.gallery,width:421,fit:true)
-                            .frame(height:geo.size.height*0.68)
-                            .padding(.top,10)
+                    HStack {
+                        ArtworkView(art,in:room.gallery,width:200,fit:true).frame(width:55).padding(.leading,7)
+                        Spacer()
                     }
                     #else
                     HStack {
@@ -371,9 +457,9 @@ private struct CompactStory: View {
             .overlay(alignment:.bottomLeading) {
                 #if os(macOS)
                 VStack(alignment:.leading,spacing:5) {
-                    Text(title.headline).font(.headline).lineLimit(4).minimumScaleFactor(0.82)
+                    Text(title.headline).font(.headline).lineLimit(2).minimumScaleFactor(0.82)
                     Text(subtitle).font(.caption).foregroundStyle(Light.quieter).lineLimit(2)
-                }.padding(11)
+                }.padding(11).padding(.leading,title.landscape == nil && title.poster != nil ? 54 : 0)
                 #else
                 HStack(alignment:.bottom,spacing:8) {
                     if title.landscape == nil && title.poster != nil { Color.clear.frame(width:51,height:1) }
@@ -444,7 +530,11 @@ private struct Hero: View {
                     Spacer(minLength:0)
                 }.padding(.top,18)
             } else {
+                #if os(macOS)
+                Spacer(minLength:14)
+                #else
                 Spacer(minLength:80)
+                #endif
                 Text(reason).font(.subheadline.weight(.semibold)).lineLimit(2)
                 Text(title.headline)
                     #if os(macOS)
@@ -511,7 +601,19 @@ private struct Hero: View {
         .background {
             ZStack {
                 Light.cold
-                if let image = title.landscape { ArtworkView(image,in:room.gallery,width:1250) }
+                if let image = title.landscape {
+                    #if os(macOS)
+                    GeometryReader { frame in
+                        ArtworkView(image,in:room.gallery,width:1560)
+                            .frame(width:max(frame.size.width*0.72,frame.size.height*1.78))
+                            .mask(LinearGradient(stops:[.init(color:.clear,location:0),
+                                                        .init(color:.black,location:0.38)],startPoint:.leading,endPoint:.trailing))
+                            .frame(maxWidth:.infinity,alignment:.trailing)
+                    }
+                    #else
+                    ArtworkView(image,in:room.gallery,width:1250)
+                    #endif
+                }
                 else { Light.backdrop(cool:true) }
                 LinearGradient(stops:[.init(color:.black.opacity(0.015),location:0),
                                       .init(color:.black.opacity(0.35),location:0.31),

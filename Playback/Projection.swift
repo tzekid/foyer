@@ -176,6 +176,17 @@ final class Projection {
     var activeSeek: Bool { engine.isSeeking }
     var ready: Bool { engine.hasFirstFrameReadyForDisplay }
     func rendered() async -> Bool { await engine.hasRenderedVideoFrame() }
+    #if os(macOS)
+    func setVolume(_ value:Double) {
+        guard !released else { return }
+        #if FOYER_SILENT_TESTING
+        engine.volume = 0
+        #else
+        engine.volume = Float(value)
+        #endif
+    }
+    #endif
+
     func play() { if !released { engine.play() } }
     func pause() { if !released { engine.pause() } }
     private var lastTicks:Int64 = -1

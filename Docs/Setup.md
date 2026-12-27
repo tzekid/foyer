@@ -60,9 +60,24 @@ On **Watch**, tap a card to read about it without starting the video. Swipe acro
 
 During playback, tap **Full screen** to ask iOS to turn the picture sideways. Tap **Exit full screen** to turn it back. You can tap the ten-second buttons repeatedly. Closing **Sound and subtitles** continues a film that was playing when you opened the panel. If you paused it first, it stays paused.
 
+## Watch on Mac
+
+On Watch, use ← and → to preview another title, or ↑ and ↓ to change rows. Press Return for details. Press ⌘F to search, ↓ to move into results and ⌘[ to go back.
+
+| During playback | Key |
+| --- | --- |
+| Pause or resume | Space |
+| Skip ten seconds | ← or → |
+| Adjust the player’s volume | ↑ or ↓ |
+| Mute or unmute Foyer | M |
+| Enter or leave full screen | F |
+| Close the open panel, leave full screen or return to the title, in that order | Esc |
+
 ## Find a title or a person
 
-Search starts with films and shows. Try a title, a year or a genre. For the people in your library, choose **People** and then **Actors**, **Directors** or **All people**. Keep scrolling to see the next page, or type part of a name. Open a person to see their credits. On Apple TV, choose **In your library** and keep moving down for more. On Mac and iPhone, choose **More credits** at the bottom of the list. Expand a show’s episode list to see individual appearances.
+Try a title, a year or a genre. Use the filter beside the results to narrow the list to a kind of title, a genre or titles you haven’t watched. You can combine them. On Apple TV, pick the genre in the row under Search and use **Filters** for the other choices. Choose **Show results** to apply them. Clearing the filters keeps the words you typed.
+
+For names, choose **People** and then **Actors**, **Directors** or **All people**. Type part of a name, filter by first letter or scroll to the next page. Open a person to see their credits. On Apple TV, choose **In your library** and keep moving down for more. On Mac and iPhone, choose **More credits** at the bottom of the list. Expand a show’s episode list to see individual appearances.
 
 On Apple TV, press Up from the filters to edit the search, then Up again to return to the tabs. On a film or episode, use **Options** to change its watched status or add it to your favorites.
 

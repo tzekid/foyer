@@ -68,8 +68,17 @@ final class HouseholdFlow: Identifiable {
                 receipt = text
                 onReply?(text,removed,inventoryChanged)
                 if path.last == origin {
-                    area = destination
-                    path.removeAll()
+                    if review != nil, let order = path.lastIndex(where:{ step in
+                        if case .order = step.page { return true }
+                        return false
+                    }) {
+                        // Return to the exact version. Check capacity again on
+                        // arrival, leaving the download for a separate decision.
+                        path.removeSubrange((order+1)...)
+                    } else {
+                        area = destination
+                        path.removeAll()
+                    }
                 }
             } catch {
                 let text = House.line(review?.subject,HouseIssue.message(error))
@@ -355,6 +364,7 @@ private struct FileDirectory:View {
     let room:ScreeningRoom
     let flow:HouseholdFlow
     @State var query:String
+    @State private var filter = House.CatalogFilter.all
     @FocusState private var focused:Bool
 
     var body:some View {
@@ -378,7 +388,10 @@ private struct FileDirectory:View {
                 .padding(.horizontal,11).frame(minHeight:46)
                 .background(.white.opacity(0.10),in:.rect(cornerRadius:12))
             }.padding(.horizontal,20).padding(.top,10)
-            CatalogSearch(room:room,phrase:query.trimmingCharacters(in:.whitespacesAndNewlines),previewWidth:350) { id in
+            Picker("Filter",selection:$filter) {
+                ForEach(House.CatalogFilter.allCases,id:\.self) { value in Text(value.rawValue).tag(value) }
+            }.pickerStyle(.menu).padding(.horizontal,15)
+            CatalogSearch(room:room,phrase:query.trimmingCharacters(in:.whitespacesAndNewlines),previewWidth:350,filter:filter) { id in
                 focused = false
                 flow.push(.film(id))
             }
@@ -459,6 +472,39 @@ private struct OrderReview:View {
     @State private var contents:House.Contents?
     @State private var problem:String?
 
+    @State private var checking = 0
+    @State private var offeredFiles = false
+    @State private var submitted = false
+
+    @ViewBuilder private func options(_ selection:House.Selection) -> some View {
+        Text(selection.queue.capacity).foregroundStyle(Light.blue)
+        if selection.fits {
+            Button("Download to server") { submit(selection) }
+                .buttonStyle(CinemaButton(primary:true)).disabled(flow.sending || submitted)
+            if flow.sending { ProgressView("Adding to Downloads…") }
+        } else {
+            Text(selection.copy.spaceNeeded(selection.queue) ?? HouseIssue.noSpace.localizedDescription)
+                .font(.headline)
+            if selection.queue.can_manage_storage {
+                if offeredFiles {
+                    SpaceChoices(flow:flow)
+                } else {
+                    Button("Make space…") { offeredFiles = true }
+                        .buttonStyle(CinemaButton())
+                }
+            } else {
+                Text("Choose a smaller version.").foregroundStyle(Light.quieter)
+            }
+        }
+    }
+
+    private func check() {
+        choice = nil
+        problem = nil
+        offeredFiles = false
+        checking += 1
+    }
+
     var body:some View {
         ServerPage("Download to server") {
             ScrollView {
@@ -468,21 +514,24 @@ private struct OrderReview:View {
                     Text(copy.release).foregroundStyle(Light.quieter)
                     Text(House.line(copy.availability,contents?.summary))
                     Divider()
-                    if let problem {
-                        Text(problem)
-                    } else if let choice {
-                        Text(choice.queue.capacity).foregroundStyle(Light.blue)
-                        if choice.fits {
-                            Button("Download to server") { submit(choice) }
-                                .buttonStyle(CinemaButton(primary:true)).disabled(flow.sending)
-                            if flow.sending { ProgressView("Adding to Downloads…") }
-                        } else { Text(HouseIssue.noSpace.localizedDescription) }
-                    } else { ProgressView("Checking available space…") }
+                    if let text = flow.receipt {
+                        Label(text,systemImage:"checkmark.circle.fill").foregroundStyle(Light.blue)
+                    }
+                    if let problem { Text(problem) }
+                    else if let choice { options(choice) }
+                    else { ProgressView("Checking available space…") }
+                    if !submitted && (choice?.fits == false || problem != nil) {
+                        Button("Check space again",action:check).buttonStyle(CinemaButton(compact:true))
+                    }
                 }
                 .frame(maxWidth:.infinity,alignment:.leading).padding(21)
             }
         }
-        .task {
+        .task(id:checking) {
+            guard !submitted else { return }
+            choice = nil
+            problem = nil
+            offeredFiles = false
             do {
                 let fresh = try await flow.service.review(film,copy)
                 if !Task.isCancelled { choice = fresh }
@@ -494,10 +543,59 @@ private struct OrderReview:View {
     }
 
     private func submit(_ selection:House.Selection) {
-        guard !flow.sending, problem == nil else { return }
+        guard !flow.sending, !submitted, problem == nil else { return }
+        submitted = true
+        flow.receipt = nil
         flow.send(to:.queue) {
-            try await flow.service.add(selection)
+            do { return try await flow.service.add(selection) }
+            catch HouseIssue.noSpace {
+                submitted = false
+                throw HouseIssue.noSpace
+            }
         } onFailure: { problem = $0 }
+    }
+}
+
+private struct SpaceChoices:View {
+    let flow:HouseholdFlow
+    @State private var groups:[House.Storage.Group]?
+    @State private var issue:String?
+
+    var body:some View {
+        VStack(alignment:.leading,spacing:9) {
+            if let issue {
+                Text(issue)
+            } else if let groups {
+                if groups.isEmpty {
+                    Text("No eligible files. Choose a smaller version or check Downloads.")
+                } else {
+                    Text("Select a title to review its files.").foregroundStyle(Light.quieter)
+                    ForEach(groups) { group in
+                        Button {
+                            flow.push(.manage(.stored(group)))
+                        } label:{
+                            HStack {
+                                VStack(alignment:.leading,spacing:4) {
+                                    Text(group.item.name).font(.headline)
+                                    Text(group.detail).font(.subheadline).foregroundStyle(Light.quieter)
+                                }
+                                Spacer()
+                                Text(group.item.size).foregroundStyle(Light.blue)
+                                Image(systemName:"chevron.right")
+                            }.panelRow().contentShape(.rect)
+                        }.buttonStyle(.plain)
+                    }
+                }
+            } else {
+                ProgressView("Checking stored titles…")
+            }
+        }.task {
+            do {
+                let fresh = try await flow.service.spaceOptions()
+                guard !Task.isCancelled else { return }
+                groups = fresh
+            } catch { if !Task.isCancelled { issue = HouseIssue.message(error) } }
+        }
     }
 }
 

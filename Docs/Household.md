@@ -16,6 +16,8 @@ For a show with several seasons, choose a season first. Compare the picture qual
 
 Open **Downloads** and choose **On server** to see transfers and stored titles. Use the amount available for downloads when choosing a version. The server keeps some of its free space in reserve. Select a series to see its seasons. The size of the series already includes them. Check which season or series you’ve chosen before you confirm.
 
+If the version you chose won’t fit and you can manage files, choose **Make space**. Review a title before deciding whether to remove it. Foyer checks the available space again when you return to your original version. You decide when to start the download.
+
 For a film or show in your library, choose **Options** on Apple TV or **Manage on server** on iPhone or Mac. You can also reach the files from the finished download.
 
 - **Pin on server** keeps a title out of automatic archiving. Unpin it before moving or removing it.

@@ -115,6 +115,9 @@ final class Screening {
                 sceneCredits = nil
                 length = source.edition.duration
                 let screen = try Projection(source,preferences:room.preferences)
+                #if os(macOS)
+                screen.setVolume(volume)
+                #endif
                 projection = screen
                 sceneLoad = Task { [weak self,weak screen] in
                     guard let map = await SceneCredits.load(for:source.edition,media:source.media,title:source.title,in:library),
@@ -186,6 +189,37 @@ final class Screening {
         if audioID != screen.audioID { audioID = screen.audioID }
         if screen.playing, ContinuousClock.now-lastSave >= .seconds(10) { heartbeat() }
     }
+
+    #if os(macOS)
+    var adjustable: Bool {
+        !closed && !suspended && !inactive && panel == nil && (phase == .playing || phase == .seeking)
+    }
+
+    var volume:Double { room.muted ? 0 : room.level }
+
+    func setVolume(_ value:Double) {
+        guard adjustable, value.isFinite else { return }
+        room.muted = value <= 0
+        if !room.muted { room.level = min(1,value) }
+        projection?.setVolume(volume)
+        reveal()
+    }
+
+    func toggleMute() { setVolume(room.muted ? room.level : 0) }
+
+    func changeScreen() {
+        guard let window = projection?.surface.window else { return }
+        window.toggleFullScreen(nil)
+        reveal()
+    }
+
+    func escape() {
+        if panel == nil && phase != .preview && person == nil,
+           projection?.surface.window?.styleMask.contains(.fullScreen) == true {
+            changeScreen()
+        } else { back() }
+    }
+    #endif
 
     func reveal() {
         controls = true

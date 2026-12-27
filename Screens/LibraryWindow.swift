@@ -153,7 +153,19 @@ private struct WindowTop: View {
                     .onChange(of:room.search) { _, _ in
                         if typing { room.toSearch() }
                     }
-                    .onSubmit { room.toSearch(); typing = false }
+                    .onChange(of:room.editSearch) { _,_ in typing = true }
+                    .onKeyPress(.downArrow) {
+                        guard typing else { return .ignored }
+                        room.toSearch()
+                        typing = false
+                        room.chooseResult += 1
+                        return .handled
+                    }
+                    .onSubmit {
+                        room.toSearch()
+                        typing = false
+                        room.chooseResult += 1
+                    }
                     .onExitCommand { typing = false; room.back() }
                 if !room.search.isEmpty {
                     Button { room.toSearch(); room.search = ""; typing = true } label:{

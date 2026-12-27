@@ -109,6 +109,7 @@ struct Lineup: View {
                     Text(shelf.subtitle).foregroundStyle(Light.quieter).font(.subheadline)
                 }
             }.padding(.horizontal,18)
+            ScrollViewReader { reader in
             ScrollView(.horizontal) {
                 LazyHStack(spacing:10) {
                     ForEach(shelf.items,id:\.id) { title in
@@ -116,6 +117,11 @@ struct Lineup: View {
                             CinemaPoster(item:title,gallery:room.gallery)
                                 #if os(macOS)
                                 .frame(width:115)
+                                .overlay {
+                                    if chosen == title.showID {
+                                        RoundedRectangle(cornerRadius:7).strokeBorder(Light.blue,lineWidth:3)
+                                    }
+                                }
                                 #else
                                 .frame(width:117)
                                 .overlay {
@@ -130,7 +136,7 @@ struct Lineup: View {
                                     }
                                 }
                                 #endif
-                        }.buttonStyle(.plain)
+                        }.buttonStyle(.plain).id(title.showID)
                         #if os(iOS)
                         .accessibilityAddTraits(chosen == title.showID ? .isSelected : [])
                         .accessibilityHint(chosen == title.showID ? "Closes the preview." : "Shows a preview below this row.")
@@ -138,6 +144,10 @@ struct Lineup: View {
                     }
                 }.padding(.horizontal,18)
             }.scrollIndicators(.hidden)
+            #if os(macOS)
+            .onChange(of:chosen) { _,item in if let item { reader.scrollTo(item) } }
+            #endif
+            }
         }
     }
 }
