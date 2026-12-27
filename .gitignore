@@ -10,3 +10,13 @@ DerivedData/
 *.xcarchive/
 *.xcresult/
 Dependencies/
+
+# Local development settings, build caches and signing material.
+__pycache__/
+.env
+.swiftpm/
+*.mobileprovision
+*.provisionprofile
+*.p8
+*.p12
+*.local.xcconfig
