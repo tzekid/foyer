@@ -81,7 +81,7 @@ struct PlaybackView: View {
         .onDisappear { PlaybackExit.end(model) }
         #else
         .onDisappear {
-            restorePortrait()
+            if let expandedScene { restorePortrait(expandedScene) }
             model.disappear()
         }
         #endif
@@ -124,13 +124,10 @@ struct PlaybackView: View {
     private func expandPlayer() {
         guard let scene = model.projection?.surface.window?.windowScene else { return }
         expandedScene = scene
-        scene.requestGeometryUpdate(.iOS(interfaceOrientations:.landscape)) { _ in
-            expandedScene = nil
-        }
+        scene.requestGeometryUpdate(.iOS(interfaceOrientations:.landscape))
     }
 
-    private func restorePortrait() {
-        guard let scene = expandedScene else { return }
+    private func restorePortrait(_ scene:UIWindowScene) {
         expandedScene = nil
         scene.requestGeometryUpdate(.iOS(interfaceOrientations:.portrait))
     }
@@ -206,8 +203,14 @@ struct PlaybackView: View {
                             NSApp.keyWindow?.toggleFullScreen(nil)
                         }
                         #else
-                        if expandedScene != nil {
-                            circleButton("Exit full screen",icon:"arrow.down.right.and.arrow.up.left") { restorePortrait() }
+                        // A physical rotation can also put us here. The visible layout
+                        // determines the exit control, independent of how we got here.
+                        if UIDevice.current.userInterfaceIdiom == .phone {
+                            circleButton("Exit full screen",icon:"arrow.down.right.and.arrow.up.left") {
+                                if let scene = model.projection?.surface.window?.windowScene ?? expandedScene {
+                                    restorePortrait(scene)
+                                }
+                            }
                         }
                         #endif
                     }
@@ -252,7 +255,9 @@ struct PlaybackView: View {
                 .overlay(alignment:.bottomTrailing) {
                     circleButton("Full screen",icon:"arrow.up.left.and.arrow.down.right",filled:true) {
                         expandPlayer()
-                    }.padding(5)
+                    }
+                    .background(.black.opacity(0.72),in:.circle)
+                    .padding(5)
                 }
                 #endif
             VStack(alignment:.leading,spacing:small ? 6 : 13) {
