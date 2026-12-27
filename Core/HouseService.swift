@@ -102,14 +102,16 @@ extension House {
         func storage() async throws -> Storage {
             try await connection.household(.storage,["view":"tv"])
         }
-        // The size of a season is already in its series. Show only groups
-        // where this viewer can review a change that could return space.
-        func spaceOptions() async throws -> [Storage.Group] {
-            guard try await jobs().can_manage_storage else { throw HouseIssue.denied }
-            return try await storage().groups.filter { group in
+        // A completed removal, an unrelated transfer or a withdrawn release
+        // can change the decision while the viewer is away from this screen.
+        func spaceOptions(for film:Film, copy:Copy) async throws -> (choice:Selection, groups:[Storage.Group]) {
+            let choice = try await review(film,copy)
+            guard !choice.fits, choice.queue.can_manage_storage else { return (choice,[]) }
+            let options = try await storage().groups.filter { group in
                 guard !group.needsReview, group.item.pinned != true else { return false }
                 return ([group.item] + group.seasons).contains { $0.removable && $0.reclaimable_bytes > 0 }
             }
+            return (choice,options)
         }
 
         func catalog(_ phrase: String, filter: CatalogFilter = .all, cursor: String? = nil) async throws -> Page {

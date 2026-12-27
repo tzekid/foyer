@@ -71,6 +71,7 @@ final class RequestPage: Screen {
     private let close = Command("Back","Back to results",.pill)
     private let seasons = Command("Seasons","Choose a season",.pill)
     private var room: House.Queue?
+    private var checkingSpace: Task<Void,Never>?
     private var versions: [(Command,House.Copy)] = []
     private var selected: String?
     private var picking = false
@@ -111,27 +112,42 @@ final class RequestPage: Screen {
         load()
     }
 
+    override func viewWillAppear(_ animated:Bool) {
+        super.viewWillAppear(animated)
+        checkingSpace?.cancel()
+        showCapacity(nil)
+        checkingSpace = Task { [weak self,service] in
+            let current = try? await service.jobs()
+            if !Task.isCancelled { self?.showCapacity(current) }
+        }
+    }
+
+    override func viewDidDisappear(_ animated:Bool) {
+        super.viewDidDisappear(animated)
+        checkingSpace?.cancel()
+    }
+
+    private func showCapacity(_ latest: House.Queue?) {
+        room = latest
+        for (key,copy) in versions {
+            let size = copy.ready ? (copy.spaceNeeded(latest) ?? copy.size) : "No sources"
+            key.note.text = size
+            key.accessibilityValue = size
+            key.setNeedsLayout()
+            if key.isFocused { describe(copy) }
+        }
+    }
+
     private func load() {
         job?.cancel()
         heading.text = "Checking versions…"
         job = Task { [weak self,service,film] in
             do {
-                async let space = try? service.jobs()
                 let latest = try await service.details(film.id)
                 guard let self, !Task.isCancelled else { return }
                 self.film = latest
                 art.display(latest,in:gallery)
                 draw(season:latest.seasons.count == 1 ? latest.seasons.first : nil)
-                guard let queue = await space, !Task.isCancelled else { return }
-                room = queue
-                for (key,copy) in versions {
-                    if let needed = copy.spaceNeeded(queue) {
-                        key.note.text = needed
-                        key.accessibilityValue = needed
-                        key.setNeedsLayout()
-                        if key.isFocused { describe(copy) }
-                    }
-                }
             } catch {
                 guard let self, !Task.isCancelled else { return }
                 heading.text = "Versions"
@@ -281,7 +297,10 @@ final class OrderPage: Screen {
                 } else {
                     if choice.queue.can_manage_storage {
                         space.isHidden = false
-                        space.activate = { [weak self] in self?.show(SpaceOptions(choice,service:service)) }
+                        space.activate = { [weak self] in
+                            guard let self else { return }
+                            show(SpaceOptions(choice,service:service,gallery:gallery))
+                        }
                     } else { note.text = House.line(note.text,"Choose a smaller version.") }
                     showCheck()
                 }
@@ -347,12 +366,16 @@ final class OrderPage: Screen {
 private final class SpaceOptions:Screen {
     let choice: House.Selection
     let service: House.Service
+    private let gallery: Gallery
+    private let detail = CatalogCard()
     private let list = HouseList()
+    private var heading: UILabel?
     private let note = UILabel()
     private let backToOrder = Command("Back to version","Back to version",.pill)
 
-    init(_ choice:House.Selection, service:House.Service) {
+    init(_ choice:House.Selection, service:House.Service, gallery:Gallery) {
         self.choice = choice
+        self.gallery = gallery
         self.service = service
         super.init()
     }
@@ -369,7 +392,9 @@ private final class SpaceOptions:Screen {
         note.numberOfLines = 5
         stage.place(backToOrder,80,794,backToOrder.idealWidth,76)
         backToOrder.activate = { [weak self] in _ = self?.back() }
-        stage.line("On this server",937,137,905,58,42,weight:.bold,title:true)
+        stage.place(detail,1060,0,860,1080)
+        detail.display(choice.title,in:gallery)
+        heading = stage.line("On this server",937,137,905,58,42,weight:.bold,title:true)
         stage.place(list,920,214,937,779)
         preferred = backToOrder
     }
@@ -378,16 +403,24 @@ private final class SpaceOptions:Screen {
         super.viewWillAppear(animated)
         focus(backToOrder)
         list.reset()
+        heading?.isHidden = true
+        detail.isHidden = false
         note.text = "Checking stored titles…"
-        job = Task { [weak self,service] in
+        job = Task { [weak self,service,choice] in
             do {
-                let groups = try await service.spaceOptions()
+                let (latest,groups) = try await service.spaceOptions(for:choice.title,copy:choice.copy)
                 guard let self, !Task.isCancelled else { return }
+                if latest.fits {
+                    note.text = "This version fits now.\n" + latest.queue.capacity
+                    return
+                }
+                let space = House.line(latest.copy.spaceNeeded(latest.queue),latest.queue.capacity)
                 if groups.isEmpty {
-                    note.text = "No eligible files. Choose a smaller version or check Downloads."
+                    note.text = space + "\n\nChoose a smaller version or check Downloads."
                 } else {
-                    note.text = House.line(choice.copy.spaceNeeded(choice.queue),choice.queue.capacity)
-                        + "\n\nSelect a title to review its files. Back checks space again."
+                    heading?.isHidden = false
+                    detail.isHidden = true
+                    note.text = space + "\n\nSelect a title to review its files. Back checks space again."
                 }
                 for (i,group) in groups.enumerated() {
                     list.row(group.item.name,"Review files \(i)",House.line(group.detail,group.item.size)) { [weak self] in

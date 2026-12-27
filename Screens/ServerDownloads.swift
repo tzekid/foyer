@@ -449,16 +449,18 @@ private struct RequestedTitle:View {
             }
         }
         .task(id:retry) {
+            capacity = nil
+            let latest = try? await flow.service.jobs()
+            if !Task.isCancelled { capacity = latest }
+        }
+        .task(id:retry) {
             guard film == nil else { return }
             problem = nil
             do {
-                async let space = try? flow.service.jobs()
                 let title = try await flow.service.details(id)
                 try Task.checkCancellation()
                 season = title.seasons.first
                 film = title
-                let latest = await space
-                if !Task.isCancelled { capacity = latest }
             } catch { if !Task.isCancelled { problem = HouseIssue.message(error) } }
         }
     }
@@ -473,7 +475,8 @@ private struct OrderReview:View {
     @State private var problem:String?
 
     @State private var checking = 0
-    @State private var offeredFiles = false
+    @State private var requestFiles = false
+    @State private var files:[House.Storage.Group]?
     @State private var submitted = false
 
     @ViewBuilder private func options(_ selection:House.Selection) -> some View {
@@ -486,10 +489,10 @@ private struct OrderReview:View {
             Text(selection.copy.spaceNeeded(selection.queue) ?? HouseIssue.noSpace.localizedDescription)
                 .font(.headline)
             if selection.queue.can_manage_storage {
-                if offeredFiles {
-                    SpaceChoices(flow:flow)
+                if let files {
+                    SpaceChoices(flow:flow,groups:files)
                 } else {
-                    Button("Make space…") { offeredFiles = true }
+                    Button("Make space…") { requestFiles = true; check() }
                         .buttonStyle(CinemaButton())
                 }
             } else {
@@ -501,7 +504,7 @@ private struct OrderReview:View {
     private func check() {
         choice = nil
         problem = nil
-        offeredFiles = false
+        files = nil
         checking += 1
     }
 
@@ -531,10 +534,18 @@ private struct OrderReview:View {
             guard !submitted else { return }
             choice = nil
             problem = nil
-            offeredFiles = false
+            files = nil
             do {
-                let fresh = try await flow.service.review(film,copy)
-                if !Task.isCancelled { choice = fresh }
+                if requestFiles {
+                    requestFiles = false
+                    let latest = try await flow.service.spaceOptions(for:film,copy:copy)
+                    guard !Task.isCancelled else { return }
+                    files = latest.groups
+                    choice = latest.choice
+                } else {
+                    let fresh = try await flow.service.review(film,copy)
+                    if !Task.isCancelled { choice = fresh }
+                }
             } catch { if !Task.isCancelled { problem = HouseIssue.message(error) } }
         }
         .task {
@@ -558,43 +569,30 @@ private struct OrderReview:View {
 
 private struct SpaceChoices:View {
     let flow:HouseholdFlow
-    @State private var groups:[House.Storage.Group]?
-    @State private var issue:String?
+    let groups:[House.Storage.Group]
 
     var body:some View {
         VStack(alignment:.leading,spacing:9) {
-            if let issue {
-                Text(issue)
-            } else if let groups {
-                if groups.isEmpty {
-                    Text("No eligible files. Choose a smaller version or check Downloads.")
-                } else {
-                    Text("Select a title to review its files.").foregroundStyle(Light.quieter)
-                    ForEach(groups) { group in
-                        Button {
-                            flow.push(.manage(.stored(group)))
-                        } label:{
-                            HStack {
-                                VStack(alignment:.leading,spacing:4) {
-                                    Text(group.item.name).font(.headline)
-                                    Text(group.detail).font(.subheadline).foregroundStyle(Light.quieter)
-                                }
-                                Spacer()
-                                Text(group.item.size).foregroundStyle(Light.blue)
-                                Image(systemName:"chevron.right")
-                            }.panelRow().contentShape(.rect)
-                        }.buttonStyle(.plain)
-                    }
-                }
+            if groups.isEmpty {
+                Text("Choose a smaller version or check Downloads.")
             } else {
-                ProgressView("Checking stored titles…")
+                Text("Select a title to review its files.").foregroundStyle(Light.quieter)
+                ForEach(groups) { group in
+                    Button {
+                        flow.push(.manage(.stored(group)))
+                    } label:{
+                        HStack {
+                            VStack(alignment:.leading,spacing:4) {
+                                Text(group.item.name).font(.headline)
+                                Text(group.detail).font(.subheadline).foregroundStyle(Light.quieter)
+                            }
+                            Spacer()
+                            Text(group.item.size).foregroundStyle(Light.blue)
+                            Image(systemName:"chevron.right")
+                        }.panelRow().contentShape(.rect)
+                    }.buttonStyle(.plain)
+                }
             }
-        }.task {
-            do {
-                let fresh = try await flow.service.spaceOptions()
-                guard !Task.isCancelled else { return }
-                groups = fresh
-            } catch { if !Task.isCancelled { issue = HouseIssue.message(error) } }
         }
     }
 }
