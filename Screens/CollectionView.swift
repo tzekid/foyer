@@ -146,13 +146,19 @@ struct CollectionView: View {
                             .id(title.id)
                     }
                 }
+                #if os(macOS)
                 .scrollTargetLayout()
+                #endif
                 .padding(.leading,compact ? 15 : 14)
                 .padding(.trailing,compact ? 15 : index ? 36 : 14)
                 .padding(.top,4)
                 .padding(.bottom,24)
             }
+            // NavigationStack keeps the exact touch offset. Reapplying a row
+            // anchor on return would drop the partially visible row above it.
+            #if os(macOS)
             .scrollPosition(id:$data.leading,anchor:.top)
+            #endif
             .refreshable { await data.load(room,shows:shows,reload:true) }
             .overlay(alignment:.trailing) {
                 if index { alphabet(reader) }
