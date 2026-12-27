@@ -56,13 +56,15 @@ For a first check, start a film, pause it somewhere in the middle and leave play
 
 ## Pick up a film on iPhone
 
-On **Watch**, tap a card to read about it without starting the video. Swipe across the smaller cards to see more choices. At larger accessibility text sizes, scroll down instead. Tap **About** for the full page or **Play** or **Resume** to watch. If you hid a title by mistake, tap **Undo** above the tabs.
+On **Watch**, tap a card to read about it without starting the video. Swipe across the smaller cards to see more choices. A blue outline marks the film or show in the preview. At larger accessibility text sizes, scroll down instead. Tap **About** for the full page or **Play** or **Resume** to watch. If you hid a title by mistake, tap **Undo** above the tabs.
 
 During playback, tap **Full screen** to ask iOS to turn the picture sideways. Tap **Exit full screen** to turn it back. You can tap the ten-second buttons repeatedly. Closing **Sound and subtitles** continues a film that was playing when you opened the panel. If you paused it first, it stays paused.
 
 ## Watch on Mac
 
-On Watch, use ← and → to preview another title, or ↑ and ↓ to change rows. Press Return for details. Press ⌘F to search, ↓ to move into results and ⌘[ to go back.
+On **Watch**, use ← and → to preview another title, or ↑ and ↓ to change rows. Return opens the selected title. From a film’s page, press Return to play or resume. In a series, use ↑ and ↓ to pick an episode, ← and → to change seasons and Return to play the selected episode.
+
+Press ⌘F to search and ↓ to move into results. From the first result, ↑ takes you back to the search field. Use Esc or ⌘[ to return to the previous page.
 
 | During playback | Key |
 | --- | --- |
@@ -85,7 +87,7 @@ On Apple TV, press Up from the filters to edit the search, then Up again to retu
 
 1. On Apple TV open **Settings → TV remote** in Foyer Cinema. Choose **Playback only** to control a video you start on the TV. Choose **Start and control** to also let another device start a title while the TV is on **Watch**. Other devices signed in as this viewer can use the permission. The default is **Off**.
 2. On iPhone, sign in to the same Jellyfin server as the same viewer. For a video already playing, open **Watch** and tap the remote beside Settings. If several TVs are playing, choose one.
-3. Check the title, then play, pause, jump ten seconds or drag the timeline to seek. Tap **Cast** to look up the people in the title. **Done** closes the remote and leaves the TV playing. **Stop on TV** asks before ending playback.
+3. Check the title, then play, pause, jump ten seconds or drag the timeline to seek. If the TV hasn’t reported a position yet, wait for the jump controls to become available. The timeline also needs the length of the video. Tap **Cast** to look up the people in the title. **Done** closes the remote and leaves the TV playing. **Stop on TV** asks before ending playback.
 
 ## Start a title from your phone or Mac
 

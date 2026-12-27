@@ -21,6 +21,7 @@ final class Player: Screen, UIGestureRecognizerDelegate {
     private weak var skipHint: UILabel?
     private weak var stall: UILabel?
     private var choiceOrigin: String?
+    private var resumeAfterChoice = false
     private var strip: Filmstrip?
     private var bar: TransportBar?
     private var panel: ScenePanel?
@@ -109,8 +110,15 @@ final class Player: Screen, UIGestureRecognizerDelegate {
     }
 
     // Nothing should continue to play behind the Home screen or an interruption.
+    private func cancelAutomaticResume() {
+        resumeAfterChoice = false
+        wasPlaying = false
+        retryPaused = true
+    }
+
     func pauseForInterruption() {
         whenInactive = true
+        cancelAutomaticResume()
         if mode == .following { cancelCountdown(); return }
         if let projection, projection.playing { pause() }
         if settled && mode == .watching { controls() }
@@ -267,7 +275,7 @@ final class Player: Screen, UIGestureRecognizerDelegate {
         settled = true
         interrupted = nil
         attempt = nil
-        if paused || whenInactive { pause(); controls() } else { bare() }
+        if paused || retryPaused || whenInactive { pause(); controls() } else { bare() }
         HiddenFromWatch.show(item.showID,for:library.account)
         order?.remember(item,finished:false,for:library.account)
         startClock()
@@ -493,6 +501,8 @@ final class Player: Screen, UIGestureRecognizerDelegate {
     }
 
     func handle(_ command: PlaybackCommand) {
+        // The player can already be still while a menu or seek owns the screen.
+        if case .pause = command { cancelAutomaticResume() }
         guard let engine = projection, !disposed, !away, !whenInactive, settled,
               mode == .watching || mode == .controls || mode == .person || mode == .choosing else { return }
         switch command {
@@ -508,6 +518,7 @@ final class Player: Screen, UIGestureRecognizerDelegate {
     }
 
     override func playPause() -> Bool {
+        guard !away, !disposed, !whenInactive else { return true }
         switch mode {
         case .following: playNext()
         case .preview: commitSeek(target, resume: true)
@@ -531,10 +542,11 @@ final class Player: Screen, UIGestureRecognizerDelegate {
             else if projection?.playing == true { bare() }
             else { leave() }
         case .person: controls(on: lastPerson)
-        case .choosing: controls(on:choiceOrigin)
+        case .choosing: closeChoices()
         case .preview:
-            if wasPlaying { projection?.play() }
-            if wasBare { bare() } else { controls() }
+            if wasPlaying && !whenInactive { projection?.play() }
+            if wasBare && projection?.playing == true { bare() } else { controls() }
+            publish()
         case .blocked: leaveWithoutWriting()
         case .leaving: leaveWithoutWriting()
         }
@@ -632,7 +644,7 @@ final class Player: Screen, UIGestureRecognizerDelegate {
                 settled = true
                 attempt = nil
                 actual = engine.ticks
-                if resume { engine.play(); bare() } else { pause(); controls() }
+                if !retryPaused && !whenInactive { engine.play(); bare() } else { pause(); controls() }
                 publish()
             } catch {
                 if !Task.isCancelled { self?.problem(error as? Failure ?? .seek) }
@@ -676,47 +688,56 @@ final class Player: Screen, UIGestureRecognizerDelegate {
     }
 
     private func chapters() {
-        let resume = projection?.playing == true
-        pause()
-        publish()
         let chapters = item.chapterPoints
         let rows: [(String,String,() -> Void)] = chapters.map { point in
             (point.name, FilmTime.stamp(point.ticks), { [weak self] in
-                self?.commitSeek(point.ticks,resume:resume)
+                guard let self else { return }
+                commitSeek(point.ticks,resume:resumeAfterChoice)
             })
         }
         let current = chapters.lastIndex { $0.ticks <= actual } ?? 0
-        choiceList("Chapters",rows,exit:"Chapters",selected:current)
+        choiceList("Chapters",rows,exit:"Chapters",selected:current,restorePlayback:true)
     }
 
     private func tracks() {
         guard let engine = projection else { return }
-        pause()
         var choices: [(String,String,() -> Void)] = []
         for track in engine.audio {
             choices.append((track.name, engine.audioID == track.id ? "Audio ✓" : "Audio", { [weak self] in
                 engine.listen(track.id)
-                self?.controls(on: "Tracks")
+                self?.closeChoices()
             }))
         }
         if !engine.captions.isEmpty {
             choices.append(("Off", engine.captionID == nil ? "Subtitles ✓" : "Subtitles", { [weak self] in
                 engine.read(nil)
-                self?.controls(on: "Tracks")
+                self?.closeChoices()
             }))
             for track in engine.captions {
                 choices.append((track.name, engine.captionID == track.id ? "Subtitles ✓" : "Subtitles", { [weak self] in
                     engine.read(track.id)
-                    self?.controls(on: "Tracks")
+                    self?.closeChoices()
                 }))
             }
         }
-        choiceList("Sound and subtitles", choices, exit: "Tracks")
+        choiceList("Sound and subtitles", choices, exit: "Tracks", restorePlayback:true)
     }
 }
 
 private extension Player {
-    func choiceList(_ title: String, _ rows: [(String,String,() -> Void)], exit: String, selected: Int = 0) {
+    func closeChoices() {
+        guard mode == .choosing, !disposed, !away, let engine = projection else { return }
+        let resume = resumeAfterChoice && !whenInactive
+        resumeAfterChoice = false
+        if resume { engine.play(); bare() }
+        else { controls(on:choiceOrigin) }
+        publish()
+    }
+
+    func choiceList(_ title: String, _ rows: [(String,String,() -> Void)], exit: String,
+                    selected: Int = 0, restorePlayback: Bool = false) {
+        resumeAfterChoice = restorePlayback && projection?.playing == true
+        if restorePlayback { pause(); publish() }
         clear(.choosing)
         choiceOrigin = exit
         let h = min(839, 120 + 88 * CGFloat(rows.count+1))
@@ -727,7 +748,7 @@ private extension Player {
         let list = pane.place(UIScrollView(), 22, 100, 692, h-117)
         list.contentSize = CGSize(width: 692, height: CGFloat(rows.count+1)*88)
         var first: Command?
-        let last = ("Done", "", { [weak self] in self?.controls(on: exit); return })
+        let last = ("Done", "", { [weak self] in self?.closeChoices(); return })
         for (i, row) in (rows + [last]).enumerated() {
             let cmd = Command(row.0, "Select \(i)", .row, detail: row.1, size: 31, action: row.2)
             list.place(cmd, 0, CGFloat(i)*88, 691, 78)
@@ -749,18 +770,21 @@ private extension Player {
             overlay.line(caption,88,209,995,52,32,weight:.semibold)
             overlay.fitted(item.Name,84,276,985,78,lines:2,weight:.bold,title:true)
         }
-        let height = 220 + CGFloat(actions.count)*88
+        let noteHeight = min(210, max(94, ceil((note as NSString).boundingRect(
+            with:CGSize(width:992,height:260),options:[.usesLineFragmentOrigin,.usesFontLeading],
+            attributes:[.font:UIFont.systemFont(ofSize:31)],context:nil).height) + 10))
+        let height = 126 + noteHeight + CGFloat(actions.count)*88
         let paper = overlay.place(Plane(), 80, 999-height, 1070, height)
         paper.backgroundColor = UIColor(white: 0.045, alpha: 0.955)
         paper.round(24)
         paper.line(title, 36, 27, 990, 61, 43, weight: .bold)
-        paper.line(note, 36, 86, 993, 94, 31, color: Ink.muted, lines: 2)
+        paper.line(note, 36, 86, 993, noteHeight, 31, color: Ink.muted, lines: 0)
         var first: Command?
         for (i, pair) in actions.enumerated() {
             let key = Command(pair.0, pair.0, .row, size: 32) { [weak self] in
                 if let self { pair.1(self) }
             }
-            paper.place(key, 28, 187+CGFloat(i)*88, 1014, 78)
+            paper.place(key, 28, 93+noteHeight+CGFloat(i)*88, 1014, 78)
             if first == nil { first = key }
         }
         focus(first)

@@ -5,8 +5,16 @@ struct EpisodeBrowser: View {
     let show: Title
     @State private var info:Title?
     @State private var guide:EpisodeGuide?
-    @State private var selected:String?
+    let choice:EpisodeChoice
+    private var selected:String? {
+        get { choice.id }
+        nonmutating set { choice.id = newValue }
+    }
+    #if os(macOS)
+    @FocusState private var episodeKeys:Bool
+    #endif
     @State private var shuffle = false
+    @State private var updatingFavorite = false
     @State private var problem:String?
     @State private var attempt = 0
     @State private var choosingSeason = false
@@ -36,6 +44,14 @@ struct EpisodeBrowser: View {
                         VStack(spacing:4) {
                             if guide.seasons.count > 1 || guide.episodes.count > 36 { seasonPicker(guide).padding(.vertical,9) }
                             ScrollView { episodes(guide) }
+                                .focusable().focusEffectDisabled().focused($episodeKeys)
+                                .onKeyPress(keys:[.return,.upArrow,.downArrow,.leftArrow,.rightArrow]) {
+                                    move($0,in:guide)
+                                }
+                                .onChange(of:room.now == nil && !shuffle && !choosingSeason && !choosingEpisode,
+                                          initial:true) { _,available in
+                                    if available { episodeKeys = true }
+                                }
                         }
                     }
                     .task(id:guide.following?.id) {
@@ -101,6 +117,9 @@ struct EpisodeBrowser: View {
         Task { @MainActor in
             await Task.yield()
             guard requested == id else { return }
+            #if os(macOS)
+            episodeKeys = true
+            #endif
             withAnimation(reduced || room.preferences.reducedMotion ? nil : .easeInOut(duration:0.19)) {
                 reader.scrollTo(id,anchor:.center)
             }
@@ -118,16 +137,20 @@ struct EpisodeBrowser: View {
                     .padding(.bottom,-52)
             }
             VStack(alignment:.leading,spacing:15) {
-                Text(item.Name)
-                    #if os(macOS)
-                    .font(.marquee(51))
-                    #else
-                    .font(.marquee(38))
-                    #endif
-                    .minimumScaleFactor(0.78)
-                    .fixedSize(horizontal:false,vertical:true)
-                    .shadow(color:.black.opacity(0.45),radius:3,y:1)
-                    .accessibilityAddTraits(.isHeader)
+                HStack(alignment:.top,spacing:10) {
+                    Text(item.Name)
+                        #if os(macOS)
+                        .font(.marquee(51))
+                        #else
+                        .font(.marquee(38))
+                        #endif
+                        .minimumScaleFactor(0.78)
+                        .fixedSize(horizontal:false,vertical:true)
+                        .shadow(color:.black.opacity(0.45),radius:3,y:1)
+                        .accessibilityAddTraits(.isHeader)
+                    Spacer(minLength:0)
+                    FavoriteButton(room:room,item:item,updating:$updatingFavorite)
+                }
                 let n = guide.episodes.count
                 Text([item.Genres?.first,item.ProductionYear.map(String.init),n == 1 ? "One episode" : "\(n) episodes"]
                     .compactMap { $0 }.joined(separator:"   "))
@@ -166,6 +189,7 @@ struct EpisodeBrowser: View {
                     HStack { actions(guide) }
                     VStack(alignment:.leading) { actions(guide) }
                 }
+                RatingLinks(item:item)
                 #if FOYER_HOUSEHOLD
                 if managedID == item.id {
                     Button("Manage on server",systemImage:"internaldrive") { room.manage(item) }
@@ -295,6 +319,33 @@ struct EpisodeBrowser: View {
         #endif
     }
 
+    #if os(macOS)
+    private func move(_ press:KeyPress,in guide:EpisodeGuide) -> KeyPress.Result {
+        guard room.now == nil, !choosingSeason, !choosingEpisode, !shuffle,
+              press.modifiers.intersection([.command,.shift,.option,.control]).isEmpty,
+              let index = guide.position(selected) else { return .ignored }
+        let episode = guide.episodes[index]
+        switch press.key {
+        case .return:
+            guard press.phase == .down else { break }
+            if episode.play { play(episode,guide) }
+            else { room.present(episode) }
+        case .leftArrow,.rightArrow:
+            guard let here = guide.seasons.firstIndex(where:{ $0.number == episode.ParentIndexNumber }) else { break }
+            let target = here + (press.key == .rightArrow ? 1 : -1)
+            if guide.seasons.indices.contains(target) { pick(guide.seasons[target],in:guide) }
+        case .upArrow,.downArrow:
+            let target = index + (press.key == .downArrow ? 1 : -1)
+            if guide.episodes.indices.contains(target) {
+                selected = guide.episodes[target].id
+                requested = selected
+            }
+        default: return .ignored
+        }
+        return .handled
+    }
+    #endif
+
     private func pick(_ season:EpisodeGuide.Season,in guide:EpisodeGuide) {
         let next = guide.episodes[guide.jump(season)]
         selected = next.id
@@ -360,7 +411,12 @@ struct EpisodeBrowser: View {
                 }
                 .padding(11)
                 .background(.white.opacity(active ? 0.118 : highlighted == episode.id ? 0.058 : 0),in:.rect(cornerRadius:13))
-                .overlay { RoundedRectangle(cornerRadius:13).strokeBorder(.white.opacity(active ? 0.21 : 0)) }
+                .overlay {
+                    #if os(macOS)
+                    if active && episodeKeys { RoundedRectangle(cornerRadius:13).strokeBorder(Light.blue,lineWidth:2) }
+                    #endif
+                    RoundedRectangle(cornerRadius:13).strokeBorder(.white.opacity(active ? 0.21 : 0))
+                }
                 .id(episode.id)
             }
         }.padding(.horizontal,10).padding(.bottom,24)

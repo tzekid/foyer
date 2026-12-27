@@ -125,9 +125,9 @@ final class ViewerLink {
         problem = nil
         do {
             try await access.verify()
-            if generation == turn { blocked = false }
+            if generation == turn && !Task.isCancelled { blocked = false }
         } catch {
-            guard generation == turn else { return }
+            guard generation == turn, !Task.isCancelled else { return }
             if error as? Failure == .expired { expire() }
             else { problem = Failure.accessError(error) }
         }
@@ -145,16 +145,38 @@ extension ViewerLink {
         }
     }
 
-    func checkIn(_ session:ScreeningRoom) async {
-        guard room === session else { return }
-        do { try await session.library.verify() }
-        catch {
-            guard !Task.isCancelled, room === session else { return }
+    func refreshAfterReturn(_ session:ScreeningRoom) async {
+        // A network route can take a moment to return. Keep the last verified
+        // page visible, but stop on a changed server, account or access policy.
+        for delay in [0,1200,3200] {
+            if delay > 0 {
+                do { try await Task.sleep(for:.milliseconds(delay)) } catch { return }
+            }
+            guard !Task.isCancelled, room === session, !blocked, session.now == nil else { return }
+            let verified = await checkIn(session)
+            guard !Task.isCancelled, room === session, !blocked, session.now == nil else { return }
+            if verified {
+                session.watchVisit += 1
+                return
+            }
+        }
+        session.watchStale = true
+    }
+
+    @discardableResult
+    func checkIn(_ session:ScreeningRoom) async -> Bool {
+        guard room === session else { return false }
+        do {
+            try await session.library.verify()
+            return true
+        } catch {
+            guard !Task.isCancelled, room === session else { return false }
             if error as? Failure == .expired { expire() }
             else if error as? Failure == .identity || error as? Failure == .refused {
                 blocked = true
                 problem = Failure.accessError(error)
             }
+            return false
         }
     }
 }

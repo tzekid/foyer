@@ -17,12 +17,23 @@ enum RoomSection: String, Hashable, CaseIterable {
     }
 }
 
+/// A pushed episode detail replaces the series page in a Mac window.
+@Observable final class EpisodeChoice {
+    var id:String?
+}
+
 struct Route: Hashable {
+    let episodes:EpisodeChoice?
     let code: String
     let preview: Title?
     let person: Credit?
-    init(_ title: Title) { code = title.id; preview = title; person = nil }
-    init(_ member: Credit) { code = member.Id ?? ""; person = member; preview = nil }
+    init(_ title: Title) {
+        code = title.id
+        preview = title
+        person = nil
+        episodes = title.series ? EpisodeChoice() : nil
+    }
+    init(_ member: Credit) { code = member.Id ?? ""; person = member; preview = nil; episodes = nil }
     static func ==(a:Self,b:Self) -> Bool { a.code == b.code }
     func hash(into hasher:inout Hasher) { hasher.combine(code) }
 }
@@ -49,6 +60,7 @@ final class ScreeningRoom {
     var section: RoomSection = .watch
     var path: [RoomSection:[Route]] = [:]
     var search = ""
+    let lookup = LookupState()
     #if os(macOS)
     // Sound belongs to this viewer's window, including the next episode.
     var level:Double = 1
@@ -126,6 +138,13 @@ final class ScreeningRoom {
 
     private(set) var changes = 0
     var refresh = 0
+    var watchVisit = 0
+    var watchStale = false
+    var watchChoice:String?
+    #if os(macOS)
+    var watchRow = ""
+    var watchPoster:String?
+    #endif
 
     func changed(_ item:Title, updated:Title? = nil) {
         let collection = item.series || item.episode ? shows : films

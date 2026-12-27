@@ -2,6 +2,15 @@ import SwiftUI
 
 struct FoyerRoot: View {
     @State private var viewer = ViewerLink()
+    @State private var leftApp = false
+    @State private var returning:Task<Void,Never>?
+    private var covered:Bool {
+        #if os(iOS)
+        viewer.blocked || phase == .background
+        #else
+        viewer.blocked
+        #endif
+    }
     @Environment(\.scenePhase) private var phase
 
     var body: some View {
@@ -11,9 +20,9 @@ struct FoyerRoot: View {
             if let room = viewer.room {
                 LibraryWindow(room:room)
                     .id(ObjectIdentifier(room))
-                    .opacity(viewer.blocked ? 0 : 1)
-                    .allowsHitTesting(!viewer.blocked)
-                    .accessibilityHidden(viewer.blocked)
+                    .opacity(covered ? 0 : 1)
+                    .allowsHitTesting(!covered)
+                    .accessibilityHidden(covered)
             }
             if viewer.busy || viewer.blocked && viewer.problem == nil {
                 ProgressView("Opening your library…").padding(20)
@@ -53,10 +62,24 @@ struct FoyerRoot: View {
         .tint(Light.blue)
         .task { await viewer.restore() }
         .onChange(of:phase) { _, value in
+            guard let room = viewer.room else { return }
             #if os(iOS)
-            if value == .background && viewer.room != nil { viewer.blocked = true }
-            if value == .active && viewer.blocked { Task { await viewer.checkViewer() } }
+            if value == .inactive { return }
             #endif
+            if value != .active {
+                returning?.cancel()
+                leftApp = true
+                #if os(iOS)
+                // A suspended player still needs clearance before reopening media.
+                if room.now != nil { viewer.blocked = true }
+                #endif
+            } else if leftApp {
+                leftApp = false
+                returning = Task {
+                    if viewer.blocked { await viewer.checkViewer() }
+                    else if room.now == nil { await viewer.refreshAfterReturn(room) }
+                }
+            }
         }
     }
 }

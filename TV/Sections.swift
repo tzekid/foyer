@@ -135,6 +135,7 @@ final class Sections: Screen {
         if let old = current {
             entering = false
             old.willMove(toParent: nil)
+            old.view.accessibilityElementsHidden = true
             old.view.removeFromSuperview()
             old.removeFromParent()
         }
@@ -146,6 +147,7 @@ final class Sections: Screen {
         child.shell = self
         addChild(child)
         host.place(child.view, 0, 0, 1920, 1080)
+        child.view.accessibilityElementsHidden = false
         child.didMove(toParent: self)
         preferred = key
         switching = false

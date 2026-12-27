@@ -6,6 +6,7 @@ final class Home: LibraryPage {
     private var shelves: [WatchLane] = []
     private var active = 0
     private var feed: Tonight?
+    private var stale = false
     private var below: [WatchShelf] = []
     private var opening: Task<Void,Never>?
     private var undo: Title?
@@ -92,6 +93,7 @@ final class Home: LibraryPage {
             do {
                 let fresh = try await library.home()
                 guard !Task.isCancelled, let self else { return }
+                stale = false
                 let later = feed != nil && active > 0
                 if !later { apply(fresh,more:[]) }
                 let more = try await library.browseAfter(fresh)
@@ -101,8 +103,16 @@ final class Home: LibraryPage {
             } catch {
                 guard !Task.isCancelled, let self else { return }
                 if (error as? Failure) == .expired { navigation?.expired(); return }
+                if error as? Failure == .refused { navigation?.restrictViewer(); return }
                 if feed == nil { status("Can’t open Watch", detail: Failure.message(error)) }
-                else if current { alert(error) }
+                else {
+                    stale = true
+                    if let key = shelves.first?.actions.subviews.first(where:{ $0.accessibilityIdentifier == "Refresh" }) as? Command {
+                        key.name.text = "Out of date · Refresh"
+                        key.accessibilityLabel = key.name.text
+                        key.frame.size.width = key.idealWidth
+                    }
+                }
             }
         }
     }
@@ -220,7 +230,8 @@ final class Home: LibraryPage {
         for (i,lane) in shelves.enumerated() { lane.preload(abs(active-i)<=1) }
         topGuide?.isEnabled = active > 0
         if active > 0 {
-            topGuide?.preferredFocusEnvironments = Array(shelves[active-1].actions.subviews.prefix(1))
+            let targets = shelves[active-1].actions.subviews.compactMap { $0 as? Command }
+            topGuide?.preferredFocusEnvironments = Array(targets.filter(\.isEnabled).prefix(1))
         }
     }
 
@@ -243,7 +254,7 @@ final class Home: LibraryPage {
         if title.start > 0 { add("Start over","Start over") { $0.activate(title,restart:true) } }
         add("Hide from Watch","Hide") { $0.hide(title) }
         if let undo, shelves.indices.contains(undoRow), shelves[undoRow] === lane { add("Undo hide","Undo hide") { $0.restore(undo) } }
-        if lane.name.isEmpty { add("Refresh","Refresh") { $0.refresh() } }
+        if lane.name.isEmpty { add(stale ? "Out of date · Refresh" : "Refresh","Refresh") { $0.refresh() } }
     }
 
     private func hide(_ item: Title) {

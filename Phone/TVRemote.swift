@@ -247,10 +247,10 @@ private struct Handset: View {
     }
 
     private func timeline(_ now: Int64) -> some View {
-        let total = target.item.duration
+        let total = target.duration
         let tick = preview.map { Int64($0) } ?? now
         return VStack(spacing:0) {
-            if target.canSeek {
+            if target.canScrub {
                 Slider(value:Binding(get:{ preview ?? Double(now) },set:{ preview = $0 }),
                        in:0...Double(max(1,total)),onEditingChanged: { editing in
                     if !editing, let preview {
@@ -263,9 +263,9 @@ private struct Handset: View {
                 .accessibilityValue(FilmTime.stamp(tick))
             }
             HStack {
-                Text(FilmTime.stamp(tick))
+                Text(target.hasTime ? FilmTime.stamp(tick) : "Position unavailable")
                 Spacer()
-                if total > 0 { Text("−" + FilmTime.stamp(max(0,total - tick))) }
+                if total > 0 && target.hasTime { Text("−" + FilmTime.stamp(max(0,total - tick))) }
             }
             .font(.subheadline.monospacedDigit()).foregroundStyle(Light.quieter)
         }
@@ -278,7 +278,7 @@ private struct Handset: View {
                 .frame(width:60,height:60)
                 .background(.white.opacity(0.103),in:.circle)
         }
-        .disabled(!target.canSeek)
+        .disabled(!target.canSkip)
         .accessibilityLabel(seconds < 0 ? "Back 10 seconds on TV" : "Forward 10 seconds on TV")
     }
 }

@@ -8,7 +8,9 @@ On Apple TV, open **Downloads**. On iPhone, use the down arrow at the top of **W
 
 ### Find a film or show
 
-Choose **FileList** in Search. It keeps the words you typed. Foyer sends those words to the service only when you use FileList. On Apple TV, move through the results to see the artwork, story and rating the service can provide. Select a title to see its versions. If it’s already in your library, you can open it there.
+Choose **FileList** in Search. It keeps the words you typed. Foyer sends those words to the service only when you use FileList. Move through the results on Apple TV, use ↑ and ↓ on Mac or tap a title on iPhone to preview it. You’ll see artwork, a synopsis and a rating when available. Choose **View versions** on iPhone, press Return on Mac or select the title on Apple TV. If it’s already in your library, you can open it there.
+
+If a search expires while you browse, choose **Refresh results** to start again with the same search.
 
 For a show with several seasons, choose a season first. Compare the picture quality, size, source count and space left. **Download** starts a request for the server. Foyer won’t move or remove other titles to make room. You can close the app while the server works. Reopen Downloads to check progress or review a cancellation. A linked file needs to finish downloading before you can play it.
 
@@ -16,9 +18,9 @@ For a show with several seasons, choose a season first. Compare the picture qual
 
 Open **Downloads** and choose **On server** to see transfers and stored titles. Use the amount available for downloads when choosing a version. The server keeps some of its free space in reserve. Select a series to see its seasons. The size of the series already includes them. Check which season or series you’ve chosen before you confirm.
 
-If the version you chose won’t fit and you can manage files, choose **Make space**. Review a title before deciding whether to remove it. Foyer checks the available space again when you return to your original version. You decide when to start the download.
+The server checks the exact file size when you request a download. If it needs more space than the estimate and you can manage files, choose **Make space**. Review a title before deciding whether to remove it. Foyer checks the available space again when you return to your original version. You decide when to start the download.
 
-For a film or show in your library, choose **Options** on Apple TV or **Manage on server** on iPhone or Mac. You can also reach the files from the finished download.
+For a film or show in your library, choose **Options** on Apple TV or **Manage on server** on iPhone or Mac. In **Downloads** on iPhone, tap a finished title to open its library page or tap **…** beside it to manage the files.
 
 - **Pin on server** keeps a title out of automatic archiving. Unpin it before moving or removing it.
 - **Archive** moves a copy to a configured destination. After verification, the server can free the space. Open **Archive** in Downloads and choose a title to restore it. A backup can exist while the title is still on the server.

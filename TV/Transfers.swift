@@ -276,15 +276,17 @@ final class Transfers: LibraryPage {
         defer { updateBridge() }
         let admin = next.queue.can_manage_storage
         showModes(admin)
+        capacity.text = next.queue.capacity
         if let storage = next.storage {
-            capacity.text = House.bytes(storage.free_bytes) + " free of " + House.bytes(storage.total_bytes)
+            note.text = House.bytes(storage.free_bytes) + " free of " + House.bytes(storage.total_bytes) + " including reserves"
             track.isHidden = false
             used.frame.size.width = 717 * min(1,max(0,storage.used_bytes / max(storage.total_bytes,1)))
         } else {
-            capacity.text = next.queue.capacity
+            note.text = nil
             track.isHidden = true
         }
-        note.text = next.warning ?? (archive.current ? "Archived titles and transfers" : next.storage != nil ? next.queue.capacity : nil)
+        if archive.current { note.text = "Archived titles and transfers" }
+        if let warning = next.warning { note.text = warning }
         let wasManaging = manage.isFocused || manage === shell?.preferred
         let held = list.keys.firstIndex { $0.isFocused || $0 === shell?.preferred }
         let newRows = next.sections.flatMap(\.rows)

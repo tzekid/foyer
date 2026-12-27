@@ -4,7 +4,7 @@ struct Timeline: View {
     let model: Screening
     let portrait: Bool
     @State private var stills: [CGImage] = []
-    @State private var dragging = false
+    @GestureState private var dragging = false
 
     private var illustrated: Bool { portrait && stills.count == 6 }
     private var moving: Bool { model.phase == .preview || model.phase == .seeking }
@@ -41,14 +41,17 @@ struct Timeline: View {
             }
             .contentShape(.rect)
             .gesture(DragGesture(minimumDistance:0,coordinateSpace:.local)
+                .updating($dragging) { _,state,_ in state = true }
                 .onChanged { value in
-                    dragging = true
                     model.preview(at:Int64(min(1,max(0,value.location.x/width))*CGFloat(model.length)))
                 }
-                .onEnded { _ in
-                    dragging = false
-                    model.commit()
-                })
+                .onEnded { _ in model.commit() })
+            // GestureState also resets on system cancellation, when onEnded
+            // never runs. A completed seek has already left the preview phase.
+            .onChange(of:dragging) { _,active in
+                if !active { model.cancelPreview() }
+            }
+            .onDisappear { model.cancelPreview() }
             .overlay(alignment:.topLeading) {
                 if model.phase == .preview {
                     let displayWidth = min(portrait ? 164 : 219,width-4)

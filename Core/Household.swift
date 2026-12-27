@@ -15,12 +15,13 @@ extension Server {
 }
 
 enum HouseIssue: LocalizedError {
-    case unavailable, denied, changed, noSpace, uncertain, overlong, inProgress, stale, notReady, notManaged
+    case unavailable, denied, changed, expiredPage, noSpace, uncertain, overlong, inProgress, stale, notReady, notManaged
     var errorDescription: String? {
         switch self {
         case .unavailable: "Couldn’t reach the download service. Your library is still available."
         case .denied: "This viewer doesn’t have access. Check the account in Settings."
         case .changed: "The selection has changed. Open the title again to see what’s available."
+        case .expiredPage: "These results have expired. Refresh to see the latest matches."
         case .noSpace: "There isn’t enough room. Choose a smaller version or free up space in Downloads."
         case .uncertain: "The server didn’t confirm the change. Check Downloads before trying again."
         case .overlong: "Use a shorter title. The limit is 150 characters."
@@ -42,6 +43,7 @@ enum House {
         String(format:"%.1f GB",max(0,value))
     }
     static func bytes(_ value:Double) -> String {
+        if value > 0 && value < 1_000_000 { return "Less than 1 MB" }
         if value > 0 && value < 100_000_000 { return String(format:"%.0f MB",value / 1e6) }
         return gb(value / 1e9)
     }
@@ -75,10 +77,19 @@ enum House {
             jobs = result
         }
         let downloadable_gb, available_gb: Double
+        let downloadable_bytes: Double?
+        var available:Double { max(0,downloadable_bytes ?? (downloadable_gb * 1e9).rounded()) }
+
+        func shortage(for required:Double) -> String? {
+            let gap = required - available
+            guard gap > 0 else { return nil }
+            let amount = gap < 1e9 ? String(format:"%.0f MB",ceil(gap/1e6)) : gb(ceil(gap/1e8)/10)
+            return "Needs " + amount + " more"
+        }
         let reserved_pending_bytes: Double?
         let can_manage_storage, can_cancel_downloads: Bool
 
-        var capacity: String { gb(downloadable_gb) + " available for downloads" }
+        var capacity: String { bytes(available) + " available for downloads" }
     }
     struct Job: Decodable, Sendable, Identifiable {
         let hash: String
@@ -198,8 +209,7 @@ enum House {
             return line(seeders == 1 ? "1 source" : "\(seeders) sources",freeleech == true ? "Freeleech" : nil)
         }
         func spaceNeeded(_ queue: Queue?) -> String? {
-            guard ready, let queue, size_gb > queue.downloadable_gb else { return nil }
-            return "Needs " + gb(size_gb - queue.downloadable_gb) + " more"
+            ready ? queue?.shortage(for:(size_gb * 1e9).rounded()) : nil
         }
         var ready: Bool { seeders > 0 && size_gb > 0 && !selection.isEmpty }
         func matches(_ other:Self) -> Bool {
@@ -414,7 +424,9 @@ enum House {
         let hash: String?
         let already_submitted: Bool?
         let review_room: Review?
-        struct Review: Decodable, Sendable {}
+        struct Review: Decodable, Sendable {
+            let need, shortfall:Double?
+        }
     }
 }
 #endif

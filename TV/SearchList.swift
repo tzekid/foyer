@@ -11,7 +11,7 @@ final class SearchList: UICollectionView, UICollectionViewDataSource, UICollecti
         case catalog(House.Film)
         case tryCatalog
         #endif
-        case retry
+        case retry(refresh:Bool)
     }
     private let identifierPrefix: String
     private var matches: [Match] = []
@@ -108,8 +108,8 @@ final class SearchList: UICollectionView, UICollectionViewDataSource, UICollecti
             cell.set("Clear filters",detail:"Keep this search",identifier:"Remove result filters")
         case .people(let count):
             cell.set("Search people",detail:count == 1 ? "One match" : "\(count) matches",identifier:"See matching people")
-        case .retry:
-            cell.set("Try again",detail:nil,identifier:"Retry search")
+        case .retry(let refresh):
+            cell.set(refresh ? "Refresh results" : "Try again",detail:nil,identifier:"Retry search")
         }
         return cell
     }

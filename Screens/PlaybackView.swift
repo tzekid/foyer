@@ -46,9 +46,11 @@ struct PlaybackView: View {
     @Environment(\.scenePhase) private var phase
     @Environment(ViewerLink.self) private var viewer
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var panelOnRight = false
     #if os(macOS)
     @FocusState private var keyboard: Bool
+    @State private var fullScreen = false
     #else
     @State private var expandedScene: UIWindowScene?
     #endif
@@ -86,13 +88,28 @@ struct PlaybackView: View {
             .focusedSceneValue(\.foyerShowing,model)
             .onAppear { keyboard = true }
             .onChange(of:model.panel == nil && model.phase == .playing) { _, visible in
-                if visible { keyboard = true }
+                if visible {
+                    keyboard = true
+                    fullScreen = model.projection?.surface.window?.styleMask.contains(.fullScreen) == true
+                }
+            }
+            .onReceive(NotificationCenter.default.publisher(for:NSWindow.didEnterFullScreenNotification)) { note in
+                if let window = note.object as? NSWindow, window === model.projection?.surface.window { fullScreen = true }
+            }
+            .onReceive(NotificationCenter.default.publisher(for:NSWindow.didExitFullScreenNotification)) { note in
+                if let window = note.object as? NSWindow, window === model.projection?.surface.window { fullScreen = false }
             }
             .focusEffectDisabled()
             .onContinuousHover { point in
                 if case .active = point { model.reveal() }
             }
-            .onExitCommand { model.escape() }
+            .background {
+                // AppKit may still have the previous detail as first responder.
+                // Keep Escape with the player for the whole presentation.
+                Button("Back") { model.escape() }
+                    .keyboardShortcut(.cancelAction)
+                    .frame(width:0,height:0).opacity(0).accessibilityHidden(true)
+            }
             .onKeyPress(keys:["f","m"]) { press in
                 guard model.adjustable,press.modifiers.isEmpty else { return .ignored }
                 if press.key == "m" { model.toggleMute() }
@@ -242,10 +259,8 @@ struct PlaybackView: View {
                         Spacer()
                         if model.warning { saveWarning }
                     }
-                    .padding(.horizontal,edge)
                     .padding(.top,compact ? 0 : 13)
                     .padding(.bottom,22)
-                    .background(LinearGradient(colors:[.black.opacity(0.7),.clear],startPoint:.top,endPoint:.bottom))
                     Spacer(minLength:0)
                     Timeline(model:model,portrait:false)
                     HStack(spacing:compact ? 2 : 12) {
@@ -264,7 +279,8 @@ struct PlaybackView: View {
                         people(compact:size.width < 1040)
                         tracks(compact:size.width < 1040)
                         #if os(macOS)
-                        circleButton("Full screen",icon:"arrow.up.left.and.arrow.down.right") {
+                        circleButton(fullScreen ? "Exit full screen" : "Full screen",
+                                     icon:fullScreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right") {
                             model.changeScreen()
                         }
                         #else
@@ -282,8 +298,14 @@ struct PlaybackView: View {
                     .padding(.bottom,compact ? 0 : 12)
                 }
                 .padding(.horizontal,edge)
+                .background(alignment:.top) {
+                    LinearGradient(colors:[.black.opacity(0.7),.clear],startPoint:.top,endPoint:.bottom)
+                        .ignoresSafeArea(.container,edges:[.top,.horizontal])
+                        .frame(height:compact ? 70 : 89).allowsHitTesting(false)
+                }
                 .background(alignment:.bottom) {
                     LinearGradient(colors:[.clear,.black.opacity(0.82)],startPoint:.top,endPoint:.bottom)
+                        .ignoresSafeArea(.container,edges:[.bottom,.horizontal])
                         .frame(height:compact ? 119 : 172).allowsHitTesting(false)
                 }
             }
@@ -307,7 +329,7 @@ struct PlaybackView: View {
             HStack(spacing:12) {
                 close
                 Spacer()
-                people(compact:false)
+                people(compact:typeSize.isAccessibilitySize)
                 Spacer()
                 tracks(compact:true)
             }.padding(.horizontal,12)
@@ -325,35 +347,52 @@ struct PlaybackView: View {
                     .padding(5)
                 }
                 #endif
-            VStack(alignment:.leading,spacing:small ? 6 : 13) {
-                Text(title).font(.marquee(small ? 26 : 33)).lineLimit(2)
-                Timeline(model:model,portrait:true)
+            if typeSize.isAccessibilitySize || (small && typeSize > .large) {
+                ScrollView { pocketControls(small:small) }
+                    .scrollBounceBehavior(.basedOnSize)
+                    .scrollClipDisabled()
+            } else {
+                pocketControls(small:small)
+                Spacer(minLength:0)
+            }
+        }.background(Color(red:0.014,green:0.047,blue:0.068))
+    }
+
+    private func pocketControls(small:Bool) -> some View {
+        VStack(alignment:.leading,spacing:small ? 6 : 13) {
+            Text(title).font(.marquee(small ? 26 : 33)).lineLimit(2)
+            Timeline(model:model,portrait:true)
+            ViewThatFits(in:.horizontal) {
                 HStack {
                     Text(timeLabel).accessibilityIdentifier("Elapsed")
                     Spacer()
                     Text(endTime)
-                }.font(.subheadline.monospacedDigit().weight(.medium))
-                HStack(spacing:30) {
-                    Spacer()
-                    seekButton(-10)
-                    playButton(big:true)
-                    seekButton(10)
-                    Spacer()
                 }
-                .padding(.top,small ? 2 : 10)
-                if model.warning { saveWarning }
-                if !small, let screen = model.projection {
-                    let voice = screen.audio.first { $0.id == model.audioID }?.name
-                    let subtitle = screen.captions.first { $0.id == model.captionID }?.name
-                    Text([voice,subtitle.map { "Subtitles · " + $0 }].compactMap { $0 }.joined(separator:"   "))
-                        .font(.footnote.weight(.medium))
-                        .foregroundStyle(Light.quieter).lineLimit(2)
+                VStack(alignment:.leading,spacing:3) {
+                    Text(timeLabel).accessibilityIdentifier("Elapsed")
+                    Text(endTime)
                 }
+            }.font(.subheadline.monospacedDigit().weight(.medium))
+            HStack(spacing:30) {
+                Spacer()
+                seekButton(-10)
+                playButton(big:true)
+                seekButton(10)
+                Spacer()
             }
-            .padding(.horizontal,18)
-            .padding(.top,small ? 4 : 16)
-            Spacer(minLength:0)
-        }.background(Color(red:0.014,green:0.047,blue:0.068))
+            .padding(.top,small ? 2 : 10)
+            if model.warning { saveWarning }
+            if !small, let screen = model.projection {
+                let voice = screen.audio.first { $0.id == model.audioID }?.name
+                let subtitle = screen.captions.first { $0.id == model.captionID }?.name
+                Text([voice,subtitle.map { "Subtitles · " + $0 }].compactMap { $0 }.joined(separator:"   "))
+                    .font(.footnote.weight(.medium))
+                    .foregroundStyle(Light.quieter).lineLimit(2)
+            }
+        }
+        .padding(.horizontal,18)
+        .padding(.top,small ? 4 : 16)
+        .padding(.bottom,12)
     }
 
     private var saveWarning: some View {

@@ -157,7 +157,7 @@ final class Profile: Screen {
                 guard !Task.isCancelled,let self else { return }
                 nextPage = nil
                 if error as? Failure == .expired { navigation?.expired() }
-                else { list?.append([.retry]) }
+                else { list?.append([.retry(refresh:false)]) }
             }
         }
     }

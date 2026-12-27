@@ -58,6 +58,7 @@ struct ArtworkView: View {
 struct CinemaPoster: View {
     let item: Title
     let gallery: Gallery
+    var compact = false
 
     var body: some View {
         let color = item.id.utf8.reduce(0) { ($0 + Int($1)) % 6 }
@@ -67,15 +68,20 @@ struct CinemaPoster: View {
         Rectangle().fill(LinearGradient(colors:[tones[color],tones[color].opacity(0.35)],startPoint:.topLeading,endPoint:.bottomTrailing))
             .aspectRatio(2/3,contentMode:.fit)
             .overlay {
-                VStack(alignment:.leading,spacing:4) {
-                    Text(item.headline).font(.marquee(21)).lineLimit(5).minimumScaleFactor(0.66)
-                    Spacer(minLength:0)
-                    if let year = item.ProductionYear {
-                        Text(String(year)).font(.caption).foregroundStyle(Light.quieter)
+                if compact {
+                    Image(systemName:item.series || item.episode ? "tv" : "film")
+                        .font(.system(size:19,weight:.medium)).foregroundStyle(Light.quieter)
+                } else {
+                    VStack(alignment:.leading,spacing:4) {
+                        Text(item.headline).font(.marquee(21)).lineLimit(5).minimumScaleFactor(0.66)
+                        Spacer(minLength:0)
+                        if let year = item.ProductionYear {
+                            Text(String(year)).font(.caption).foregroundStyle(Light.quieter)
+                        }
                     }
+                    .frame(maxWidth:.infinity,alignment:.leading).padding(10)
                 }
-                .frame(maxWidth:.infinity,alignment:.leading).padding(10)
-                ArtworkView(item.poster,in:gallery,width:408)
+                ArtworkView(item.poster,in:gallery,width:compact ? 166 : 408)
             }
             .overlay(alignment:.bottom) {
                 if item.start > 0 {
@@ -145,7 +151,7 @@ struct Lineup: View {
                 }.padding(.horizontal,18)
             }.scrollIndicators(.hidden)
             #if os(macOS)
-            .onChange(of:chosen) { _,item in if let item { reader.scrollTo(item) } }
+            .onChange(of:chosen,initial:true) { _,item in if let item { reader.scrollTo(item) } }
             #endif
             }
         }

@@ -22,7 +22,13 @@ final class HouseholdFlow: Identifiable {
     var receipt:String?
     var refresh = 0
     var sending = false
-    var area = Area.queue
+    var area = Area.queue {
+        didSet {
+            // Moving between lists dismisses the previous list’s status.
+            // A successful submission can also move us to its destination.
+            if area != oldValue && !sending { failed = nil; receipt = nil }
+        }
+    }
 
     var failed:String?
     var onReply: ((String,String?,Bool) -> Void)?
@@ -30,6 +36,7 @@ final class HouseholdFlow: Identifiable {
     init(_ service:House.Service) { self.service = service }
 
     func open(_ search:String?) {
+        if !sending { failed = nil; receipt = nil }
         area = .queue
         path.removeAll()
         if let search { push(.catalog(search)) }
@@ -45,6 +52,8 @@ final class HouseholdFlow: Identifiable {
     func send(to destination:Area, action:@escaping @MainActor () async throws -> String,
               onFailure:@escaping @MainActor (String) -> Void) {
         guard !sending, let origin = path.last else { return }
+        failed = nil
+        receipt = nil
         sending = true
         // Capture the exact initiating route before the sheet can be dismissed.
         let source = path.compactMap { step -> String? in
@@ -273,7 +282,7 @@ private struct ServerQueue:View {
                 try? await Task.sleep(for:.seconds(5))
             }
         }
-        .onChange(of:flow.area) { _,_ in list = nil; flow.receipt = nil }
+        .onChange(of:flow.area) { _,_ in list = nil }
     }
 
     @ViewBuilder private func entry(_ row:House.Downloads.Row,in list:House.Downloads) -> some View {
@@ -282,12 +291,37 @@ private struct ServerQueue:View {
                 storageRow(transfer.name,House.line(transfer.destination, transfer.subtitle))
             }.buttonStyle(.plain)
         } else if let id = row.libraryID {
-            VStack(alignment:.leading,spacing:12) {
-                Text(row.name).font(.headline)
-                Text(House.line(row.group?.detail,row.status)).foregroundStyle(Light.quieter)
-                ViewThatFits(in:.horizontal) {
-                    HStack { actions(id,list.queue) }
-                    VStack(alignment:.leading) { actions(id,list.queue) }
+            HStack(spacing:10) {
+                LibraryShortcut(room:room,id:id) {
+                    HStack(spacing:12) {
+                        Image(systemName:row.group?.item.kind == "series" ? "tv" : "film")
+                            .font(.title2).foregroundStyle(Light.blue)
+                            .accessibilityHidden(true)
+                        VStack(alignment:.leading,spacing:6) {
+                            Text(row.name).font(.headline)
+                            Text(House.line(row.group?.detail,row.status))
+                                .font(.subheadline).foregroundStyle(Light.quieter)
+                        }
+                        Spacer(minLength:0)
+                    }
+                    .multilineTextAlignment(.leading)
+                    .frame(minHeight:48).contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("Open in library")
+                .help("Open in library")
+                if list.queue.can_manage_storage {
+                    Button { flow.push(.manage(.library(id))) } label:{
+                        #if os(macOS)
+                        Label("Manage on server",systemImage:"internaldrive")
+                        #else
+                        Image(systemName:"ellipsis.circle")
+                            .font(.title2).frame(width:44,height:44).contentShape(.rect)
+                        #endif
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Manage on server")
+                    .accessibilityValue(row.name)
                 }
             }.panelRow()
         } else if let group = row.group {
@@ -307,13 +341,6 @@ private struct ServerQueue:View {
         }
     }
 
-    @ViewBuilder private func actions(_ id:String,_ queue:House.Queue) -> some View {
-        LibraryShortcut(room:room,id:id)
-        if queue.can_manage_storage {
-            Button("Manage on server") { flow.push(.manage(.library(id))) }.buttonStyle(CinemaButton())
-        }
-    }
-
     private func storageRow(_ title:String,_ detail:String) -> some View {
         HStack {
             VStack(alignment:.leading,spacing:7) {
@@ -328,14 +355,16 @@ private struct ServerQueue:View {
     private struct Snapshot:Hashable { let area:HouseholdFlow.Area; let change:Int }
 }
 
-private struct LibraryShortcut:View {
+private struct LibraryShortcut<Label:View>:View {
     let room:ScreeningRoom
     let id:String
+    @ViewBuilder let label:() -> Label
     @State private var opening = false
     @State private var errorText:String?
     var body:some View {
-        Button("Open in library") { opening = true }
-            .buttonStyle(CinemaButton(primary:true))
+        Button { errorText = nil; opening = true } label:{
+            if opening { ProgressView("Opening…") } else { label() }
+        }
             .disabled(opening)
             .task(id:opening) {
                 guard opening else { return }
@@ -364,6 +393,7 @@ private struct FileDirectory:View {
     let room:ScreeningRoom
     let flow:HouseholdFlow
     @State var query:String
+    @State private var results = CatalogState()
     @State private var filter = House.CatalogFilter.all
     @FocusState private var focused:Bool
 
@@ -374,6 +404,14 @@ private struct FileDirectory:View {
                     Image(systemName:"magnifyingglass").foregroundStyle(Light.quieter)
                     TextField("Film, show or IMDb ID",text:$query)
                         .accessibilityLabel("FileList title").focused($focused)
+                        #if os(macOS)
+                        .onChange(of:room.editSearch) { _,_ in focused = true }
+                        .onKeyPress(.downArrow) {
+                            focused = false
+                            room.chooseResult += 1
+                            return .handled
+                        }
+                        #endif
                         .textFieldStyle(.plain)
                         .autocorrectionDisabled().onSubmit { focused = false }
                         #if os(iOS)
@@ -391,7 +429,8 @@ private struct FileDirectory:View {
             Picker("Filter",selection:$filter) {
                 ForEach(House.CatalogFilter.allCases,id:\.self) { value in Text(value.rawValue).tag(value) }
             }.pickerStyle(.menu).padding(.horizontal,15)
-            CatalogSearch(room:room,phrase:query.trimmingCharacters(in:.whitespacesAndNewlines),previewWidth:350,filter:filter) { id in
+            CatalogSearch(room:room,phrase:query.trimmingCharacters(in:.whitespacesAndNewlines),previewWidth:350,
+                          filter:filter,results:results,endEditing:{ focused = false }) { id in
                 focused = false
                 flow.push(.film(id))
             }
@@ -415,7 +454,10 @@ private struct RequestedTitle:View {
                 VStack(alignment:.leading,spacing:16) {
                     if let film {
                         CatalogHeader(gallery:room.gallery,film:film)
-                        if let id = film.available?.id, id.isServiceID { LibraryShortcut(room:room,id:id) }
+                        if let id = film.available?.id, id.isServiceID {
+                            LibraryShortcut(room:room,id:id) { Text("Open in library") }
+                                .buttonStyle(CinemaButton(primary:true))
+                        }
                         if film.seasons.count > 1 {
                             Picker("Season",selection:$season) {
                                 ForEach(film.seasons,id:\.self) { key in
@@ -486,7 +528,7 @@ private struct OrderReview:View {
                 .buttonStyle(CinemaButton(primary:true)).disabled(flow.sending || submitted)
             if flow.sending { ProgressView("Adding to Downloads…") }
         } else {
-            Text(selection.copy.spaceNeeded(selection.queue) ?? HouseIssue.noSpace.localizedDescription)
+            Text(selection.spaceNeeded ?? HouseIssue.noSpace.localizedDescription)
                 .font(.headline)
             if selection.queue.can_manage_storage {
                 if let files {
@@ -563,7 +605,10 @@ private struct OrderReview:View {
                 submitted = false
                 throw HouseIssue.noSpace
             }
-        } onFailure: { problem = $0 }
+        } onFailure: { message in
+            if !submitted { flow.failed = nil; check() }
+            else { problem = message }
+        }
     }
 }
 
@@ -611,7 +656,7 @@ private struct ServerItem:View {
                     if let found {
                         let file = found.item
                         Text(file.name).font(.marquee(31)).accessibilityAddTraits(.isHeader)
-                        Text(House.line(file.scope,file.status)).foregroundStyle(Light.blue)
+                        Text(House.line(found.detail,file.status)).foregroundStyle(Light.blue)
                         Text(file.availability)
                         if file.wholeTitle, let pinned = file.pinned {
                             Button(pinned ? "Unpin" : "Pin on server") { flow.push(.review(.pin(file,!pinned))) }
@@ -676,7 +721,7 @@ private struct ServerConfirmation:View {
                 VStack(alignment:.leading,spacing:14) {
                     if let problem {
                         Text(problem)
-                        Button("Back to list") { flow.path.removeAll() }.buttonStyle(CinemaButton(primary:true))
+                        Button("Back") { back() }.buttonStyle(CinemaButton(primary:true))
                     } else if let details {
                         Text(details.title).font(.marquee(31)).accessibilityAddTraits(.isHeader)
                         Text(details.detail).foregroundStyle(Light.blue)

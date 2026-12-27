@@ -208,6 +208,7 @@ extension Transport {
                 catch { throw HouseIssue.unavailable }
                 throw HouseIssue.denied
             case 401,403: throw HouseIssue.denied
+            case 410 where endpoint == .catalog && query["cursor"] != nil: throw HouseIssue.expiredPage
             case 410 where endpoint == .source: throw Failure.missing
             case 404 where endpoint == .source:
                 // The service uses the same HTTP status for ordinary links

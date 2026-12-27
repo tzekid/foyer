@@ -426,10 +426,12 @@ final class Find: LibraryPage, UITextFieldDelegate, UIScrollViewDelegate {
                 more = false
                 #if FOYER_HOUSEHOLD
                 heading.text = HouseIssue.message(error)
+                let expired = error as? HouseIssue == .expiredPage
                 #else
                 heading.text = Failure.message(error)
+                let expired = false
                 #endif
-                list.append([.retry])
+                list.append([.retry(refresh:expired)])
                 routeFocus(preferred)
             }
         }
@@ -490,20 +492,30 @@ final class Find: LibraryPage, UITextFieldDelegate, UIScrollViewDelegate {
             focus(refine)
             focusResult = true
             searchChanged()
-        case .retry:
-            heading.text = "Searching…"
-            load()
+        case .retry(let refresh):
+            if refresh {
+                focus(field)
+                focusResult = true
+                searchChanged()
+            } else {
+                heading.text = "Searching…"
+                load()
+            }
         }
     }
 
     #if FOYER_HOUSEHOLD
+    private func availability(_ film:House.Film) -> String? {
+        film.releases.isEmpty && film.available == nil ? "No versions available. Select to check again." : nil
+    }
+
     private func previewFilm(_ film:House.Film) {
         guard selected != film.id else { return }
         preview?.cancel()
         selected = film.id
         card.isHidden = false
         if let details = cache[film.id] {
-            card.display(details,in:gallery)
+            card.display(details,in:gallery,note:availability(details))
             return
         }
         card.display(film,in:gallery,note:"Loading details…")
@@ -514,7 +526,7 @@ final class Find: LibraryPage, UITextFieldDelegate, UIScrollViewDelegate {
                 guard !Task.isCancelled, let self, catalog, selected == details.id else { return }
                 if cache.count >= 32 { cache.removeAll(keepingCapacity:true) }
                 cache[details.id] = details
-                card.display(details,in:gallery)
+                card.display(details,in:gallery,note:availability(details))
             } catch {
                 guard !Task.isCancelled, let self, selected == film.id else { return }
                 if error as? Failure == .expired && current { navigation?.expired(); return }

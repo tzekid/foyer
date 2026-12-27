@@ -29,6 +29,50 @@ struct SummaryCard: View {
     }
 }
 
+struct FavoriteButton:View {
+    let room:ScreeningRoom
+    let item:Title
+    @Binding var updating:Bool
+    private var favorite:Bool { item.UserData?.IsFavorite == true }
+
+    var body:some View {
+        let label = favorite ? "Remove from favorites" : "Add to favorites"
+        Button {
+            guard !updating else { return }
+            updating = true
+            Task {
+                defer { updating = false }
+                do {
+                    let updated = try await room.library.favorite(item,value:!favorite)
+                    room.changed(item,updated:updated)
+                } catch { room.report(error) }
+            }
+        } label:{
+            Image(systemName:favorite ? "heart.fill" : "heart").font(.headline)
+                .foregroundStyle(favorite ? .pink : Light.paper)
+                .frame(width:44,height:44).background(.white.opacity(0.085),in:.circle)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+        .help(label)
+        .disabled(updating)
+    }
+}
+
+struct RatingLinks:View {
+    let item:Title
+    var body:some View {
+        if let url = item.imdb {
+            Link(destination:url) { HStack { Text("Open on IMDb"); Image(systemName:"arrow.up.right") } }
+                .buttonStyle(.plain).foregroundStyle(Light.blue)
+        }
+        if let rating = item.CommunityRating, rating.isFinite, rating > 0 {
+            Label(String(format:"%.1f / 10",rating) + "   Community rating",systemImage:"star.fill")
+                .font(.subheadline).foregroundStyle(Light.quieter)
+        }
+    }
+}
+
 private struct TitleStory: View {
     let room: ScreeningRoom
     let preview: Title
@@ -48,7 +92,6 @@ private struct TitleStory: View {
     private var item:Title { response ?? preview }
     private var desktop: Bool { full && width >= 820 }
     private var wide: Bool { full && item.landscape != nil }
-    private var favorite:Bool { item.UserData?.IsFavorite == true }
     private var played:Bool { item.UserData?.seen == true }
     private var padding:CGFloat { desktop ? 32 : full ? 18 : 0 }
     private var subject:String { item.episode ? "episode" : item.series ? "show" : "film" }
@@ -56,13 +99,17 @@ private struct TitleStory: View {
     var body: some View {
         VStack(alignment:.leading,spacing:0) {
             if wide {
-                Color.clear
-                    .frame(height:desktop ? min(406,width*0.302) : min(337,width*0.70))
-                    .overlay { ArtworkView(item.landscape,in:room.gallery,width:desktop ? 1840 : 930,fallback:item.poster) }
-                    .overlay { LinearGradient(colors:[.clear,.black.opacity(0.055),Light.dark],startPoint:.center,endPoint:.bottom) }
-                    .overlay(alignment:.bottomLeading) {
-                        heading.padding(.horizontal,padding).shadow(color:.black.opacity(0.62),radius:3,y:1)
+                heading
+                    .padding(.horizontal,padding)
+                    .padding(.top,69)
+                    .frame(maxWidth:.infinity,alignment:.leading)
+                    .background {
+                        LinearGradient(stops:[.init(color:.clear,location:0),
+                            .init(color:.black.opacity(0.65),location:0.36),
+                            .init(color:Light.dark,location:1)],startPoint:.top,endPoint:.bottom)
                     }
+                    .frame(minHeight:desktop ? min(406,width*0.302) : min(337,width*0.70),alignment:.bottomLeading)
+                    .background { ArtworkView(item.landscape,in:room.gallery,width:desktop ? 1840 : 930,fallback:item.poster) }
             }
             Group {
                 if desktop {
@@ -146,14 +193,7 @@ private struct TitleStory: View {
                     .textSelection(.enabled)
             }
             if let director = item.director { Text("Directed by " + director).font(.subheadline.weight(.medium)) }
-            if let url = item.imdb {
-                Link(destination:url) { HStack { Text("Open on IMDb"); Image(systemName:"arrow.up.right") } }
-                    .buttonStyle(.plain).foregroundStyle(Light.blue)
-            }
-            if let rating = item.CommunityRating, rating.isFinite, rating > 0 {
-                Label(String(format:"%.1f / 10",rating) + "   Community rating",systemImage:"star.fill")
-                    .font(.subheadline).foregroundStyle(Light.quieter)
-            }
+            RatingLinks(item:item)
             if !desktop { peopleAndMedia }
             if loading { ProgressView().controlSize(.small) }
         }.frame(maxWidth:.infinity,alignment:.leading)
@@ -175,6 +215,9 @@ private struct TitleStory: View {
                     Label(item.start > 0 ? "Resume" : played ? "Play again" : "Play",systemImage:"play.fill")
                         .frame(maxWidth:.infinity)
                 }.buttonStyle(CinemaButton(primary:true))
+                #if os(macOS)
+                .keyboardShortcut(full && room.now == nil && !loading && problem == nil ? .defaultAction : nil)
+                #endif
             }
             if item.series {
                 Button("Choose an episode") { room.present(item) }.buttonStyle(CinemaButton(primary:true))
@@ -195,17 +238,10 @@ private struct TitleStory: View {
                 if item.start > 0 && item.play {
                     Button("Start over") { room.start(item,from:0) }.buttonStyle(CinemaButton(compact:true))
                 }
-                Button { update(favorite:true) } label:{
-                    Image(systemName:favorite ? "heart.fill" : "heart").font(.headline)
-                        .foregroundStyle(favorite ? .pink : Light.paper)
-                        .frame(width:44,height:44).background(.white.opacity(0.085),in:.circle)
-                }.buttonStyle(.plain)
-                    .accessibilityLabel(favorite ? "Remove from favorites" : "Add to favorites")
-                    .help(favorite ? "Remove from favorites" : "Add to favorites")
-                    .disabled(updating)
+                FavoriteButton(room:room,item:item,updating:$updating)
                 if item.play || item.series || item.offline {
                     Menu {
-                        Button(played ? "Mark as unwatched" : "Mark as watched") { update(favorite:false) }
+                        Button(played ? "Mark as unwatched" : "Mark as watched") { togglePlayed() }
                         #if FOYER_HOUSEHOLD
                         if managedID == item.id {
                             Divider()
@@ -254,21 +290,16 @@ private struct TitleStory: View {
         }
     }
 
-    private func update(favorite:Bool) {
+    private func togglePlayed() {
         guard !updating else { return }
         updating = true
         let target = item
         Task {
             defer { updating = false }
             do {
-                let changed: Title
-                if favorite {
-                    changed = try await room.library.favorite(target,value:!self.favorite)
-                } else {
-                    changed = try await room.library.markSeen(target,value:!played)
-                    LocalPlace.latest(room.library.account).filter { $0.edition.item == target.id }
-                        .forEach { $0.clear(for:room.library.account) }
-                }
+                let changed = try await room.library.markSeen(target,value:!played)
+                LocalPlace.latest(room.library.account).filter { $0.edition.item == target.id }
+                    .forEach { $0.clear(for:room.library.account) }
                 room.changed(target,updated:changed)
             } catch { room.report(error) }
         }

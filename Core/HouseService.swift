@@ -72,7 +72,9 @@ extension House {
         let title: Film
         let copy: Copy
         let queue: Queue
-        var fits: Bool { copy.ready && copy.size_gb <= queue.downloadable_gb }
+        let required:Double
+        var fits:Bool { copy.ready && required <= queue.available }
+        var spaceNeeded:String? { queue.shortage(for:required) }
     }
 
     private struct Order: Encodable {
@@ -91,6 +93,9 @@ extension House {
     actor Service {
         private let connection: Transport
         private(set) var changing = false
+        // Allocation can exceed the rounded catalogue size. Keep it with this
+        // exact version and viewer until accepted, never with the whole title.
+        private var allocations:[String:(film:String, copy:Copy, bytes:Double)] = [:]
 
         init(_ connection: Transport) { self.connection = connection }
 
@@ -136,7 +141,12 @@ extension House {
             let live = try await details(title.id)
             guard live.title == title.title, live.year == title.year, live.media_type == title.media_type,
                   live.releases.contains(where:{ $0.matches(copy) }) else { throw HouseIssue.changed }
-            return try await Selection(title:live,copy:copy,queue:queue)
+            let current = try await queue
+            let prior = allocations[copy.id]
+            let required = prior.flatMap {
+                $0.film == live.id && $0.copy.matches(copy) ? $0.bytes : nil
+            } ?? (copy.size_gb * 1e9).rounded()
+            return Selection(title:live,copy:copy,queue:current,required:required)
         }
 
         func add(_ choice: Selection) async throws -> String {
@@ -147,9 +157,17 @@ extension House {
             guard check.fits else { throw HouseIssue.noSpace }
             try Task.checkCancellation()
             let request = Order(movie:check.title.id,selection:check.copy.id,season:check.copy.season_group)
-            let result: Receipt = try await connection.household(.download,data:JSONEncoder().encode(request))
-            if result.review_room != nil { throw HouseIssue.noSpace }
+            let result: Receipt = try await connection.household(.download,["view":"tv"],data:JSONEncoder().encode(request))
+            if let review = result.review_room {
+                let need:Double
+                if let size = review.need, size > 0 { need = size }
+                else if let missing = review.shortfall, missing > 0 { need = check.queue.available + missing }
+                else { throw HouseIssue.changed }
+                allocations[check.copy.id] = (check.title.id,check.copy,need)
+                throw HouseIssue.noSpace
+            }
             guard result.hash?.isEmpty == false else { throw HouseIssue.uncertain }
+            allocations[check.copy.id] = nil
             return result.already_submitted == true ? "Already in Downloads" : "Added to Downloads"
         }
 

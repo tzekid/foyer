@@ -17,9 +17,30 @@ final class Episodes: Screen, UICollectionViewDataSource, UICollectionViewDelega
         ]))
     }
 
+    #endif
+
+    private var updatingFavorite = false
+
+    private func seriesAction() -> Command {
+        #if FOYER_HOUSEHOLD
+        if library.account.server.hasHousehold {
+            return Command("Options","Title options",.pill,size:28) { [weak self] in self?.options() }
+        }
+        #endif
+        let favorite = series.UserData?.IsFavorite == true
+        let button = Command(favorite ? "Unfavorite" : "Favorite","Title options",.pill,size:28) { [weak self] in
+            self?.favoriteSeries()
+        }
+        button.accessibilityLabel = favorite ? "Remove from favorites" : "Add to favorites"
+        return button
+    }
+
     private func favoriteSeries() {
+        guard !updatingFavorite else { return }
+        updatingFavorite = true
         let title = series
         Task { [weak self,library] in
+            defer { self?.updatingFavorite = false }
             do {
                 let fresh = try await library.favorite(title,value:title.UserData?.IsFavorite != true)
                 guard let self, series.id == fresh.id else { return }
@@ -30,7 +51,6 @@ final class Episodes: Screen, UICollectionViewDataSource, UICollectionViewDelega
             } catch { self?.alert(error) }
         }
     }
-    #endif
     let gallery: Gallery
     private var series: Title
     private var guide: EpisodeGuide?
@@ -190,13 +210,11 @@ final class Episodes: Screen, UICollectionViewDataSource, UICollectionViewDelega
         let many = (guide?.seasons.count ?? 0) > 1
         let controlsY: CGFloat = many ? 701 : 815
         var wide:CGFloat = 565
-        #if FOYER_HOUSEHOLD
-        if library.account.server.hasHousehold && series.series {
-            let key = Command("Options","Title options",.pill,size:28) { [weak self] in self?.options() }
+        if series.series {
+            let key = seriesAction()
             wide -= key.idealWidth + 18
             side.place(key,wide+18,controlsY-85,key.idealWidth,68)
         }
-        #endif
         let infoY = controlsY - (people.isEmpty && wide == 565 ? 12 : 89)
         if !series.descriptionLine.isEmpty {
             let height = max(0,infoY-y-12)

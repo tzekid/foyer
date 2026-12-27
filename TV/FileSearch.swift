@@ -289,7 +289,7 @@ final class OrderPage: Screen {
             do {
                 let choice = try await service.review(film,copy)
                 guard let self, !Task.isCancelled else { return }
-                note.text = House.line(choice.copy.spaceNeeded(choice.queue),choice.queue.capacity)
+                note.text = House.line(choice.spaceNeeded,choice.queue.capacity)
                 if choice.fits {
                     add.isHidden = false
                     add.activate = { [weak self] in self?.submit(choice) }
@@ -297,6 +297,7 @@ final class OrderPage: Screen {
                 } else {
                     if choice.queue.can_manage_storage {
                         space.isHidden = false
+                        if viewIfLoaded?.window != nil { focus(space) } else { preferred = space }
                         space.activate = { [weak self] in
                             guard let self else { return }
                             show(SpaceOptions(choice,service:service,gallery:gallery))
@@ -346,8 +347,7 @@ final class OrderPage: Screen {
             } catch HouseIssue.noSpace {
                 guard let self, !Task.isCancelled else { return }
                 sent = false
-                note.text = HouseIssue.noSpace.localizedDescription
-                showCheck()
+                if viewIfLoaded?.window != nil { review() }
             } catch {
                 if !Task.isCancelled { self?.note.text = HouseIssue.message(error) }
             }
@@ -406,15 +406,21 @@ private final class SpaceOptions:Screen {
         heading?.isHidden = true
         detail.isHidden = false
         note.text = "Checking stored titles…"
+    }
+
+    override func viewDidAppear(_ animated:Bool) {
+        super.viewDidAppear(animated)
         job = Task { [weak self,service,choice] in
             do {
                 let (latest,groups) = try await service.spaceOptions(for:choice.title,copy:choice.copy)
                 guard let self, !Task.isCancelled else { return }
                 if latest.fits {
-                    note.text = "This version fits now.\n" + latest.queue.capacity
+                    // Reopen the exact order. Its own check still precedes a
+                    // separate press of Download. Never auto-submit a change.
+                    if navigation?.topViewController === self { back() }
                     return
                 }
-                let space = House.line(latest.copy.spaceNeeded(latest.queue),latest.queue.capacity)
+                let space = House.line(latest.spaceNeeded,latest.queue.capacity)
                 if groups.isEmpty {
                     note.text = space + "\n\nChoose a smaller version or check Downloads."
                 } else {

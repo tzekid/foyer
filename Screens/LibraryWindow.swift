@@ -126,6 +126,13 @@ private struct WindowTop: View {
                     .frame(width:32,height:31).background(.white.opacity(0.1),in:.rect(cornerRadius:8))
             }.buttonStyle(.plain)
                 .help("Back").accessibilityLabel("Back").keyboardShortcut("[",modifiers:.command)
+                .background {
+                    if canReturn && room.now == nil {
+                        Button("Back") { typing = false; room.back() }
+                            .keyboardShortcut(.cancelAction)
+                            .opacity(0).accessibilityHidden(true)
+                    }
+                }
                 .disabled(!canReturn).opacity(canReturn ? 1 : 0).accessibilityHidden(!canReturn)
             ForEach(Array(RoomSection.allCases.dropLast().enumerated()),id:\.offset) { i,tab in
                 Button {
@@ -144,16 +151,25 @@ private struct WindowTop: View {
             Spacer(minLength:12)
             HStack(spacing:7) {
                 Image(systemName:"magnifyingglass").foregroundStyle(Light.quieter)
-                TextField("Search",text:$room.search)
+                TextField(room.section == .search ? room.lookup.prompt : "Search",text:$room.search)
                     .textFieldStyle(.plain)
                     .focused($typing)
                     // AppKit can assign focus here when a grid becomes inactive.
                     // Navigate only on a deliberate click, edit, submit or shortcut.
                     .simultaneousGesture(TapGesture().onEnded { room.toSearch() })
                     .onChange(of:room.search) { _, _ in
-                        if typing { room.toSearch() }
+                        if typing {
+                            // Typing into a different tab's search field starts locally.
+                            if room.section != .search { room.lookup.source = .local }
+                            room.toSearch()
+                        }
                     }
-                    .onChange(of:room.editSearch) { _,_ in typing = true }
+                    .onChange(of:room.editSearch) { _,_ in
+                        #if FOYER_HOUSEHOLD
+                        guard room.transfers == nil else { return }
+                        #endif
+                        typing = true
+                    }
                     .onKeyPress(.downArrow) {
                         guard typing else { return .ignored }
                         room.toSearch()
@@ -174,7 +190,7 @@ private struct WindowTop: View {
                 }
             }
             .padding(.horizontal,11)
-            .frame(width:249,height:32)
+            .frame(width:231,height:32)
             .background(.white.opacity(0.09),in:.rect(cornerRadius:8))
             .overlay { RoundedRectangle(cornerRadius:8).strokeBorder(typing ? Light.blue : .clear,lineWidth:2) }
             .background {
@@ -210,8 +226,8 @@ struct RoomDestination: View {
             if let credit = target.person {
                 PersonPage(room:room,person:credit)
             } else if let title = target.preview {
-                if title.series {
-                    EpisodeBrowser(room:room,show:title)
+                if let choice = target.episodes {
+                    EpisodeBrowser(room:room,show:title,choice:choice)
                 } else if title.Type == "Person" {
                     PersonPage(room:room,person:Credit(person:title))
                 } else {

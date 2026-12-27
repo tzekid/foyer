@@ -109,7 +109,8 @@ final class ManageFiles:Screen {
         list.reset()
         let name = titleInfo?.headline ?? file?.name ?? "Server files"
         let heading = summary.fitted(name,0,0,833,85,lines:3,weight:.bold,title:true)
-        let meta = House.line(titleInfo?.line,file.map { House.line($0.scope,$0.status) })
+        let scope = seasonID == nil ? root?.detail : file?.scope
+        let meta = House.line(titleInfo?.line,file.map { House.line(scope,$0.status) })
         let line = summary.fitted(meta,0,heading.frame.maxY+16,828,31,lines:2,weight:.medium,color:Ink.cool)
         let message = problem ?? file?.availability ?? titleInfo?.descriptionLine ?? ""
         let note = summary.fitted(message,0,line.frame.maxY+24,798,33,lines:6)
@@ -186,8 +187,10 @@ extension CinemaStack {
         label.text = title + "\n" + text
         label.accessibilityIdentifier = "Server result text"
         let size = label.sizeThatFits(CGSize(width:720,height:200))
-        // Keep the footer, primary buttons and the bottom row in reach.
-        card.frame = CGRect(x:view.bounds.width-size.width-156,y:128,
+        // In the file manager, the first available season has focus on
+        // the right. Keep the receipt on the opposite side.
+        let left = topViewController is ManageFiles
+        card.frame = CGRect(x:left ? 80 : view.bounds.width-size.width-156,y:128,
                             width:size.width+80,height:size.height+44)
         card.isUserInteractionEnabled = false
         label.frame = card.bounds.insetBy(dx:40,dy:22)

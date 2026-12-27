@@ -15,6 +15,17 @@ struct TVSession: Identifiable, Sendable {
     let canSeek: Bool
     let checked: Date
 
+    // A linked title can have a clock before the library knows its length.
+    // Never use another edition's length to bound a jump.
+    var duration:Int64 {
+        let exact = sourceID.flatMap { id in item.MediaSources?.first { $0.Id == id }?.RunTimeTicks }
+        let length = exact.flatMap { $0 > 0 ? $0 : nil } ?? item.duration
+        return length < Int64.max / 2 ? length : 0
+    }
+
+    var canSkip:Bool { canSeek && hasTime && (duration == 0 || duration > FilmTime.unit) }
+    var canScrub:Bool { canSkip && duration > FilmTime.unit }
+
     private struct Row: Decodable, Sendable {
         let Id: String?
         let UserId: String?
@@ -100,9 +111,9 @@ struct TVSession: Identifiable, Sendable {
                   let title = row.NowPlayingItem, title.play, title.id.isServiceID,
                   let state = row.PlayState, let paused = state.IsPaused else { return nil }
             return Self(id:id,device:device,name:row.DeviceName ?? "Apple TV",item:title,
-                        sourceID:state.MediaSourceId,hasTime:(state.PositionTicks ?? -1) >= 0,
+                        sourceID:state.MediaSourceId,hasTime:(0..<(Int64.max/2)).contains(state.PositionTicks ?? -1),
                         position:max(0,state.PositionTicks ?? 0),paused:paused,
-                        canSeek:state.CanSeek == true && title.duration > FilmTime.unit && title.duration < Int64.max/2,
+                        canSeek:state.CanSeek == true,
                         checked:ServerClock.date(row.LastPlaybackCheckIn) ?? .now)
         }.sorted { ($0.name,$0.id) < ($1.name,$1.id) }
     }
@@ -113,7 +124,7 @@ struct TVSession: Identifiable, Sendable {
         let elapsed = date.timeIntervalSince(checked)
         let advance = paused ? 0 : min(13,max(0,elapsed))
         let now = min(position,Int64.max/2) + Int64(advance * Double(FilmTime.unit))
-        return item.duration > 0 ? min(now,item.duration) : now
+        return duration > 0 ? min(now,duration) : now
     }
 
     enum Action: Sendable {
@@ -150,13 +161,15 @@ struct TVSession: Identifiable, Sendable {
             command = "Unpause"
         case .stop: command = "Stop"
         case .seek, .skip:
-            guard current.canSeek else { throw Problem.cannotSeek }
+            guard current.canSkip else { throw Problem.cannotSeek }
             let ticks: Int64
-            if case .seek(let value) = action { ticks = value }
-            else if case .skip(let by) = action {
+            if case .seek(let value) = action {
+                guard current.canScrub else { throw Problem.cannotSeek }
+                ticks = value
+            } else if case .skip(let by) = action {
                 ticks = current.estimated(at:.now) + Int64(min(60,max(-60,by))) * FilmTime.unit
             } else { throw Problem.cannotSeek }
-            let target = max(0,min(ticks,current.item.duration - FilmTime.unit))
+            let target = max(0,current.duration > 0 ? min(ticks,current.duration - FilmTime.unit) : ticks)
             destination = target
             command = "Seek"
             query["seekPositionTicks"] = String(target)
@@ -176,7 +189,7 @@ struct TVSession: Identifiable, Sendable {
             case .stop: continue
             case .pause where update.paused, .resume where !update.paused: return update
             case .seek, .skip:
-                if let destination, abs(update.position - destination) < 5 * FilmTime.unit { return update }
+                if let destination, update.hasTime, abs(update.position - destination) < 5 * FilmTime.unit { return update }
             default: continue
             }
         }

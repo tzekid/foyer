@@ -10,7 +10,6 @@ struct WatchView: View {
     #endif
     @State private var feed: Tonight?
     @State private var recommendations: [WatchShelf] = []
-    @State private var selected: String?
     @State private var hidden: Set<String> = []
     @State private var undo: Title?
     @State private var problem: String?
@@ -18,8 +17,6 @@ struct WatchView: View {
 
     #if os(macOS)
     @FocusState private var keys: Bool
-    @State private var rowName = ""
-    @State private var poster: String?
 
     private var reading: Bool {
         room.section == .watch && room.path[.watch]?.isEmpty != false && room.now == nil
@@ -27,10 +24,10 @@ struct WatchView: View {
 
     private func move(_ press:KeyPress, rows:[WatchShelf]) -> KeyPress.Result {
         guard reading, !rows.isEmpty else { return .ignored }
-        let row = rows.firstIndex { $0.name == rowName } ?? 0
+        let row = rows.firstIndex { $0.name == room.watchRow } ?? 0
         let available = rows[row].items
         guard !available.isEmpty else { return .ignored }
-        let currentID = rows[row].name.isEmpty ? selected : poster
+        let currentID = rows[row].name.isEmpty ? room.watchChoice : room.watchPoster
         let column = available.firstIndex { $0.showID == currentID } ?? 0
         if press.key == .return {
             room.present(available[column])
@@ -42,11 +39,11 @@ struct WatchView: View {
         guard rows.indices.contains(targetRow), !rows[targetRow].items.isEmpty else { return .ignored }
         let next = rows[targetRow]
         let index = vertical != 0 && next.name.isEmpty
-            ? next.items.firstIndex { $0.showID == selected } ?? 0
+            ? next.items.firstIndex { $0.showID == room.watchChoice } ?? 0
             : min(next.items.count-1,max(0,column+horizontal))
-        rowName = next.name
-        if next.name.isEmpty { selected = next.items[index].showID }
-        else { poster = next.items[index].showID }
+        room.watchRow = next.name
+        if next.name.isEmpty { room.watchChoice = next.items[index].showID }
+        else { room.watchPoster = next.items[index].showID }
         return .handled
     }
 
@@ -55,8 +52,8 @@ struct WatchView: View {
         let title = step < 0 ? "Previous title" : "Next title"
         return Button {
             guard items.indices.contains(target) else { return }
-            rowName = ""
-            selected = items[target].showID
+            room.watchRow = ""
+            room.watchChoice = items[target].showID
             keys = true
         } label:{
             Image(systemName:step < 0 ? "chevron.left" : "chevron.right").font(.title3.bold())
@@ -81,8 +78,8 @@ struct WatchView: View {
                             Button {
                                 if on { room.present(title) }
                                 else {
-                                    rowName = ""
-                                    selected = title.showID
+                                    room.watchRow = ""
+                                    room.watchChoice = title.showID
                                     keys = true
                                 }
                             } label:{
@@ -91,7 +88,7 @@ struct WatchView: View {
                                     .overlay {
                                         if on {
                                             RoundedRectangle(cornerRadius:10)
-                                                .strokeBorder(Light.blue,lineWidth:keys && rowName.isEmpty ? 3 : 1)
+                                                .strokeBorder(Light.blue,lineWidth:keys && room.watchRow.isEmpty ? 3 : 1)
                                         }
                                     }
                             }
@@ -123,8 +120,8 @@ struct WatchView: View {
             #if os(iOS)
             ScrollViewReader { reader in
                 content(width:geo.size.width)
-                    .onChange(of:selected) { _, pick in
-                        if let pick { withAnimation(expansion) { reader.scrollTo(pick) } }
+                    .onChange(of:room.watchChoice) { _, pick in
+                        if let pick { withAnimation(expansion) { reader.scrollTo(pick,anchor:.top) } }
                     }
                     .onChange(of:reveal) { _, pick in
                         if let pick { withAnimation(expansion) { reader.scrollTo("preview." + pick) } }
@@ -149,8 +146,11 @@ struct WatchView: View {
                         if visible { keys = true }
                     }
                     .onKeyPress(keys:[.leftArrow,.rightArrow,.upArrow,.downArrow,.return]) { move($0,rows:shelves) }
-                    .onChange(of:rowName) { _, name in
+                    .onChange(of:room.watchRow) { _, name in
                         withAnimation(expansion) { reader.scrollTo(name) }
+                    }
+                    .onChange(of:shelves.map(\.name),initial:true) { _, rows in
+                        if !room.watchRow.isEmpty && rows.contains(room.watchRow) { reader.scrollTo(room.watchRow) }
                     }
             }
             #endif
@@ -170,7 +170,7 @@ struct WatchView: View {
                 .frame(maxWidth:580).padding(.horizontal,15).padding(.bottom,5)
             }
         }
-        .task(id:room.refresh) { await load() }
+        .task(id:[room.refresh,room.watchVisit]) { await load() }
         #if os(iOS)
         .sheet(isPresented:$remote) { TVRemote(room:room) }
         #endif
@@ -208,6 +208,13 @@ struct WatchView: View {
                 }
                 .padding(.horizontal,18)
                 #endif
+                if room.watchStale && feed != nil {
+                    HStack {
+                        Text("Watch hasn’t updated.").foregroundStyle(Light.quieter)
+                        Spacer()
+                        Button("Refresh") { room.watchVisit += 1 }.buttonStyle(CinemaButton(compact:true))
+                    }.padding(.horizontal,18)
+                }
                 if let first = rows.first {
                     if first.name.isEmpty {
                         selection(first.items,width:max(270,width-36))
@@ -237,9 +244,21 @@ struct WatchView: View {
                             }
                         }
                         #else
-                        Lineup(shelf:row,room:room,chosen:keys && rowName == row.name ? poster : nil,
-                               choose:room.present)
-                            .id(row.name)
+                        let chosen = room.watchRow == row.name ? room.watchPoster : nil
+                        VStack(spacing:16) {
+                            Lineup(shelf:row,room:room,chosen:chosen) { story in
+                                if chosen == story.showID { room.present(story) }
+                                else {
+                                    room.watchRow = row.name
+                                    room.watchPoster = story.showID
+                                    keys = true
+                                }
+                            }
+                            if let story = row.items.first(where:{ $0.showID == chosen }) {
+                                Hero(title:story,room:room,reason:row.name,hide:{ hide(story) })
+                                    .frame(height:288).padding(.horizontal,18)
+                            }
+                        }.id(row.name)
                         #endif
                     }
                 } else if let problem {
@@ -285,18 +304,21 @@ struct WatchView: View {
             let next = try await room.library.home()
             try Task.checkCancellation()
             feed = next
+            room.watchStale = false
             let rows = try await room.library.browseAfter(next)
             try Task.checkCancellation()
             recommendations = rows
         } catch {
             if Task.isCancelled { return }
-            if error as? Failure == .expired || feed != nil { room.report(error) }
+            if error as? Failure == .expired { room.report(error) }
+            else if error as? Failure == .refused { room.verify?() }
+            else if feed != nil { room.watchStale = true }
             else { problem = Failure.message(error) }
         }
     }
 
     @ViewBuilder private func selection(_ items: [Title],width:CGFloat) -> some View {
-        let active = items.first(where:{ $0.showID == selected }) ?? items[0]
+        let active = items.first(where:{ $0.showID == room.watchChoice }) ?? items[0]
         #if os(macOS)
         VStack(spacing:12) {
             Hero(title:active,room:room,reason:reason(active),hide:{ hide(active) })
@@ -312,15 +334,21 @@ struct WatchView: View {
                     .frame(minHeight:326)
                     .id(active.showID)
                 if items.count > 1 {
-                    // Show another choice by name, not just the edge of a Play
-                    // button. Only the expanded story can start playback.
-                    let choices = items.filter { $0.showID != active.showID }
-                    let cardWidth = choices.count == 1 ? width : min(251, (width - (choices.count > 2 ? 31 : 10)) / 2)
+                    // Keep the tap target under the finger when its story expands.
+                    let cardWidth = min(251,(width - (items.count > 2 ? 31 : 10)) / 2)
                     ScrollView(.horizontal) {
                         LazyHStack(spacing:10) {
-                            ForEach(choices,id:\.showID) { title in
+                            ForEach(items,id:\.showID) { title in
+                                let chosen = title.showID == active.showID
                                 preview(title)
                                     .frame(width:cardWidth,height:max(107,cardWidth*0.61))
+                                    .overlay {
+                                        if chosen {
+                                            RoundedRectangle(cornerRadius:10).strokeBorder(.black.opacity(0.65),lineWidth:5)
+                                            RoundedRectangle(cornerRadius:10).strokeBorder(Light.blue,lineWidth:2.5)
+                                        }
+                                    }
+                                    .accessibilityAddTraits(chosen ? .isSelected : [])
                             }
                         }.scrollTargetLayout()
                     }
@@ -338,7 +366,7 @@ struct WatchView: View {
         Button {
             withAnimation(expansion) {
                 shelfPick = nil
-                selected = title.showID
+                room.watchChoice = title.showID
             }
         } label: {
             CompactStory(title:title,room:room)
@@ -388,7 +416,7 @@ struct WatchView: View {
         #if os(iOS)
         if item.showID == shelfPick { shelfPick = nil; return }
         #endif
-        if selected == item.showID { selected = nil }
+        if room.watchChoice == item.showID { room.watchChoice = nil }
     }
 
     private func restore(_ item: Title) {
@@ -407,7 +435,7 @@ struct WatchView: View {
         }
         shelfPick = nil
         #endif
-        selected = item.showID
+        room.watchChoice = item.showID
     }
 }
 
