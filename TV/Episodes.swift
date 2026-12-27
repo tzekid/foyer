@@ -72,7 +72,7 @@ final class Episodes: Screen, UICollectionViewDataSource, UICollectionViewDelega
     private lazy var grid = UICollectionView(frame:.zero,collectionViewLayout:flow)
     private var loadingDetail: Task<Void,Never>?
 
-    enum Entry { case browse, play, shuffle }
+    enum Entry { case browse, shuffle }
     init(_ item: Title, library: Library, gallery: Gallery, entry: Entry = .browse) {
         self.series = item
         self.requested = item.episode ? item.id : nil
@@ -124,7 +124,11 @@ final class Episodes: Screen, UICollectionViewDataSource, UICollectionViewDelega
         job?.cancel()
         if guide == nil {
             showSide()
-            message("Opening episodes…")
+            list.subviews.forEach { $0.removeFromSuperview() }
+            heading.text = "Episodes"
+            list.place(heading,31,0,752,62)
+            list.activity("Loading episodes",993,4)
+            for i in 0..<7 { list.placeholder(24,78 + CGFloat(i)*126,1030,108) }
         }
         let id = series.showID
         job = Task { [weak self,library,series] in
@@ -156,7 +160,6 @@ final class Episodes: Screen, UICollectionViewDataSource, UICollectionViewDelega
                 let action = entry
                 entry = .browse
                 if action == .shuffle { deal() }
-                if action == .play, let item = chosen, item.play { play(item) }
             } catch {
                 guard !Task.isCancelled, let self else { return }
                 if error as? Failure == .expired { navigation?.expired(); return }
@@ -210,13 +213,13 @@ final class Episodes: Screen, UICollectionViewDataSource, UICollectionViewDelega
         let many = (guide?.seasons.count ?? 0) > 1
         let controlsY: CGFloat = many ? 701 : 815
         var wide:CGFloat = 565
-        if series.series {
+        if guide != nil, series.series {
             let key = seriesAction()
             wide -= key.idealWidth + 18
             side.place(key,wide+18,controlsY-85,key.idealWidth,68)
         }
         let infoY = controlsY - (people.isEmpty && wide == 565 ? 12 : 89)
-        if !series.descriptionLine.isEmpty {
+        if series.series, !series.descriptionLine.isEmpty {
             let height = max(0,infoY-y-12)
             let lines = max(1,min(6,Int(height/37)))
             let story = side.fitted(series.descriptionLine,0,y,565,30,lines:lines)
@@ -353,7 +356,8 @@ final class Episodes: Screen, UICollectionViewDataSource, UICollectionViewDelega
 
     override func back() -> Bool {
         if choices != nil { closeDeal(); return true }
-        if preferred?.isDescendant(of:side) == true { land(position); return true }
+        if guide?.episodes.isEmpty == false, preferred?.isDescendant(of:side) == true { land(position); return true }
+        job?.cancel()
         loadingDetail?.cancel()
         return super.back()
     }

@@ -88,7 +88,7 @@ final class Home: LibraryPage {
 
     func refresh() {
         job?.cancel()
-        if feed == nil { status("Finding your next film…") }
+        if feed == nil { prepareShelves() }
         job = Task { [weak self, library] in
             do {
                 let fresh = try await library.home()
@@ -115,6 +115,16 @@ final class Home: LibraryPage {
                 }
             }
         }
+    }
+
+    private func prepareShelves() {
+        topGuide?.isEnabled = false
+        resetStage()
+        stage.place(Tint.room(cool:true),0,0,1920,1080)
+        stage.placeholder(93,172,1360,649)
+        stage.placeholder(1478,172,442,649)
+        for i in 0..<5 { stage.placeholder(93+CGFloat(i)*380,910,354,190) }
+        stage.activity("Loading Watch",746,470)
     }
 
     private func status(_ text: String, detail: String? = nil) {
@@ -294,12 +304,12 @@ final class Home: LibraryPage {
 
     override func playPause() -> Bool {
         guard let key = selected?.card,key.isFocused else { return false }
-        if key.item.series { episodes(key.item,entry:.play) } else { activate(key.item) }
+        activate(key.item,playSeries:true)
         return true
     }
 
-    private func activate(_ item: Title, restart: Bool = false) {
-        guard item.play else { open(item); return }
+    private func activate(_ item: Title, restart: Bool = false, playSeries: Bool = false) {
+        guard item.play || (playSeries && item.series) else { open(item); return }
         let player = Player(item, at: restart ? 0 : nil, library: library, gallery: gallery)
         player.onReturn = { [weak self] in self?.refresh() }
         show(player)

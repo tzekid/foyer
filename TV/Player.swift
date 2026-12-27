@@ -9,6 +9,8 @@ final class Player: Screen, UIGestureRecognizerDelegate {
     private var item: Title
     private let requested: Int64?
     private let overlay = Plane()
+    private weak var openingPicture: UIView?
+    private weak var upNextPicture: Picture?
     private let subtitle = Captions()
     private let graphic = PictureCaptions()
     private var projection: Projection?
@@ -201,13 +203,31 @@ final class Player: Screen, UIGestureRecognizerDelegate {
         attempt = start
         retryPaused = paused
         actual = start ?? interrupted?.ticks ?? 0
-        showLoading("Opening " + item.Name)
+        preparePicture()
         job = Task { [weak self,library,item,backgroundSave] in
             do {
                 let receipt = await backgroundSave?.value
                 if let previous { await previous.abort() }
                 try Task.checkCancellation()
-                let plan = try await ViewingPlan.prepare(item,in:library)
+                // The remote's Play key on a series skips the browser. Resolve
+                // the viewer's next episode under the same artwork as startup.
+                let selection: Title
+                if item.series {
+                    let guide = try await library.guide(item.id)
+                    guard !Task.isCancelled, let self, navigation?.topViewController === self, !disposed, !away else { return }
+                    guard let next = guide.following else {
+                        ask("No playable episodes",note:"Check this series in Jellyfin, then try again.",actions:[
+                            ("Back", { $0.leaveWithoutWriting() }),
+                            ("Try again", { $0.begin(at:nil) })
+                        ])
+                        return
+                    }
+                    order = EpisodeOrder(guide:guide,queue:nil)
+                    self.item = next
+                    selection = next
+                } else { selection = item }
+                let plan = try await ViewingPlan.prepare(selection,in:library)
+                try Task.checkCancellation()
                 guard let self, navigation?.topViewController === self, !disposed, !away else { return }
                 let source = plan.source, remote = plan.history
                 self.item = source.title
@@ -260,7 +280,7 @@ final class Player: Screen, UIGestureRecognizerDelegate {
     }
 
     private func continueOpening(_ engine: Projection, at time: Int64) {
-        showLoading("Opening " + item.Name)
+        preparePicture()
         job = Task { [weak self] in
             guard let self else { return }
             do { try await load(engine,at:time,paused:retryPaused) }
@@ -275,6 +295,7 @@ final class Player: Screen, UIGestureRecognizerDelegate {
         settled = true
         interrupted = nil
         attempt = nil
+        revealPicture()
         if paused || retryPaused || whenInactive { pause(); controls() } else { bare() }
         HiddenFromWatch.show(item.showID,for:library.account)
         order?.remember(item,finished:false,for:library.account)
@@ -329,13 +350,62 @@ final class Player: Screen, UIGestureRecognizerDelegate {
         } else { subtitle.text = "" }
     }
 
-    private func showLoading(_ text: String) {
+    // This veil never owns the decoder. It leaves as soon as the requested
+    // frame has landed, including when a resume starts well into an episode.
+    private func preparePicture() {
+        // Use the exact picture on Up Next even if its cache entry was
+        // evicted or a different resolution arrived during the countdown.
+        let frame = upNextPicture?.image?.cgImage ?? gallery.backdrop(for:item)
+        upNextPicture = nil
         clear(.opening)
-        let label = overlay.line(text, 180, 465, 1560, 91, 51, weight: .semibold)
-        label.textAlignment = .center
-        let cancel = Command("Cancel", "Cancel playback", .pill) { [weak self] in self?.leaveWithoutWriting() }
-        overlay.place(cancel, (1920 - cancel.idealWidth)/2, 605, cancel.idealWidth, 74)
-        focus(cancel)
+        let veil = overlay.place(Tint.room(),0,0,1920,1080)
+        if let frame {
+            let image = veil.place(Picture(),0,0,1920,1080)
+            image.image = UIImage(cgImage:frame)
+            image.alpha = 0.81
+            veil.place(Tint([.black.withAlphaComponent(0.16),.black.withAlphaComponent(0.63)]),0,0,1920,1080)
+        } else {
+            // No still has arrived. Keep the selection identifiable without
+            // fetching artwork or showing a separate loading screen.
+            let series = [item.SeriesName,item.number].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator:"   ")
+            if !series.isEmpty { veil.line(series,91,790,1590,50,33,weight:.medium,color:Ink.muted) }
+            veil.line(item.Name,88,843,1668,103,71,weight:.bold,title:true)
+        }
+        openingPicture = veil
+        let pad = RemotePad(id:"Waiting",label:item.Name,keys:[])
+        overlay.place(pad,0,0,1920,1080)
+        pad.accessibilityHint = "Press Back to cancel."
+        focus(pad)
+        fade = Task { [weak self] in
+            if !UIAccessibility.isVoiceOverRunning {
+                do { try await Task.sleep(for:.milliseconds(1150)) } catch { return }
+            }
+            guard let self, mode == .opening, !disposed, !Task.isCancelled else { return }
+            let spinner = overlay.place(UIActivityIndicatorView(style:.medium),89,947,51,55)
+            spinner.color = .white
+            spinner.startAnimating()
+            if frame != nil {
+                let title = item.episode ? item.number + "   " + item.Name : item.Name
+                overlay.line(title,158,939,1250,66,34,weight:.semibold)
+            }
+            // A second Select is common on slow starts. Don't turn it into
+            // Cancel. Back always works, including before this cue appears.
+            if UIAccessibility.isVoiceOverRunning {
+                let cancel = Command("Cancel","Cancel playback",.pill) { [weak self] in self?.leaveWithoutWriting() }
+                overlay.place(cancel,1828-cancel.idealWidth,920,cancel.idealWidth,74)
+                focus(cancel)
+            } else {
+                let hint = overlay.line("Back to cancel",1420,939,405,66,29,color:Ink.muted)
+                hint.textAlignment = .right
+            }
+        }
+    }
+
+    private func revealPicture() {
+        guard let veil = openingPicture, navigation?.reduceMotion == false else { return }
+        // Only dissolve the still. Never snapshot or animate the video layer.
+        stage.insertSubview(veil,belowSubview:graphic)
+        UIView.animate(withDuration:0.14,animations:{ veil.alpha = 0 }) { _ in veil.removeFromSuperview() }
     }
 
     private func startClock() {
@@ -883,12 +953,16 @@ private extension Player {
         remember()
         clear(.leaving)
         clock?.cancel()
-        let status = overlay.line("Saving your place…", 110, 914, 1532, 78, 35, weight: .semibold)
-        status.layer.shadowOpacity = 0.9
-        if saving != nil {
-            let back = Command("Keep on this TV","Keep on this TV",.pill,size:30) { [weak self] in self?.leaveWithoutWriting() }
-            overlay.place(back, 1810-back.idealWidth,915,back.idealWidth,74)
-            focus(back)
+        fade = Task { [weak self] in
+            do { try await Task.sleep(for:.milliseconds(850)) } catch { return }
+            guard let self, !disposed, mode == .leaving else { return }
+            let status = overlay.line("Saving your place…",110,914,1532,78,35,weight:.semibold)
+            status.layer.shadowOpacity = 0.9
+            if saving != nil {
+                let back = Command("Keep on this TV","Keep on this TV",.pill,size:30) { [weak self] in self?.leaveWithoutWriting() }
+                overlay.place(back,1810-back.idealWidth,915,back.idealWidth,74)
+                focus(back)
+            }
         }
         report = Task { [weak self] in
             let result = await viewing.record(frame, closing: true)
@@ -922,7 +996,9 @@ private extension Player {
         overlay.place(Tint.room(),0,0,1920,1080)
         if let frame = next.landscape ?? next.poster {
             let image = overlay.place(Picture(),0,0,1920,1080)
+            upNextPicture = image
             image.display(frame,in:gallery,width:1840)
+            if let cached = gallery.backdrop(for:next) { image.image = UIImage(cgImage:cached) }
             let shade = UIColor(white:0.03,alpha:0.96)
             overlay.place(Tint([shade,shade.withAlphaComponent(0.67),.clear],at:[0,0.44,0.87],
                                from:CGPoint(x:0,y:0.5),to:CGPoint(x:1,y:0.5)),0,0,1920,1080)

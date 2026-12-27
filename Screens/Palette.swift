@@ -22,6 +22,34 @@ enum Light {
     }
 }
 
+// Occupy the final layout immediately. Only slower loads need a busy cue.
+struct WaitIndicator: View {
+    let label:String
+    var delay:Int = 750
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+    @State private var visible = false
+
+    var body: some View {
+        Color.clear.frame(width:32,height:32)
+            .overlay {
+                if visible || voiceOver {
+                    ProgressView().controlSize(.small).accessibilityLabel(label)
+                }
+            }
+            .task {
+                do { try await Task.sleep(for:.milliseconds(delay)) } catch { return }
+                visible = true
+            }
+    }
+}
+
+struct PendingTile: View {
+    var body: some View {
+        RoundedRectangle(cornerRadius:13).fill(.white.opacity(0.055))
+            .allowsHitTesting(false).accessibilityHidden(true)
+    }
+}
+
 struct CinemaButton: ButtonStyle {
     var primary = false
     var compact = false

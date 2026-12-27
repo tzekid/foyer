@@ -140,7 +140,8 @@ final class Projection {
         settings.declaredDurationSeconds = source.length
         let start = ticks > 0 && ticks < length ? Double(ticks) / Double(FilmTime.unit) : nil
         _ = try await engine.load(url: source.url, startPosition:start, options:settings, audioSourceStreamIndex:audio)
-        let deadline = ContinuousClock.now.advanced(by:.seconds(18))
+        let loaded = ContinuousClock.now
+        let deadline = loaded.advanced(by:.seconds(18))
         while true {
             try Task.checkCancellation()
             guard !released else { throw CancellationError() }
@@ -148,7 +149,10 @@ final class Projection {
             let now = self.ticks
             if !activeSeek && now >= max(0,ticks-FilmTime.unit) && now < ticks+FilmTime.unit*12 &&
                 (ready || now > ticks), await rendered() { break }
-            try await Task.sleep(for:.milliseconds(90))
+            // Keep the first-frame handoff close to the renderer. Back off
+            // on a slow source without changing the existing startup limit.
+            let delay = loaded.duration(to:.now) < .seconds(2) ? 25 : 90
+            try await Task.sleep(for:.milliseconds(delay))
         }
         try Task.checkCancellation()
     }

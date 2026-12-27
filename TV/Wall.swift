@@ -65,7 +65,7 @@ final class Wall: LibraryPage, UICollectionViewDataSource, UICollectionViewDeleg
         stage.place(grid, 67, 188, 939, 818)
         stage.place(empty, 80, 255, 888, 590)
         empty.isHidden = true
-        count.text = shows ? "Finding shows…" : "Finding films…"
+        count.text = shows ? "Shows" : "Films"
         preferred = order
         loadPage()
     }
@@ -115,8 +115,16 @@ final class Wall: LibraryPage, UICollectionViewDataSource, UICollectionViewDeleg
     }
     #endif
 
+    private let pending = Plane()
+
     private func loadPage() {
         guard pager == nil, !complete else { return }
+        if offset == 0 && source.isEmpty && pending.superview == nil {
+            pending.isUserInteractionEnabled = false
+            stage.place(pending,67,188,939,818)
+            for i in 0..<15 { pending.placeholder(13+CGFloat(i%5)*186,13+CGFloat(i/5)*270,168,252) }
+            pending.activity(shows ? "Loading shows" : "Loading films",442,382)
+        }
         retryRequired = false
         let limit = offset == 0 ? 95 : 200
         pager = Task { [weak self, library, shows, offset] in
@@ -124,6 +132,8 @@ final class Wall: LibraryPage, UICollectionViewDataSource, UICollectionViewDeleg
                 let page = try await library.page(shows: shows, offset: offset, limit: limit)
                 guard !Task.isCancelled, let self else { return }
                 pager = nil
+                pending.removeFromSuperview()
+                pending.subviews.forEach { $0.removeFromSuperview() }
                 self.offset += page.Items.count
                 total = page.TotalRecordCount
                 complete = page.Items.isEmpty || (total.map { self.offset >= $0 } ?? (page.Items.count < limit))
@@ -133,6 +143,8 @@ final class Wall: LibraryPage, UICollectionViewDataSource, UICollectionViewDeleg
             } catch {
                 guard !Task.isCancelled, let self else { return }
                 pager = nil
+                pending.removeFromSuperview()
+                pending.subviews.forEach { $0.removeFromSuperview() }
                 if current && (error as? Failure) == .expired { navigation?.expired(); return }
                 retryRequired = true
                 showEmpty(error)
@@ -261,8 +273,7 @@ final class Wall: LibraryPage, UICollectionViewDataSource, UICollectionViewDeleg
         guard filters == nil, let selected, grid.indexPathsForVisibleItems.contains(where: {
             $0.item == position && grid.cellForItem(at: $0)?.isFocused == true
         }) else { return false }
-        if selected.series { episodes(selected,entry:.play); return true }
-        guard selected.play else { return false }
+        guard selected.play || selected.series else { return false }
         let player = Player(selected, at: nil, library: library, gallery: gallery)
         player.onReturn = { [weak self] in
             Task { [weak self] in

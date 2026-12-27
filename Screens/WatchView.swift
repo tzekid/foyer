@@ -271,8 +271,10 @@ struct WatchView: View {
                         else { HiddenFromWatch.restore(room.library.account); hidden = []; undo = nil }
                     }
                 } else {
-                    ProgressView("Opening Watch…")
-                        .frame(maxWidth:.infinity,minHeight:254)
+                    VStack(spacing:16) {
+                        PendingTile().frame(height:320).overlay { WaitIndicator(label:"Loading Watch") }
+                        ForEach(0..<3,id:\.self) { _ in PendingTile().frame(height:108) }
+                    }.padding(.horizontal,18)
                 }
             }
             .padding(.top,10).padding(.bottom,36)

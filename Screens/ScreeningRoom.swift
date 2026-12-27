@@ -20,6 +20,10 @@ enum RoomSection: String, Hashable, CaseIterable {
 /// A pushed episode detail replaces the series page in a Mac window.
 @Observable final class EpisodeChoice {
     var id:String?
+    // Keep the list interactive on Back while this route refreshes. These
+    // values leave with the route and never cross a viewer boundary.
+    var guide:EpisodeGuide?
+    var series:Title?
 }
 
 struct Route: Hashable {

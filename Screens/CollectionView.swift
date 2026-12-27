@@ -65,7 +65,20 @@ struct CollectionView: View {
             if let error = data.problem {
                 RetryView(text:error) { Task { await data.load(room,shows:shows,reload:true) } }
             } else if data.all.isEmpty && !data.complete {
-                ProgressView(shows ? "Opening shows…" : "Opening films…").frame(maxWidth:.infinity,maxHeight:.infinity)
+                let cols = columns(width:width,index:false)
+                VStack(spacing:14) {
+                    HStack {
+                        Text(shows ? "Shows" : "Films").font(.headline)
+                        Spacer()
+                        WaitIndicator(label:shows ? "Loading shows" : "Loading films")
+                    }
+                    LazyVGrid(columns:cols,spacing:14) {
+                        ForEach(0..<(3*cols.count),id:\.self) { _ in
+                            PendingTile().aspectRatio(2/3,contentMode:.fit)
+                        }
+                    }
+                    Spacer(minLength:0)
+                }.padding(15).clipped()
             }
             if !data.all.isEmpty || data.complete {
                 header(width:width)
@@ -137,12 +150,16 @@ struct CollectionView: View {
         #endif
     }
 
+    private func columns(width:CGFloat,index:Bool) -> [GridItem] {
+        let useful = width - (compact ? 30 : (index ? 50 : 28))
+        let count = max(2,Int((useful+10) / (compact ? 115 : 104)))
+        return Array(repeating:GridItem(.flexible(minimum:65),spacing:10,alignment:.top),count:count)
+    }
+
     private func grid(width:CGFloat) -> some View {
         @Bindable var data = data
         let index = !compact && data.titles.count >= 48 && data.letters.count > 2
-        let useful = width - (compact ? 30 : (index ? 50 : 28))
-        let count = max(2,Int((useful+10) / (compact ? 115 : 104)))
-        let cols = Array(repeating:GridItem(.flexible(minimum:65),spacing:10,alignment:.top),count:count)
+        let cols = columns(width:width,index:index)
         return ScrollViewReader { reader in
             ScrollView {
                 LazyVGrid(columns:cols,alignment:.leading,spacing:compact ? 13 : 17) {
@@ -182,8 +199,8 @@ struct CollectionView: View {
                 let delta = switch step {
                 case .left: -1
                 case .right: 1
-                case .down: count
-                case .up: -count
+                case .down: cols.count
+                case .up: -cols.count
                 default: 0
                 }
                 let candidate = min(data.titles.count-1,max(0,current+delta))

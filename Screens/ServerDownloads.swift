@@ -8,7 +8,7 @@ final class HouseholdFlow: Identifiable {
     enum Area:String, CaseIterable { case queue = "On server", archive = "Archive" }
     enum Item { case stored(House.Storage.Group), library(String) }
     enum Page {
-        case catalog(String), film(String), order(House.Film,House.Copy)
+        case catalog(String), film(House.Film), order(House.Film,House.Copy)
         case manage(Item), review(House.Review)
     }
     struct Stop: Hashable {
@@ -109,7 +109,7 @@ struct ServerDownloads: View {
                 .navigationDestination(for:HouseholdFlow.Stop.self) { step in
                     switch step.page {
                     case .catalog(let text): FileDirectory(room:room,flow:flow,query:text)
-                    case .film(let id): RequestedTitle(room:room,flow:flow,id:id)
+                    case .film(let preview): RequestedTitle(room:room,flow:flow,preview:preview)
                     case .order(let film,let copy): OrderReview(flow:flow,film:film,copy:copy)
                     case .manage(let item): ServerItem(flow:flow,item:item)
                     case .review(let action): ServerConfirmation(flow:flow,review:action)
@@ -363,7 +363,7 @@ private struct LibraryShortcut<Label:View>:View {
     @State private var errorText:String?
     var body:some View {
         Button { errorText = nil; opening = true } label:{
-            if opening { ProgressView("Opening…") } else { label() }
+            HStack { label(); if opening { WaitIndicator(label:"Loading title") } }
         }
             .disabled(opening)
             .task(id:opening) {
@@ -430,9 +430,9 @@ private struct FileDirectory:View {
                 ForEach(House.CatalogFilter.allCases,id:\.self) { value in Text(value.rawValue).tag(value) }
             }.pickerStyle(.menu).padding(.horizontal,15)
             CatalogSearch(room:room,phrase:query.trimmingCharacters(in:.whitespacesAndNewlines),previewWidth:350,
-                          filter:filter,results:results,endEditing:{ focused = false }) { id in
+                          filter:filter,results:results,endEditing:{ focused = false }) { film in
                 focused = false
-                flow.push(.film(id))
+                flow.push(.film(film))
             }
         }
     }
@@ -441,7 +441,7 @@ private struct FileDirectory:View {
 private struct RequestedTitle:View {
     let room:ScreeningRoom
     let flow:HouseholdFlow
-    let id:String
+    let preview:House.Film
     @State private var film:House.Film?
     @State private var capacity:House.Queue?
     @State private var season:String?
@@ -452,8 +452,8 @@ private struct RequestedTitle:View {
         ServerPage("FileList") {
             ScrollView {
                 VStack(alignment:.leading,spacing:16) {
+                    CatalogHeader(gallery:room.gallery,film:film ?? preview)
                     if let film {
-                        CatalogHeader(gallery:room.gallery,film:film)
                         if let id = film.available?.id, id.isServiceID {
                             LibraryShortcut(room:room,id:id) { Text("Open in library") }
                                 .buttonStyle(CinemaButton(primary:true))
@@ -485,7 +485,7 @@ private struct RequestedTitle:View {
                         }
                     } else if let problem {
                         RetryView(text:problem) { retry += 1 }
-                    } else { ProgressView("Opening title…") }
+                    } else { WaitIndicator(label:"Checking versions") }
                 }
                 .frame(maxWidth:.infinity,alignment:.leading).padding(20)
             }
@@ -499,7 +499,7 @@ private struct RequestedTitle:View {
             guard film == nil else { return }
             problem = nil
             do {
-                let title = try await flow.service.details(id)
+                let title = try await flow.service.details(preview.id)
                 try Task.checkCancellation()
                 season = title.seasons.first
                 film = title

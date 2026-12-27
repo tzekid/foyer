@@ -221,11 +221,11 @@ struct LookupView: View {
         #if FOYER_HOUSEHOLD
         case .catalog:
             CatalogSearch(room:room,phrase:phrase,previewWidth:previewWidth,
-                          filter:lookup.catalogFilter,results:lookup.catalog,endEditing:{ keyboard = false }) { id in
+                          filter:lookup.catalogFilter,results:lookup.catalog,endEditing:{ keyboard = false }) { film in
                 guard room.transfers == nil else { return }
                 keyboard = false
                 room.downloads()
-                room.transfers?.push(.film(id))
+                room.transfers?.push(.film(film))
             }
         #endif
         }

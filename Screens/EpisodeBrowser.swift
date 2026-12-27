@@ -3,9 +3,8 @@ import SwiftUI
 struct EpisodeBrowser: View {
     let room: ScreeningRoom
     let show: Title
-    @State private var info:Title?
-    @State private var guide:EpisodeGuide?
     let choice:EpisodeChoice
+    private var guide:EpisodeGuide? { choice.guide }
     private var selected:String? {
         get { choice.id }
         nonmutating set { choice.id = newValue }
@@ -25,7 +24,7 @@ struct EpisodeBrowser: View {
     #endif
     @Environment(\.accessibilityReduceMotion) private var reduced
 
-    private var item:Title { info ?? show }
+    private var item:Title { choice.series ?? show }
     private var current: Title? { guide?.episodes.first { $0.id == selected } }
 
     var body: some View {
@@ -98,7 +97,19 @@ struct EpisodeBrowser: View {
             } else if guide != nil {
                 RetryView(text:"This show doesn’t have any episodes for this viewer yet.",label:"Refresh") { attempt += 1 }
             } else {
-                ProgressView("Opening episodes…").frame(maxWidth:.infinity,maxHeight:.infinity)
+                #if os(macOS)
+                HStack(alignment:.top,spacing:0) {
+                    ScrollView { introduction(nil) }.frame(width:min(664,max(367,geo.size.width*0.46)))
+                    Divider()
+                    pendingEpisodes
+                }
+                .onExitCommand { room.back() }
+                #else
+                ScrollView {
+                    introduction(nil)
+                    pendingEpisodes
+                }
+                #endif
             }
         }
         .task(id:room.refresh+attempt) { await populate() }
@@ -127,8 +138,19 @@ struct EpisodeBrowser: View {
         }
     }
 
-    private func introduction(_ guide:EpisodeGuide) -> some View {
-        let hero = item.landscape ?? guide.following?.landscape ?? guide.episodes.first?.primary
+    private var pendingEpisodes: some View {
+        VStack(spacing:12) {
+            HStack {
+                Text("Episodes").font(.headline)
+                Spacer()
+                WaitIndicator(label:"Loading episodes")
+            }
+            ForEach(0..<5,id:\.self) { _ in PendingTile().frame(height:82) }
+        }.padding(18)
+    }
+
+    private func introduction(_ guide:EpisodeGuide?) -> some View {
+        let hero = item.landscape ?? guide?.following?.landscape ?? guide?.episodes.first?.primary
         return VStack(alignment:.leading,spacing:13) {
             if let hero {
                 Light.warm.aspectRatio(16/9,contentMode:.fit)
@@ -151,51 +173,55 @@ struct EpisodeBrowser: View {
                     Spacer(minLength:0)
                     FavoriteButton(room:room,item:item,updating:$updatingFavorite)
                 }
-                let n = guide.episodes.count
-                Text([item.Genres?.first,item.ProductionYear.map(String.init),n == 1 ? "One episode" : "\(n) episodes"]
-                    .compactMap { $0 }.joined(separator:"   "))
-                    .font(.subheadline.weight(.medium)).foregroundStyle(Light.quieter)
-                if guide.established, let next = guide.following, guide.episodes.count > 1 {
-                    Button {
-                        selected = next.id
-                        requested = next.id
-                    } label: {
-                        HStack(alignment:.center,spacing:11) {
-                            if let photo = next.primary ?? next.episodeBackground {
-                                ArtworkView(photo,in:room.gallery,width:298,fallback:next.episodeBackground,episode:next).frame(width:92,height:61)
-                                    .clipShape(.rect(cornerRadius:7))
-                            }
-                            VStack(alignment:.leading,spacing:3) {
-                                Text(next.Name).font(.headline).lineLimit(2)
-                                let detail = next.descriptionLine.isEmpty ? next.line : next.descriptionLine
-                                Text(detail).font(.subheadline).lineLimit(3).foregroundStyle(Light.quieter)
-                            }
-                            Spacer(minLength:0)
-                            Image(systemName:"chevron.down").foregroundStyle(Light.blue)
-                        }.contentShape(.rect)
-                    }.buttonStyle(.plain)
-                        .accessibilityLabel("Go to " + next.number + ", " + next.Name)
+                if let guide {
+                    let n = guide.episodes.count
+                    Text([item.Genres?.first,item.ProductionYear.map(String.init),n == 1 ? "One episode" : "\(n) episodes"]
+                        .compactMap { $0 }.joined(separator:"   "))
+                        .font(.subheadline.weight(.medium)).foregroundStyle(Light.quieter)
+                    if guide.established, let next = guide.following, guide.episodes.count > 1 {
+                        Button {
+                            selected = next.id
+                            requested = next.id
+                        } label: {
+                            HStack(alignment:.center,spacing:11) {
+                                if let photo = next.primary ?? next.episodeBackground {
+                                    ArtworkView(photo,in:room.gallery,width:298,fallback:next.episodeBackground,episode:next).frame(width:92,height:61)
+                                        .clipShape(.rect(cornerRadius:7))
+                                }
+                                VStack(alignment:.leading,spacing:3) {
+                                    Text(next.Name).font(.headline).lineLimit(2)
+                                    let detail = next.descriptionLine.isEmpty ? next.line : next.descriptionLine
+                                    Text(detail).font(.subheadline).lineLimit(3).foregroundStyle(Light.quieter)
+                                }
+                                Spacer(minLength:0)
+                                Image(systemName:"chevron.down").foregroundStyle(Light.blue)
+                            }.contentShape(.rect)
+                        }.buttonStyle(.plain)
+                            .accessibilityLabel("Go to " + next.number + ", " + next.Name)
+                    } else if !item.descriptionLine.isEmpty {
+                        Text(item.descriptionLine).font(.body).lineSpacing(3).foregroundStyle(Light.quieter)
+                            .lineLimit(5).fixedSize(horizontal:false,vertical:true)
+                    }
+                    if let following = guide.following {
+                        Button { play(following,guide) } label:{
+                            Label((following.start > 0 ? "Resume " : "Play ") + following.number,systemImage:"play.fill")
+                                .frame(maxWidth:.infinity)
+                        }.buttonStyle(CinemaButton(primary:true))
+                    }
+                    ViewThatFits(in:.horizontal) {
+                        HStack { actions(guide) }
+                        VStack(alignment:.leading) { actions(guide) }
+                    }
+                    RatingLinks(item:item)
+                    #if FOYER_HOUSEHOLD
+                    if managedID == item.id {
+                        Button("Manage on server",systemImage:"internaldrive") { room.manage(item) }
+                            .buttonStyle(CinemaButton(compact:true))
+                    }
+                    #endif
                 } else if !item.descriptionLine.isEmpty {
-                    Text(item.descriptionLine).font(.body).lineSpacing(3).foregroundStyle(Light.quieter)
-                        .lineLimit(5).fixedSize(horizontal:false,vertical:true)
+                    Text(item.descriptionLine).foregroundStyle(Light.quieter).lineLimit(5)
                 }
-                if let following = guide.following {
-                    Button { play(following,guide) } label:{
-                        Label((following.start > 0 ? "Resume " : "Play ") + following.number,systemImage:"play.fill")
-                            .frame(maxWidth:.infinity)
-                    }.buttonStyle(CinemaButton(primary:true))
-                }
-                ViewThatFits(in:.horizontal) {
-                    HStack { actions(guide) }
-                    VStack(alignment:.leading) { actions(guide) }
-                }
-                RatingLinks(item:item)
-                #if FOYER_HOUSEHOLD
-                if managedID == item.id {
-                    Button("Manage on server",systemImage:"internaldrive") { room.manage(item) }
-                        .buttonStyle(CinemaButton(compact:true))
-                }
-                #endif
             }
             .padding(.horizontal,20).padding(.bottom,20)
         }
@@ -434,10 +460,12 @@ struct EpisodeBrowser: View {
             async let detail = room.library.title(show.id)
             let fresh = try await room.library.guide(show.id)
             try Task.checkCancellation()
-            guide = fresh
+            choice.guide = fresh
             if fresh.position(selected) == nil { selected = fresh.following?.id ?? fresh.episodes.first?.id }
             if room.shuffleID == show.id { room.shuffleID = nil; shuffle = fresh.canShuffle }
-            info = try await detail
+            let title = try await detail
+            try Task.checkCancellation()
+            choice.series = title
         } catch {
             if Task.isCancelled { return }
             if error as? Failure == .expired { room.report(error) }

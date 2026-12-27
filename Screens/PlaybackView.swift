@@ -43,6 +43,7 @@ struct PlayerCommands: Commands {
 
 struct PlaybackView: View {
     @State private var model: Screening
+    @Environment(\.accessibilityReduceMotion) private var reduced
     @Environment(\.scenePhase) private var phase
     @Environment(ViewerLink.self) private var viewer
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
@@ -78,7 +79,9 @@ struct PlaybackView: View {
                 if let panel = model.panel, active {
                     overlay(panel,size:size,tall:tall)
                 }
-                if !active { intermission(size) }
+                if model.phase == .opening || model.phase == .saving {
+                    waiting(tall:tall)
+                } else if !active { intermission(size) }
             }
             .foregroundStyle(Light.paper)
             .frame(width:size.width,height:size.height)
@@ -205,6 +208,38 @@ struct PlaybackView: View {
         FilmTime.stamp(model.phase == .preview || model.phase == .seeking ? model.target : model.position)
     }
 
+    // This layer sits above the live surface until Projection has a frame.
+    // Keep portrait artwork in the exact rectangle that the video will use.
+    private var arrival: some View {
+        Light.backdrop(cool:true)
+            .overlay {
+                if let still = model.room.gallery.backdrop(for:model.ticket.item) {
+                    Image(decorative:still,scale:1).resizable().scaledToFill()
+                        .overlay(.black.opacity(0.26))
+                }
+            }
+            .clipped()
+            .transition(.asymmetric(insertion:.identity,removal:.opacity))
+    }
+
+    private func waiting(tall:Bool) -> some View {
+        let opening = model.phase == .opening
+        return VStack(alignment:.leading,spacing:0) {
+            if opening { close }
+            Spacer(minLength:0)
+            HStack(spacing:8) {
+                WaitIndicator(label:opening ? "Starting playback" : "Saving your place",delay:1050)
+                    .id(opening)
+                if opening && !tall {
+                    Text(title).font(.headline).lineLimit(2).shadow(radius:4)
+                }
+            }
+        }
+        .padding(.horizontal,tall ? 12 : 22)
+        .padding(.vertical,tall ? 0 : 14)
+        .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.leading)
+    }
+
     private func image(clearance:CGFloat) -> some View {
         FilmPicture(model:model)
             .overlay {
@@ -214,6 +249,14 @@ struct PlaybackView: View {
             .onTapGesture { model.toggleControls() }
             .accessibilityLabel(title)
             .accessibilityAction { model.toggle() }
+            .overlay {
+                ZStack {
+                    if model.phase == .opening { arrival }
+                }
+                .animation(reduced || model.room.preferences.reducedMotion ? nil : .easeOut(duration:0.14),
+                           value:model.phase == .opening)
+                .allowsHitTesting(false)
+            }
     }
 
     @ViewBuilder private var skipButton: some View {
@@ -347,7 +390,11 @@ struct PlaybackView: View {
                     .padding(5)
                 }
                 #endif
-            if typeSize.isAccessibilitySize || (small && typeSize > .large) {
+            if model.phase == .opening {
+                Text(title).font(.marquee(small ? 26 : 33)).lineLimit(2)
+                    .frame(maxWidth:.infinity,alignment:.leading).padding(18)
+                Spacer(minLength:0)
+            } else if typeSize.isAccessibilitySize || (small && typeSize > .large) {
                 ScrollView { pocketControls(small:small) }
                     .scrollBounceBehavior(.basedOnSize)
                     .scrollClipDisabled()
@@ -569,13 +616,6 @@ struct PlaybackView: View {
                 HStack {
                     Button("Try again") { model.retry() }.buttonStyle(CinemaButton(primary:true))
                     Button("Go back") { model.leave() }.buttonStyle(CinemaButton())
-                }
-            } else {
-                HStack {
-                    ProgressView().controlSize(.small)
-                    Text(model.phase == .saving ? "Saving your place…" : "Opening video…").font(.headline)
-                    Spacer()
-                    if model.phase != .saving { Button("Cancel") { model.leave() }.buttonStyle(CinemaButton()) }
                 }
             }
         }

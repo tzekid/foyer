@@ -21,6 +21,25 @@ class Plane: UIView {
 
 @MainActor
 extension UIView {
+    // The container disappears with its content. A fast response never
+    // starts an animation or takes focus from the destination.
+    func activity(_ label: String, _ x: CGFloat, _ y: CGFloat) {
+        let indicator = place(UIActivityIndicatorView(style:.medium),x,y,54,54)
+        indicator.accessibilityLabel = label
+        Task { [weak indicator] in
+            if !UIAccessibility.isVoiceOverRunning { try? await Task.sleep(for:.milliseconds(750)) }
+            guard let indicator, indicator.superview != nil else { return }
+            indicator.startAnimating()
+        }
+    }
+
+    func placeholder(_ x:CGFloat,_ y:CGFloat,_ w:CGFloat,_ h:CGFloat) {
+        let tile = place(UIView(),x,y,w,h)
+        tile.backgroundColor = Ink.chalk.withAlphaComponent(0.055)
+        tile.isUserInteractionEnabled = false
+        tile.round(14)
+    }
+
     @discardableResult
     func place<T: UIView>(_ child: T, _ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat) -> T {
         child.frame = CGRect(x: x, y: y, width: w, height: h)

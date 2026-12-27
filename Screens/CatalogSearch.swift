@@ -40,7 +40,7 @@ struct CatalogSearch:View {
     let filter:House.CatalogFilter
     let results:CatalogState
     let endEditing:() -> Void
-    let open:(String) -> Void
+    let open:(House.Film) -> Void
     #if os(macOS)
     @FocusState private var keys:Bool
     @State private var advanceFrom:String?
@@ -133,7 +133,7 @@ struct CatalogSearch:View {
             #if os(macOS)
             keys = true
             #endif
-            if current { open(film.id) }
+            if current { open(film) }
             else { results.selected = film.id }
         } label:{
             HStack {
@@ -166,8 +166,8 @@ struct CatalogSearch:View {
         if key == .upArrow && index == 0 {
             keys = false
             room.editSearch += 1
-        } else if key == .return, let id = results.selected {
-            open(id)
+        } else if key == .return, let film = results.entries.first(where:{ $0.id == results.selected }) {
+            open(film)
         } else if key == .downArrow && index+1 >= results.entries.count {
             if !results.loading && (results.cursor != nil || results.problem != nil) {
                 advanceFrom = results.selected
@@ -210,7 +210,7 @@ struct CatalogSearch:View {
     }
 
     private func story(_ film:House.Film) -> some View {
-        CatalogStory(room:room,match:film) { open(film.id) }
+        CatalogStory(room:room,match:film,show:open)
             .id("preview." + film.id)
     }
 }
@@ -218,14 +218,14 @@ struct CatalogSearch:View {
 private struct CatalogStory:View {
     let room:ScreeningRoom
     let match:House.Film
-    let show:() -> Void
+    let show:(House.Film) -> Void
     @State private var detail:House.Film?
     @State private var unavailable = false
     private var film:House.Film { detail ?? match }
 
     var body:some View {
         VStack(alignment:.leading,spacing:16) {
-            CatalogHeader(gallery:room.gallery,film:film,versions:show,
+            CatalogHeader(gallery:room.gallery,film:film,versions:{ show(film) },
                           empty:detail?.releases.isEmpty == true && film.available == nil)
             if unavailable { Text("Preview unavailable. Open versions to try again.").foregroundStyle(Light.quieter) }
         }

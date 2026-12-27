@@ -230,7 +230,8 @@ final class ServerReview: Screen {
         super.viewDidLoad()
         stage.place(Tint.room(),0,0,1920,1080)
         stage.place(content,100,103,1700,715)
-        content.line("Checking the files…",0,70,1520,77,52)
+        let subject = content.fitted(review.subject,0,150,1630,43,lines:3,weight:.semibold,color:Ink.cool)
+        content.activity("Checking files",0,subject.frame.maxY+35)
         stage.place(close,100,877,454,76)
         preferred = close
         close.activate = { [weak self] in _ = self?.back() }

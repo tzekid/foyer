@@ -16,6 +16,7 @@ final class Gallery {
         self.library = library
         images.totalCostLimit = 72 * 1024 * 1024
         images.countLimit = 160
+        landscapes.countLimit = 160
         originals.totalCostLimit = 18 * 1024 * 1024
         originals.countLimit = 512
     }
@@ -37,9 +38,39 @@ final class Gallery {
         return image
     }
 
+    // The player can borrow an already decoded landscape without starting an
+    // image transfer, delaying playback or keeping a second copy in memory.
+    private let landscapes = NSCache<NSString, NSString>()
+
+    private func landscapeID(_ art:Artwork) -> NSString {
+        "\(art.id)/\(art.type)/\(art.index)/\(art.tag)" as NSString
+    }
+
+    func backdrop(for item:Title) -> CGImage? {
+        if item.episode, let grid = item.Trickplay?.grid(for:item.id),
+           let frame = images.object(forKey:stillKey(item,grid)) { return frame }
+        for case let art? in [item.episode ? item.primary : nil, item.landscape, item.episodeBackground] {
+            if let key = landscapes.object(forKey:landscapeID(art)),
+               let frame = images.object(forKey:key) { return frame }
+        }
+        return nil
+    }
+
     func image(_ art: Artwork, width: Int) async -> CGImage? {
-        let key = "\(art.id)/\(art.type)/\(art.index)/\(width)/\(art.tag)"
-        return await fetch(key, width: width) { [library] in try await library.image(art, width: width) }
+        let key = "\(landscapeID(art))/\(width)"
+        guard let frame = await fetch(key, width:width, load:{ [library] in
+            try await library.image(art,width:width)
+        }) else { return nil }
+        if frame.width > frame.height {
+            let id = landscapeID(art)
+            let current = landscapes.object(forKey:id).flatMap { images.object(forKey:$0) }
+            if (current?.width ?? 0) <= frame.width { landscapes.setObject(key as NSString,forKey:id) }
+        }
+        return frame
+    }
+
+    private func stillKey(_ item:Title,_ grid:PreviewIndex.Grid) -> NSString {
+        "episode/\(item.id)/\(grid.Interval)/\(grid.ThumbnailCount)" as NSString
     }
 
     /// Visible rows can request an episode-specific still. Prefer a
@@ -48,7 +79,7 @@ final class Gallery {
     func episodeStill(_ item:Title) async -> CGImage? {
         guard item.primary == nil, item.episode, let grid = item.Trickplay?.grid(for:item.id),
               let stills = VideoStills(item,source:item.id,connection:library.connection) else { return nil }
-        let key = "episode/\(item.id)/\(grid.Interval)/\(grid.ThumbnailCount)" as NSString
+        let key = stillKey(item,grid)
         if let frame = images.object(forKey:key) { return frame }
         do { try await Task.sleep(for:.milliseconds(360)) } catch { return nil }
         // A linked episode may have a preview index before its duration
