@@ -25,6 +25,7 @@ struct TVSession: Identifiable, Sendable {
         let IsActive: Bool?
         let SupportsRemoteControl: Bool?
         let SupportsMediaControl: Bool?
+        let PlayableMediaTypes: [String]?
         let PlayState: State?
         let NowPlayingItem: Title?
         let LastPlaybackCheckIn: String?
@@ -36,16 +37,66 @@ struct TVSession: Identifiable, Sendable {
         }
     }
 
-    static func find(in library: Library, device: String? = nil) async throws -> [Self] {
+    struct Destination:Identifiable, Sendable {
+        let id:String
+        let device:String
+        let name:String
+
+        func start(_ item:Title,in library:Library) async throws -> TVSession {
+            guard item.play, !item.offline, item.id.isServiceID else { throw Failure.unsupported }
+            let now = try await TVSession.waiting(in:library,device:device)
+            guard now.contains(where:{ $0.id == id && $0.device == device }) else { throw Problem.unavailable }
+            try Task.checkCancellation()
+            do {
+                try await library.connection.act("Sessions/\(try id.validID())/Playing",query:[
+                    "itemIds":item.id, "mediaSourceId":item.id, "playCommand":"PlayNow"
+                ])
+                // Delivery isn't playback. A matching session must report this cut.
+                // Never resend if the server reply or a progress report is late.
+                for delay in [360,640,950,1250,1600,2000,2400,2800,3200] {
+                    try await Task.sleep(for:.milliseconds(delay))
+                    let rows = try await TVSession.find(in:library,device:device)
+                    guard let row = rows.first(where:{ $0.id == id && $0.device == device }) else { continue }
+                    guard row.item.id == item.id, row.sourceID == item.id else { throw Problem.changed }
+                    if row.hasTime { return row }
+                }
+            } catch let problem as Problem {
+                throw problem
+            } catch {
+                try Task.checkCancellation()
+                if error as? Failure == .expired { throw Failure.expired }
+                // A failed status read can follow a successful start.
+                throw Problem.noReceipt
+            }
+            throw Problem.noReceipt
+        }
+    }
+
+    private static func sessions(in library:Library,device:String?) async throws -> [Row] {
         var query = ["controllableByUserId":library.userID]
         if let device { query["deviceId"] = device }
-        let rows: [Row] = try await library.connection.get("Sessions",query)
+        let rows:[Row] = try await library.connection.get("Sessions",query)
+        return rows.filter {
+            $0.Client == "Foyer" && $0.IsActive == true &&
+                ($0.DeviceName == "Apple TV" || $0.HasCustomDeviceName == true) &&
+                $0.SupportsMediaControl == true && $0.SupportsRemoteControl == true &&
+                $0.UserId?.matchesViewer(library.userID) == true
+        }
+    }
+
+    static func waiting(in library:Library,device:String? = nil) async throws -> [Destination] {
+        let rows = try await sessions(in:library,device:device)
+        return rows.compactMap { row -> Destination? in
+            guard row.NowPlayingItem == nil, row.PlayableMediaTypes?.contains("Video") == true,
+                  let id = row.Id, id.isServiceID, let device = row.DeviceId, device.isServiceID else { return nil }
+            return Destination(id:id,device:device,name:row.DeviceName ?? "Apple TV")
+        }.sorted { ($0.name,$0.id) < ($1.name,$1.id) }
+    }
+
+    static func find(in library: Library, device: String? = nil) async throws -> [Self] {
+        let rows = try await sessions(in:library,device:device)
         return rows.compactMap { row -> Self? in
-            guard row.Client == "Foyer", row.IsActive == true,
-                  row.DeviceName == "Apple TV" || row.HasCustomDeviceName == true,
-                  let id = row.Id, id.isServiceID, let device = row.DeviceId, device.isServiceID,
-                  row.SupportsMediaControl == true, row.SupportsRemoteControl == true,
-                  row.UserId?.matchesViewer(library.userID) == true,
+            guard let id = row.Id, id.isServiceID, let device = row.DeviceId, device.isServiceID,
                   let title = row.NowPlayingItem, title.play, title.id.isServiceID,
                   let state = row.PlayState, let paused = state.IsPaused else { return nil }
             return Self(id:id,device:device,name:row.DeviceName ?? "Apple TV",item:title,
@@ -70,9 +121,11 @@ struct TVSession: Identifiable, Sendable {
     }
 
     enum Problem: LocalizedError {
-        case changed, pending, cannotSeek
+        case changed, pending, cannotSeek, unavailable, noReceipt
         var errorDescription: String? {
             switch self {
+            case .unavailable: "That TV has left Watch or is busy. Check it before trying again."
+            case .noReceipt: "No playback report yet. Check the TV before sending the title again."
             case .changed: "The video changed. Check what’s playing before trying again."
             case .pending: "The TV hasn’t confirmed that change yet."
             case .cannotSeek: "This video can’t seek right now."

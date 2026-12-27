@@ -106,7 +106,7 @@ final class PreferencesPage: LibraryPage {
             .audio:Preferences.name(value.audio, default:"Jellyfin"),
             .episode:value.continueSeries ? "Play next after 10s" : "Ask each time",
             .movement:value.reducedMotion || UIAccessibility.isReduceMotionEnabled ? "Reduced" : "Standard",
-            .remote:value.allowsRemote ? "On" : "Off",
+            .remote:value.remoteMode.rawValue,
             .viewer:library.account.viewer.Name, .server:library.account.name, .about:version
         ]
         for (part,item) in rows {
@@ -139,6 +139,7 @@ final class PreferencesPage: LibraryPage {
                 guard let self else { return }
                 value[keyPath:path] = choice
                 value.save(for:library.account)
+                if currentPart == .remote { navigation?.remote?.disconnect() }
                 selectedButton = key
                 refresh()
             }
@@ -208,9 +209,9 @@ final class PreferencesPage: LibraryPage {
             row("Next episode", \.continueSeries, [("Ask each time",false),("Play after 10s",true)], at:349)
             detail.fitted("Shuffle follows the order you previewed. Foyer keeps your usual episode ready on this TV.",0,535,683,32,lines:5,color:Ink.muted)
         case .remote:
-            detail.fitted("Let devices signed in as \(library.account.viewer.Name) pause, resume, seek or stop a video on this TV.",0,134,699,36,lines:5)
-            row("Allow control", \.allowsRemote, [("Off",false),("On",true)], at:402)
-            detail.fitted("Start a video here. On iPhone, open Watch in Foyer, tap TV Remote and choose this TV.",0,603,683,32,lines:5,color:Ink.muted)
+            detail.fitted("Let devices signed in as \(library.account.viewer.Name) pause, resume, seek or stop a video on this TV.",0,118,701,34,lines:5)
+            row("Allow control", \.remoteMode, Preferences.RemoteMode.allCases.map { ($0.rawValue,$0) }, at:337)
+            detail.fitted("Start and control also lets a device start a film or episode when this TV is on Watch. On iPhone or Mac, open a title and choose Play on TV.",0,516,702,32,lines:7,color:Ink.muted)
         case .about:
             detail.fitted(version,0,137,702,41)
             detail.fitted("Foyer plays films and episodes from your Jellyfin library. Your server keeps your place.",0,238,689,34,lines:5)

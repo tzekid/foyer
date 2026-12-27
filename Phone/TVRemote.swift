@@ -13,6 +13,13 @@ struct TVRemote: View {
     @State private var sending: Task<Void,Never>?
     @State private var confirm: TVSession?
 
+    init(room:ScreeningRoom, playing:TVSession? = nil) {
+        self.room = room
+        _screens = State(initialValue:playing.map { [$0] } ?? [])
+        _selected = State(initialValue:playing?.id)
+        _checked = State(initialValue:playing != nil)
+    }
+
     private var screen: TVSession? { screens.first { $0.id == selected } }
 
     var body: some View {
@@ -73,8 +80,8 @@ struct TVRemote: View {
         VStack(spacing:18) {
             Image(systemName:"appletvremote.gen4").font(.system(size:56,weight:.light))
                 .accessibilityHidden(true).foregroundStyle(Light.blue)
-            Text("Start a video on Apple TV").font(.title2.bold())
-            Text("In Foyer Cinema on your TV, open Settings → TV remote and turn on Allow control. Use \(room.library.account.viewer.Name) on both screens.")
+            Text("No video playing on TV").font(.title2.bold())
+            Text("Use \(room.library.account.viewer.Name) on both screens. On TV, open Settings → TV remote and choose Playback only or Start and control. Start a video there, or choose Play on TV from a title here.")
                 .foregroundStyle(Light.quieter).lineSpacing(3)
             Button("Check again") {
                 checked = false

@@ -56,13 +56,19 @@ For a first check, start a film, pause it somewhere in the middle and leave play
 
 ## Use your iPhone as a remote
 
-1. On Apple TV open **Settings → TV remote** in Foyer. Turn **Allow control** on for your viewer. Other devices signed in as this viewer can now control playback.
-2. Start a film or episode there. On iPhone, sign in to the same Jellyfin server as the same viewer.
-3. In **Watch**, tap the remote beside Settings. If several TVs are playing, choose one. Check the title, then play, pause, jump ten seconds or drag to a new position. Stopping playback asks for confirmation.
+1. On Apple TV open **Settings → TV remote** in Foyer Cinema. Choose **Playback only** to control a video you start on the TV. Choose **Start and control** to also let another device start a title while the TV is on **Watch**. Other devices signed in as this viewer can use the permission. The default is **Off**.
+2. On iPhone, sign in to the same Jellyfin server as the same viewer. For a video already playing, open **Watch** and tap the remote beside Settings. If several TVs are playing, choose one.
+3. Check the title, then play, pause, jump ten seconds or drag the timeline to seek. Tap **Cast** to look up the people in the title. **Done** closes the remote and leaves the TV playing. **Stop on TV** asks before ending playback.
+
+## Start a title from your phone or Mac
+
+Leave Foyer open on **Watch** on Apple TV with **Start and control** selected. Open a movie or episode on your other device. For an episode, use **About** on the episode you want. Choose the version if there’s more than one, select **Play on TV**, then choose the TV. Foyer opens its copy from Jellyfin at the TV’s saved place.
+
+The iPhone becomes a remote once the TV reports the selected video. If the screen says it hasn’t heard back, look at the TV before trying again. Foyer won’t replace a playing video with a new request. To change titles, stop the first one and return to Watch.
 
 <img src="Remote.jpg" alt="The iPhone remote shows Tears of Steel paused on Apple TV with playback controls and the remaining time." width="260">
 
-The TV appears while it has a video open. If you see no TV, check the viewer, the setting and the connection on both devices, then tap **Check again**. Jellyfin needs a working WebSocket connection. Turn **Allow control** off on the TV to stop using this feature.
+If the TV doesn’t appear, check the viewer, the permission and the screen on the TV. Choose **Check again** on the other device. Jellyfin needs a working WebSocket connection. To disable remote control, choose **Off** in **Settings → TV remote**.
 
 ## Choose a cut or skip an intro
 

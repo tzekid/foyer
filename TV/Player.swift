@@ -13,7 +13,7 @@ final class Player: Screen, UIGestureRecognizerDelegate {
     private let graphic = PictureCaptions()
     private var projection: Projection?
     private var viewing: Viewing?
-    private var remote: Task<Void,Never>?
+    private weak var remote:RemoteListener?
     private var timed: SceneCredits?
     private var markers: Task<Void,Never>?
     private var sceneLoad: Task<Void,Never>?
@@ -276,12 +276,11 @@ final class Player: Screen, UIGestureRecognizerDelegate {
     private func listenForRemote() {
         guard remote == nil, !closeAfterReport, !away, !disposed, let viewing,
               Preferences.forViewer(library.account).allowsRemote else { return }
-        remote = Task { [weak self,weak viewing,library] in
-            await RemoteListener.listen(in:library) { [weak self,weak viewing] command in
-                guard !Task.isCancelled, let self, let viewing, self.viewing === viewing,
-                      navigation?.topViewController === self else { return }
-                handle(command)
-            }
+        remote = navigation?.remote
+        remote?.playing(self) { [weak self,weak viewing] command in
+            guard let self, let viewing, self.viewing === viewing,
+                  navigation?.topViewController === self else { return }
+            handle(command)
         }
     }
 
@@ -289,7 +288,7 @@ final class Player: Screen, UIGestureRecognizerDelegate {
         markers?.cancel()
         sceneLoad?.cancel()
         skips = []
-        remote?.cancel()
+        remote?.release(self)
         remote = nil
         job?.cancel()
         clock?.cancel()
@@ -822,7 +821,7 @@ private extension Player {
         pause()
         guard settled, let viewing, let frame = sample() else { leaveWithoutWriting(); return }
         closeAfterReport = true
-        remote?.cancel()
+        remote?.release(self)
         remote = nil
         remember()
         clear(.leaving)

@@ -17,12 +17,21 @@ struct Preferences: Codable {
     var reducedMotion = false
     var continueSeries = true
 
-    // Absent in older saved preferences. Enabling control is a per-viewer choice.
-    private var phoneControl: Bool?
-    var allowsRemote: Bool {
-        get { phoneControl == true }
-        set { phoneControl = newValue }
+    enum RemoteMode: String, CaseIterable {
+        case off = "Off", playback = "Playback only", start = "Start and control"
     }
+
+    // Existing control permission only covers a video already in progress.
+    private var phoneControl: Bool?
+    private var phoneStarts: Bool?
+    var remoteMode: RemoteMode {
+        get { phoneControl == true ? (phoneStarts == true ? .start : .playback) : .off }
+        set {
+            phoneControl = newValue != .off
+            phoneStarts = newValue == .start
+        }
+    }
+    var allowsRemote: Bool { remoteMode != .off }
 
     private static func key(_ user: Account) -> String {
         "preferences." + user.serverID + "." + user.viewer.Id

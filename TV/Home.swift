@@ -14,6 +14,68 @@ final class Home: LibraryPage {
     private var selected: WatchLane? { shelves.indices.contains(active) ? shelves[active] : nil }
     private var switchingShelf = false
 
+    private var invitation:Task<Void,Never>?
+
+    override func viewDidAppear(_ animated:Bool) {
+        super.viewDidAppear(animated)
+        listenForStarts()
+    }
+
+    override func viewWillDisappear(_ animated:Bool) {
+        stopListening()
+        super.viewWillDisappear(animated)
+    }
+
+    override func willMove(toParent parent:UIViewController?) {
+        if parent == nil { stopListening() }
+        super.willMove(toParent:parent)
+    }
+
+    func stopListening() {
+        navigation?.remote?.release(self)
+        invitation?.cancel()
+        invitation = nil
+    }
+
+    private var visibleWatch:Bool {
+        guard current, let shell, let stack = shell.navigation,
+              stack.visibleViewController === shell, stack.isViewing(library),
+              viewIfLoaded?.window?.windowScene?.activationState == .foregroundActive else { return false }
+        return true
+    }
+
+    func listenForStarts() {
+        guard visibleWatch,
+              Preferences.forViewer(library.account).remoteMode == .start else { return }
+        navigation?.remote?.atWatch(self) { [weak self] request in
+            guard let self, invitation == nil else { return }
+            invitation = Task { [weak self] in
+                await self?.receive(request)
+                if !Task.isCancelled { self?.invitation = nil }
+            }
+        }
+    }
+
+    private func receive(_ request:RemoteListener.Start) async {
+        func acceptedItem() -> String? {
+            guard !Task.isCancelled else { return nil }
+            return request.firstItem(for:library.userID,
+                                     allowed:Preferences.forViewer(library.account).remoteMode == .start,
+                                     idle:visibleWatch && opening == nil)
+        }
+        guard let id = acceptedItem() else { return }
+        do {
+            try await library.verify()
+            let chosen = try await library.version(id)
+            guard acceptedItem() == id, !chosen.offline else { return }
+            activate(chosen)
+        } catch {
+            guard acceptedItem() == id else { return }
+            if error as? Failure == .expired { navigation?.expired() }
+            else if error as? Failure == .refused { navigation?.restrictViewer() }
+        }
+    }
+
     override func viewDidLoad() {
         super.viewDidLoad()
         refresh()

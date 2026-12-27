@@ -38,9 +38,11 @@ The application builds authenticated media requests from the server you chose. [
 
 ### Remote playback
 
-The [TV listener](../TV/RemoteListener.swift) connects to Jellyfin only after playback has been reported and this viewer has opted in. It accepts playback commands for the same viewer. The [iPhone remote](../Phone/TVSession.swift) checks the selected session, device and item before sending each command. A delivery receipt alone does not confirm that a picture changed. The phone waits for the TV to report the result. It never resends an unconfirmed seek.
+The [TV listener](../TV/RemoteListener.swift) uses Jellyfin’s existing session connection. **Playback only** permits pause, seek, resume and stop after the TV reports a video. **Start and control** also advertises video playback while Watch is in the foreground. The TV refuses a request if the viewer, selected cut or current screen fails the [start check](../Proof/Decisions.lean). It checks again after resolving the item. Jellyfin can append later episodes to a single request. Foyer uses just the first ID and leaves the next choice to the TV.
 
-The protocol addresses a session. A change of title between that last check and delivery can still race a command. Closing the player cancels its listener. A new player owns the next connection.
+[Session discovery](../Screens/TVSession.swift) checks the selected device and viewer before sending a command. An HTTP acknowledgement alone doesn’t confirm playback. The requesting device waits for the TV to report the selected title and source. No automatic retry sends a second play command.
+
+One connection serves the foreground viewer. Watch accepts a start request. After the first progress report the player accepts playback controls. Between them there’s no active handler. Separate sockets can compete because Jellyfin picks the most recently active socket for a command. A change of title between the final check and delivery can still race a command addressed to a session.
 
 ### People and scenes
 
@@ -54,7 +56,7 @@ Open the [setup guide](Setup.md) for a normal build. The generated Xcode project
 
 With Lean 4.37.1 on your path, run `bash Proof/check` from the repository root. [Decisions.lean](../Proof/Decisions.lean) contains the proofs and emits [Decisions.swift](../Core/Decisions.swift). The check audits declarations, compares the emitted Swift against the checked-in file and runs Swift against Lean’s outputs. Use `bash Proof/check --write` only when intentionally regenerating the file.
 
-The proof covers decision rules for reporting, session transitions, shuffle, resume and scene membership. It cannot certify a video decoder, a server response or a remote control. These are the most useful manual checks after changing that boundary.
+The proof covers decision rules for reporting, session transitions, shuffle, resume, scene membership and starting a title from another device. It cannot certify a video decoder, a server response or a remote control. These are the most useful manual checks after changing that boundary.
 
 - Select a poster far down a library. Open it, return, switch sections and come back. Check the poster, its neighbors and the selection ring.
 - Pause, look ahead, cancel and confirm the original picture. Repeat, commit and leave playback. Reopen on another device with the same viewer.

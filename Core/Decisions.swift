@@ -59,6 +59,10 @@ enum Decisions {
         reports[key(viewer, settled, reachable, unchanged)]
     }
 
+    static func canStartOnTV(permission: Bool, viewer: Bool, idle: Bool, edition: Bool) -> Bool {
+        windows[key(permission, viewer, idle, edition)]
+    }
+
     static func canSkip(start: Int64, end: Int64, duration: Int64, time: Int64) -> Bool {
         windows[key(0 <= start, end < duration, start <= time, time < end)]
     }

@@ -14,6 +14,25 @@ def report (viewer settled reachable unchanged : Bool) : Report :=
 def inWindow (allowed valid started beforeEnd : Bool) : Bool :=
   allowed && valid && started && beforeEnd
 
+/- Admission at Watch. The phone needs an idle screen. Losing eligibility
+   while verifying the item invalidates the first check. -/
+def startAllowed (permission viewer idle edition : Bool) : Bool :=
+  inWindow permission viewer idle edition
+
+theorem start_requires_all (p v i e : Bool) :
+    startAllowed p v i e = true ↔ p ∧ v ∧ i ∧ e := by
+  simp [startAllowed, inWindow, and_assoc]
+
+theorem busy_rejects_start (p v e : Bool) : startAllowed p v false e = false := by
+  simp [startAllowed, inWindow]
+
+theorem a_lost_condition_blocks_commit (before p v i e : Bool)
+    (changed : ¬ (p ∧ v ∧ i ∧ e)) :
+    (before && startAllowed p v i e) = false := by
+  cases before
+  · rfl
+  · simpa [startAllowed, inWindow, and_assoc] using changed
+
 def inScene (edition credit started beforeEnd : Bool) : Bool :=
   inWindow edition credit started beforeEnd
 
@@ -282,7 +301,7 @@ def main (args : List String) : IO Unit := do
       for s in [false, true] do
         for r in [false, true] do
           for u in [false, true] do
-            IO.println s!"{v} {s} {r} {u} {reportName (report v s r u)} {inScene v s r u} {swiftName (settle v s r u)} {offer v s r u} {swiftName (resumeAt v s r u)} {canSkip (if v then (if r then 7 else 8) else -1) (if u then 8 else 7) (if s then 9 else 7) 7}"
+            IO.println s!"{v} {s} {r} {u} {reportName (report v s r u)} {inScene v s r u} {swiftName (settle v s r u)} {offer v s r u} {swiftName (resumeAt v s r u)} {canSkip (if v then (if r then 7 else 8) else -1) (if u then 8 else 7) (if s then 9 else 7) 7} {startAllowed v s r u}"
     return
   let points := keys.map (fun k => "." ++ reportName (fromIndex report k))
   let cast := keys.map (fun k => toString (fromIndex inWindow k))
@@ -320,6 +339,10 @@ def main (args : List String) : IO Unit := do
   IO.println ""
   IO.println "    static func report(viewer: Bool, settled: Bool, reachable: Bool, unchanged: Bool) -> Report {"
   IO.println "        reports[key(viewer, settled, reachable, unchanged)]"
+  IO.println "    }"
+  IO.println ""
+  IO.println "    static func canStartOnTV(permission: Bool, viewer: Bool, idle: Bool, edition: Bool) -> Bool {"
+  IO.println "        windows[key(permission, viewer, idle, edition)]"
   IO.println "    }"
   IO.println ""
   IO.println "    static func canSkip(start: Int64, end: Int64, duration: Int64, time: Int64) -> Bool {"

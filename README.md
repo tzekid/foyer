@@ -56,7 +56,9 @@ The preview plays original files directly. If a title needs the server to conver
 
 The standard build uses Jellyfin alone. If you already run a compatible server extension, a [private build can also search FileList, queue downloads and manage storage](Docs/Household.md).
 
-Keep a different bundle identifier for this preview if you use the [earlier household app](https://github.com/tzekid/foyer/tree/a604fa1a3a797c836e17edd578afd67038b762ae). That version still supports sending a title to an idle TV from your phone. The [previous TV preview](https://github.com/tzekid/foyer/tree/1ab07b4ea45b5667af0dd1d06904147bece8d668) is also available.
+[Start a title from your phone or Mac](Docs/Setup.md#start-a-title-from-your-phone-or-mac) by turning on **Start and control** in the TV app. The default is Off.
+
+To try this alongside the [earlier household app](https://github.com/tzekid/foyer/tree/a604fa1a3a797c836e17edd578afd67038b762ae) or the [previous TV preview](https://github.com/tzekid/foyer/tree/1ab07b4ea45b5667af0dd1d06904147bece8d668), use a separate bundle identifier.
 
 ## Inside the app
 

@@ -38,6 +38,7 @@ private struct TitleStory: View {
     @State private var related: [Title] = []
     @State private var problem: String?
     @State private var version: String?
+    @State private var toTV:Title?
     @State private var updating = false
     @State private var loading = true
 
@@ -76,6 +77,7 @@ private struct TitleStory: View {
         }
         .frame(maxWidth:.infinity,alignment:.leading)
         .background(full ? Light.dark : .clear)
+        .sheet(item:$toTV) { chosen in PlayOnTV(room:room,item:chosen) }
         .disabled(version != nil && version != item.id)
         .overlay { if version != nil && version != item.id { ProgressView().controlSize(.large) } }
         .task(id:"\(room.refresh)|\(version ?? preview.id)") { await populate() }
@@ -166,6 +168,11 @@ private struct TitleStory: View {
             if item.series {
                 Button("Choose an episode") { room.present(item) }.buttonStyle(CinemaButton(primary:true))
                 Button("Shuffle episodes") { room.chooseShuffle(item) }.buttonStyle(CinemaButton())
+            }
+            if item.play && !item.offline {
+                Button { toTV = item } label: {
+                    Label("Play on TV",systemImage:"play.tv").frame(maxWidth:.infinity)
+                }.buttonStyle(CinemaButton())
             }
             if item.episode,let id = item.SeriesId {
                 Button("All episodes") { openSeries(id) }.buttonStyle(CinemaButton(compact:true))

@@ -27,13 +27,29 @@ final class Cinema: UIResponder, UIWindowSceneDelegate {
 
 final class CinemaStack: UINavigationController {
     private(set) var access: Library?
+    private(set) var remote:RemoteListener?
     private var guardTask: Task<Void,Never>?
     private let curtain = UIView()
     private var player: Player? { viewControllers.compactMap { $0 as? Player }.last }
 
-    func willPause() { player?.pauseForInterruption() }
+    private var watch:Home? { (topViewController as? Sections)?.current as? Home }
+
+    func isViewing(_ library:Library) -> Bool {
+        curtain.superview == nil && player == nil && access?.connection === library.connection
+    }
+
+    func restrictViewer() {
+        if let access { restricted(access) }
+    }
+
+    func willPause() {
+        watch?.stopListening()
+        player?.pauseForInterruption()
+    }
 
     func hideLibrary() {
+        watch?.stopListening()
+        remote?.disconnect()
         guardTask?.cancel()
         player?.suspend()
         curtain.frame = view.bounds
@@ -43,12 +59,14 @@ final class CinemaStack: UINavigationController {
     }
 
     func returnToViewer() {
-        guard curtain.superview != nil else { player?.wake(); return }
+        guard curtain.superview != nil else { player?.wake(); watch?.listenForStarts(); return }
         guard let access else { curtain.removeFromSuperview(); return }
         monitor(access, reenter: true)
     }
 
     func disconnect() {
+        watch?.stopListening()
+        remote?.disconnect()
         guardTask?.cancel()
         player?.dispose()
         access?.connection.close()
@@ -79,7 +97,7 @@ final class CinemaStack: UINavigationController {
                     foreground = false
                     self?.curtain.removeFromSuperview()
                     if let current = self?.player { current.wake() }
-                    else if let sections = self?.topViewController as? Sections { (sections.current as? Home)?.refresh() }
+                    else { self?.watch?.refresh(); self?.watch?.listenForStarts() }
                 }
             }
         }
@@ -98,6 +116,8 @@ final class CinemaStack: UINavigationController {
         let last = access
         let library = account.library()
         player?.dispose()
+        remote?.disconnect()
+        remote = RemoteListener(library)
         access = library
         monitor(library)
         setViewControllers([Sections(library)], animated: false)
@@ -124,6 +144,8 @@ final class CinemaStack: UINavigationController {
         guardTask?.cancel()
         player?.dispose()
         let old = access
+        remote?.disconnect()
+        remote = nil
         access = nil
         setViewControllers([EntranceScreen()], animated: false)
         if let old { Task { await old.signOut() } }
@@ -136,6 +158,8 @@ final class CinemaStack: UINavigationController {
         guardTask?.cancel()
         library.connection.close()
         player?.dispose(revoked:true)
+        remote?.disconnect()
+        remote = nil
         access = nil
         let gate = EntranceScreen()
         setViewControllers([gate], animated:false)
@@ -150,6 +174,8 @@ final class CinemaStack: UINavigationController {
         player?.dispose(revoked: true)
         curtain.removeFromSuperview()
         try? SignIns.forget()
+        remote?.disconnect()
+        remote = nil
         access = nil
         let connect = EntranceScreen()
         setViewControllers([connect], animated: false)
