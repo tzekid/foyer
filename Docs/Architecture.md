@@ -16,6 +16,12 @@ Foyer keeps the preview, the player clock, the last confirmed picture and the se
 
 The app targets use Swift 6 with complete concurrency checking. The two UI layers own platform behavior, including the TV focus engine and AppKit termination. Playback preparation, presentation, command types, track selection, progress reconciliation and the episode order live below them. The player adapters still own different presentation state machines.
 
+### When two versions share a poster
+
+Jellyfin can put the last version watched first in a playback response. The first entry may be the wrong cut. [ViewingPlan](../Core/Playback.swift) asks for the source that matches the selected item ID and checks it again before opening the stream. Switching versions reloads the detail, progress and chapters for that item. Timing from one release cannot identify a scene in another.
+
+[PlaybackGuide](../Core/PlaybackGuide.swift) reads the [server’s media segments](https://jellyfin.org/docs/general/server/metadata/media-segments/) while the film starts. Recognized intros, recaps and previews take precedence over overlapping chapter labels. A skip needs a known end inside the file. The same [checked decision](../Proof/Decisions.lean) removes the action once the viewer reaches the end of the range.
+
 ### What gets written, and when
 
 1. **Open.** Resolve the media source from the server. Refuse an unknown duration. On the test server an unknown length could turn the first report into a completed viewing.

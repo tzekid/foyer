@@ -167,24 +167,26 @@ struct Moments: View {
     let item: Title
 
     var body: some View {
-        if let chapters = item.Chapters, chapters.count > 1 && item.play {
+        let chapters = item.chapterPoints
+        if !chapters.isEmpty && item.play {
             Text("Chapters").font(.title3.bold())
             LazyVGrid(columns:[GridItem(.adaptive(minimum:141),spacing:10)],spacing:12) {
-                ForEach(Array(chapters.enumerated()),id:\.offset) { index,chapter in
-                    if let frame = chapter.StartPositionTicks, frame >= 0,frame < item.duration {
-                        Button { room.start(item,from:frame) } label:{
-                            VStack(alignment:.leading,spacing:4) {
+                ForEach(chapters) { chapter in
+                    Button { room.start(item,from:chapter.ticks) } label:{
+                        VStack(alignment:.leading,spacing:4) {
+                            if let image = chapter.image {
                                 Light.cold.aspectRatio(16/9,contentMode:.fit)
-                                    .overlay { ArtworkView(Artwork(item.id,"Chapter",chapter.ImageTag,index:index),in:room.gallery,width:380) }
-                                    .overlay(alignment:.bottomLeading) {
-                                        Text(FilmTime.stamp(frame)).font(.caption.monospacedDigit())
-                                            .padding(.horizontal,6).padding(.vertical,4)
-                                            .background(.black.opacity(0.74),in:.rect(cornerRadius:6)).padding(5)
-                                    }.clipShape(.rect(cornerRadius:8))
-                                if let name = chapter.Name { Text(name).font(.caption).lineLimit(2) }
+                                    .overlay { ArtworkView(image,in:room.gallery,width:380) }
+                                    .clipShape(.rect(cornerRadius:8))
                             }
-                        }.buttonStyle(.plain)
-                    }
+                            Text(chapter.name).font(.subheadline.weight(.medium)).lineLimit(2)
+                            Text(FilmTime.stamp(chapter.ticks)).font(.caption.monospacedDigit())
+                                .foregroundStyle(Light.quieter)
+                        }.frame(maxWidth:.infinity,alignment:.leading)
+                            .padding(chapter.image == nil ? 12 : 0)
+                            .background(chapter.image == nil ? Light.cold : .clear,in:.rect(cornerRadius:9))
+                            .contentShape(Rectangle())
+                    }.buttonStyle(.plain)
                 }
             }
         }

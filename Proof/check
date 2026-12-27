@@ -17,7 +17,7 @@ for n in names:
     if not line: raise SystemExit('Missing audit for '+n)
     for a in re.findall(r'[\w.]+',line[1] or ''):
         if a not in {'propext','Quot.sound','Classical.choice'}: raise SystemExit(a)
-if len(names)<29:raise SystemExit('Incomplete theorem audit')
+if len(names)<31:raise SystemExit('Incomplete theorem audit')
 print(len(names),'checked declarations')
 PY
 lean --run "$p" > "$scratch/Decisions.swift"
@@ -37,7 +37,7 @@ while let line = readLine() {
         states += 1
         continue
     }
-    precondition(v.count == 9)
+    precondition(v.count == 10)
     let b = v.prefix(4).map { $0 == "true" }
     let report = Decisions.report(viewer: b[0], settled: b[1], reachable: b[2], unchanged: b[3])
     let cast = Decisions.inScene(edition: b[0], credit: b[1], start: b[2] ? 7 : 8, end: b[3] ? 8 : 7, time: 7)
@@ -47,10 +47,13 @@ while let line = readLine() {
     precondition(String(describing: step) == v[6] && String(offer) == v[7])
     let resume = Decisions.resume(saved:b[0], sameReceipt:b[1], equalTime:b[2], baseline:b[3])
     precondition(String(describing:resume) == v[8])
+    let skip = Decisions.canSkip(start:b[0] ? (b[2] ? 7 : 8) : -1,
+        end:b[3] ? 8 : 7, duration:b[1] ? 9 : 7, time:7)
+    precondition(String(skip) == v[9])
     count += 1
 }
 precondition(count == 16 && states == Decisions.Phase.allCases.count * (Decisions.Event.allCases.count + 2))
-print(count * 5 + states, "Swift results match Lean")
+print(count * 6 + states, "Swift results match Lean")
 SWIFT
 xcrun swiftc -O "$scratch/Decisions.swift" "$scratch/main.swift" -o "$scratch/read"
 "$scratch/read" < "$scratch/examples"

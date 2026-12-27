@@ -115,6 +115,19 @@ struct PlaybackView: View {
             .accessibilityAction { model.toggle() }
     }
 
+    @ViewBuilder private var skipButton: some View {
+        if let marker = model.currentSkip {
+            Button { model.skip(marker) } label:{
+                Label(marker.name,systemImage:"forward.end.fill")
+                    .font(.subheadline.weight(.semibold))
+                    .padding(.horizontal,16).frame(minHeight:44)
+                    .foregroundStyle(.white).background(.black.opacity(0.78),in:Capsule())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("Skip")
+        }
+    }
+
     private func theater(_ size:CGSize,visible:Bool) -> some View {
         let compact = size.height < 500
         let edge: CGFloat = compact ? 12 : 24
@@ -162,6 +175,10 @@ struct PlaybackView: View {
                         .frame(height:compact ? 119 : 172).allowsHitTesting(false)
                 }
             }
+            skipButton
+                .padding(.bottom,visible ? (compact ? 100 : 138) : edge)
+                .padding(.trailing,edge)
+                .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.bottomTrailing)
             feedback
         }
     }
@@ -185,6 +202,7 @@ struct PlaybackView: View {
             image(clearance:6)
                 .frame(width:width,height:pixels)
                 .overlay { feedback }
+                .overlay(alignment:.topTrailing) { skipButton.padding(8) }
             VStack(alignment:.leading,spacing:small ? 6 : 13) {
                 Text(title).font(.marquee(small ? 26 : 33)).lineLimit(2)
                 Timeline(model:model,portrait:true)

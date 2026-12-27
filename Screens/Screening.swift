@@ -37,6 +37,8 @@ final class Screening {
     private var viewing: Viewing?
     private var note: LocalPlace?
     private var sceneCredits: SceneCredits?
+    private var markers: Task<Void,Never>?
+    private var skips: [Skip] = []
     private var pictureTime: Int64?
     private var settled = false
     private var ended = false
@@ -75,6 +77,8 @@ final class Screening {
     }
 
     private func prepare() {
+        markers?.cancel()
+        skips = []
         action?.cancel()
         refresh?.cancel()
         save?.cancel()
@@ -107,6 +111,11 @@ final class Screening {
                 length = source.edition.duration
                 let screen = try Projection(source,preferences:room.preferences)
                 projection = screen
+                markers = Task { [weak self,weak screen] in
+                    let found = await Skip.load(source,in:library)
+                    guard !Task.isCancelled, let self, let screen, projection === screen else { return }
+                    skips = found
+                }
                 screen.receive = { [weak self] in self?.handle($0) }
                 stop = nil
                 viewing = Viewing(source, library:library, baseline:remote)
@@ -255,6 +264,18 @@ final class Screening {
         panel = nil
         update()
         reveal()
+    }
+
+    var currentSkip: Skip? {
+        guard phase == .playing, panel == nil, settled else { return nil }
+        return skips.first { $0.available(at:position,length:length) }
+    }
+
+    func skip(_ marker: Skip) {
+        guard marker == currentSkip, let screen = projection,
+              marker.available(at:screen.ticks,length:length) else { return }
+        preview(at:marker.end)
+        commit()
     }
 
     func preview(at value: Int64) {
@@ -539,6 +560,7 @@ final class Screening {
     }
 
     private func cancel() {
+        markers?.cancel()
         action?.cancel()
         refresh?.cancel()
         save?.cancel()

@@ -64,6 +64,14 @@ For a first check, start a film, pause it somewhere in the middle and leave play
 
 The TV appears while it has a video open. If you see no TV, check the viewer, the setting and the connection on both devices, then tap **Check again**. Jellyfin needs a working WebSocket connection. Turn **Allow control** off on the TV to stop using this feature.
 
+## Choose a cut or skip an intro
+
+If a film has two playable versions, open **Versions** on Apple TV or choose a version above Play on iPhone or Mac. Check the name and runtime. A longer cut can have a different resume point.
+
+On Apple TV, press **Down** when the skip prompt appears, then **Select**. On iPhone or Mac, tap or click the prompt. Leave it alone to keep watching. For a different scene, open **Chapters** in the TV playback controls, or scroll to the chapters on the film or episode page on iPhone or Mac.
+
+A skip appears only if Jellyfin supplies timing or an opening chapter has a clear name and a following chapter. [How Jellyfin gets these markers](https://jellyfin.org/docs/general/server/metadata/media-segments/)
+
 ## If something goes wrong
 
 | What you see | What to try |

@@ -86,11 +86,12 @@ final class TransportBar: Plane {
     private let length: Int64
     private(set) var names: [SceneButton] = []
     private(set) var playButton: Command?
+    private(set) var skipButton: Command?
     private var toCast: UIFocusGuide?
     var onAction: ((String) -> Void)?
     var onActor: ((Credit) -> Void)?
 
-    init(item: Title, length: Int64, gallery: Gallery, cast: [Credit], paused: Bool, hasTracks: Bool, preview: Bool) {
+    init(item: Title, length: Int64, gallery: Gallery, cast: [Credit], paused: Bool, hasTracks: Bool, preview: Bool, skip: String? = nil) {
         self.length = length
         super.init()
         place(Tint([.clear,.black.withAlphaComponent(0.39),.black.withAlphaComponent(0.93)],
@@ -154,7 +155,9 @@ final class TransportBar: Plane {
         if item.People?.contains(where: { $0.Id?.isServiceID == true }) == true {
             _ = action("Cast & crew", "Credits")
         }
+        if !item.chapterPoints.isEmpty { _ = action("Chapters", "Chapters") }
         _ = action("Start over", "Restart")
+        if let skip { skipButton = action(skip, "Skip") }
         let lower = bridge(80, 935, 1760, 40)
         timeline.entered = { [weak self, weak lower] in
             guard let self else { return }

@@ -37,6 +37,7 @@ private struct TitleStory: View {
     @State private var response: Title?
     @State private var related: [Title] = []
     @State private var problem: String?
+    @State private var version: String?
     @State private var updating = false
     @State private var loading = true
 
@@ -75,7 +76,9 @@ private struct TitleStory: View {
         }
         .frame(maxWidth:.infinity,alignment:.leading)
         .background(full ? Light.dark : .clear)
-        .task(id:room.refresh) { await populate() }
+        .disabled(version != nil && version != item.id)
+        .overlay { if version != nil && version != item.id { ProgressView().controlSize(.large) } }
+        .task(id:"\(room.refresh)|\(version ?? preview.id)") { await populate() }
     }
 
     private var heading:some View {
@@ -145,6 +148,15 @@ private struct TitleStory: View {
 
     @ViewBuilder private var commands: some View {
         VStack(alignment:.leading,spacing:10) {
+            if !item.cuts.isEmpty {
+                Picker("Version",selection:Binding(get:{ item.id },set:{ version = $0 })) {
+                    ForEach(item.cuts) { cut in Text(cut.description).tag(cut.id) }
+                }
+                .pickerStyle(.menu)
+                .accessibilityLabel("Version")
+                .disabled(updating)
+                .tint(Light.quieter)
+            }
             if item.play {
                 Button { room.start(item) } label:{
                     Label(item.start > 0 ? "Resume" : played ? "Play again" : "Play",systemImage:"play.fill")
@@ -241,7 +253,9 @@ private struct TitleStory: View {
         problem = nil
         do {
             if !full { try await Task.sleep(for:.milliseconds(170)) }
-            let title = try await room.library.title(preview.id)
+            let title: Title
+            if let version { title = try await room.library.version(version) }
+            else { title = try await room.library.title(preview.id) }
             try Task.checkCancellation()
             response = title
             let suggestions = try await room.library.similar(to:title)
@@ -249,7 +263,10 @@ private struct TitleStory: View {
             related = suggestions
         } catch {
             if Task.isCancelled { return }
-            if error as? Failure == .expired { room.report(error) }
+            if let version, item.id != version {
+                self.version = item.id == preview.id ? nil : item.id
+                room.report(error)
+            } else if error as? Failure == .expired { room.report(error) }
             else if response == nil { problem = Failure.message(error) }
         }
     }

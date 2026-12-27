@@ -49,7 +49,7 @@ enum Decisions {
         .waitForPicture, .waitForPicture, .waitForPicture, .waitForPicture,
         .retry, .retry, .ask, .send,
     ]
-    private static let visible = [false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, true]
+    private static let windows = [false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, true]
 
     private static func key(_ a: Bool, _ b: Bool, _ c: Bool, _ d: Bool) -> Int {
         (a ? 8 : 0) + (b ? 4 : 0) + (c ? 2 : 0) + (d ? 1 : 0)
@@ -59,7 +59,11 @@ enum Decisions {
         reports[key(viewer, settled, reachable, unchanged)]
     }
 
+    static func canSkip(start: Int64, end: Int64, duration: Int64, time: Int64) -> Bool {
+        windows[key(0 <= start, end < duration, start <= time, time < end)]
+    }
+
     static func inScene(edition: Bool, credit: Bool, start: Int64, end: Int64, time: Int64) -> Bool {
-        visible[key(edition, credit, start <= time, time < end)]
+        windows[key(edition, credit, start <= time, time < end)]
     }
 }

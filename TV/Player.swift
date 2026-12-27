@@ -15,6 +15,10 @@ final class Player: Screen, UIGestureRecognizerDelegate {
     private var viewing: Viewing?
     private var remote: Task<Void,Never>?
     private var timed: SceneCredits?
+    private var markers: Task<Void,Never>?
+    private var skips: [Skip] = []
+    private weak var skipHint: UILabel?
+    private var choiceOrigin: String?
     private var strip: Filmstrip?
     private var bar: TransportBar?
     private var panel: ScenePanel?
@@ -200,6 +204,11 @@ final class Player: Screen, UIGestureRecognizerDelegate {
                 timed = plan.credits
                 let projection = try Projection(source,preferences:Preferences.forViewer(library.account))
                 self.projection = projection
+                markers = Task { [weak self,weak projection,library] in
+                    let found = await Skip.load(source,in:library)
+                    guard !Task.isCancelled, let self, let projection, self.projection === projection else { return }
+                    skips = found
+                }
                 projection.receive = { [weak self] in self?.handle($0) }
                 viewing = Viewing(source,library:library,baseline:remote)
                 projection.surface.frame = stage.bounds
@@ -268,6 +277,8 @@ final class Player: Screen, UIGestureRecognizerDelegate {
     }
 
     private func cancelWork() {
+        markers?.cancel()
+        skips = []
         remote?.cancel()
         remote = nil
         job?.cancel()
@@ -335,9 +346,42 @@ final class Player: Screen, UIGestureRecognizerDelegate {
             if mode == .controls { bar?.display(actual) }
             if mode == .watching || mode == .controls {
                 engine.drawCaptions(text:subtitle,graphics:graphic,controls:mode == .controls)
+                updateSkip()
             }
         }
         if engine.playing, settled, ContinuousClock.now - lastSave >= .seconds(10) { publish() }
+    }
+
+    private var currentSkip: Skip? {
+        guard settled, let engine = projection, !engine.activeSeek else { return nil }
+        return skips.first { $0.available(at:actual,length:engine.length) }
+    }
+
+    private func updateSkip() {
+        let name = currentSkip?.name
+        if mode == .controls {
+            if bar?.skipButton?.name.text != name {
+                let key = bar?.subviews.first { $0.isFocused }?.accessibilityIdentifier
+                controls(on:key)
+            }
+        } else if let name {
+            if skipHint == nil {
+                let hint = overlay.line("",1505,900,326,76,32,weight:.semibold)
+                hint.backgroundColor = UIColor(white:0.03,alpha:0.79)
+                hint.textAlignment = .center
+                hint.layer.cornerRadius = 38
+                hint.clipsToBounds = true
+                hint.accessibilityIdentifier = "Skip hint"
+                skipHint = hint
+            }
+            skipHint?.text = "↓   " + name
+        } else { skipHint?.removeFromSuperview() }
+    }
+
+    private func skip() {
+        guard let engine = projection, let mark = currentSkip,
+              mark.available(at:engine.ticks,length:engine.length) else { controls(); return }
+        commitSeek(mark.end,resume:engine.playing)
     }
 
     private func bare() {
@@ -351,7 +395,7 @@ final class Player: Screen, UIGestureRecognizerDelegate {
             case .left: self?.preview(-1)
             case .right: self?.preview(1)
             case .up: self?.revealPeople()
-            case .down: self?.controls()
+            case .down: self?.controls(on:"Skip")
             }
         }
         focus(pad)
@@ -368,13 +412,15 @@ final class Player: Screen, UIGestureRecognizerDelegate {
         let cast = engine.playing ? [] : members()
         let ui = TransportBar(item: item, length: engine.length, gallery: gallery,
                               cast: cast, paused: !engine.playing,
-                              hasTracks: !engine.audio.isEmpty || !engine.captions.isEmpty, preview: false)
+                              hasTracks: !engine.audio.isEmpty || !engine.captions.isEmpty, preview: false, skip: currentSkip?.name)
         bar = overlay.place(ui, 0, 0, 1920, 1080)
         ui.display(actual)
         ui.onAction = { [weak self] command in
             switch command {
             case "Toggle": self?.toggle()
             case "Restart": self?.commitSeek(0, resume: true)
+            case "Skip": self?.skip()
+            case "Chapters": self?.chapters()
             case "Credits": self?.allPeople()
             case "Tracks": self?.tracks()
             default: break
@@ -453,7 +499,7 @@ final class Player: Screen, UIGestureRecognizerDelegate {
             else if projection?.playing == true { bare() }
             else { leave() }
         case .person: controls(on: lastPerson)
-        case .choosing: controls()
+        case .choosing: controls(on:choiceOrigin)
         case .preview:
             if wasPlaying { projection?.play() }
             if wasBare { bare() } else { controls() }
@@ -587,6 +633,20 @@ final class Player: Screen, UIGestureRecognizerDelegate {
         choiceList("Cast & crew", rows, exit: "Credits")
     }
 
+    private func chapters() {
+        let resume = projection?.playing == true
+        pause()
+        publish()
+        let chapters = item.chapterPoints
+        let rows: [(String,String,() -> Void)] = chapters.map { point in
+            (point.name, FilmTime.stamp(point.ticks), { [weak self] in
+                self?.commitSeek(point.ticks,resume:resume)
+            })
+        }
+        let current = chapters.lastIndex { $0.ticks <= actual } ?? 0
+        choiceList("Chapters",rows,exit:"Chapters",selected:current)
+    }
+
     private func tracks() {
         guard let engine = projection else { return }
         pause()
@@ -614,8 +674,9 @@ final class Player: Screen, UIGestureRecognizerDelegate {
 }
 
 private extension Player {
-    func choiceList(_ title: String, _ rows: [(String,String,() -> Void)], exit: String) {
+    func choiceList(_ title: String, _ rows: [(String,String,() -> Void)], exit: String, selected: Int = 0) {
         clear(.choosing)
+        choiceOrigin = exit
         let h = min(839, 120 + 88 * CGFloat(rows.count+1))
         let pane = overlay.place(Plane(), 1100, 1000-h, 736, h)
         pane.backgroundColor = UIColor(white: 0.045, alpha: 0.94)
@@ -631,8 +692,9 @@ private extension Player {
             cmd.entered = { [weak list, weak cmd] in
                 if let cmd { list?.scrollRectToVisible(cmd.frame, animated: !UIAccessibility.isReduceMotionEnabled) }
             }
-            if first == nil { first = cmd }
+            if i == selected { first = cmd }
         }
+        if let first { list.scrollRectToVisible(first.frame,animated:false) }
         focus(first)
     }
 

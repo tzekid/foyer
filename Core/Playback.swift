@@ -19,10 +19,10 @@ struct ViewingPlan: Sendable {
     let history: ProgressMark
     let credits: SceneCredits?
 
-    static func prepare(_ item: Title, in library: Library, version: String? = nil) async throws -> Self {
+    static func prepare(_ item: Title, in library: Library) async throws -> Self {
         async let history = library.position(item.id)
-        let detail = item.People == nil ? try await library.title(item.id) : item
-        let source = try await library.direct(detail,selected:version)
+        let detail = item.People == nil || item.MediaSources == nil ? try await library.title(item.id) : item
+        let source = try await library.direct(detail)
         try Task.checkCancellation()
         let credits = await SceneCredits.cached(for:source.edition,title:detail)
         let baseline = try await history
@@ -50,15 +50,18 @@ extension Library {
         let MaxStreamingBitrate = 1_000_000_000
     }
 
-    func direct(_ title: Title, selected: String? = nil) async throws -> FilmSource {
+    func direct(_ title: Title) async throws -> FilmSource {
         let id = try title.id.validID()
         guard title.play else { throw Failure.unsupported }
-        let preferences = Preferences(UserId: userID, MediaSourceId: selected)
+        // Jellyfin can put the most recently viewed version first, even on a
+        // different cut's page. Each cut also has its own progress record.
+        let requested = title.MediaSources?.first(where: { $0.Id == id })?.Id
+        let preferences = Preferences(UserId: userID, MediaSourceId: requested)
         let answer: Choices = try await connection.post("Items/\(id)/PlaybackInfo", preferences)
         guard let session = answer.PlaySessionId, session.isServiceID,
               let media = answer.MediaSources.first(where: { source in
                   source.SupportsDirectPlay == true && source.RequiresOpening != true &&
-                  source.IsRemote != true && (selected == nil || selected == source.Id)
+                  source.IsRemote != true && (requested.map { $0 == source.Id } ?? (answer.MediaSources.count == 1 || source.Id == id))
               }), let source = media.Id, source.isServiceID else { throw Failure.unsupported }
 
         // Derive the media URL from the chosen server. Never play a path from the metadata.

@@ -14,6 +14,7 @@ final class Feature: Screen {
     private var people: [Control] = []
     private var shelf: Plane?
     private var selection: Command?
+    private var changingVersion = false
 
     init(_ item: Title, library: Library, gallery: Gallery) {
         self.item = item
@@ -29,6 +30,8 @@ final class Feature: Screen {
 
     private func draw() {
         resetStage()
+        people.removeAll()
+        shelf = nil
         stage.place(Tint.room(), 0, 0, 1920, 1080)
         let ink = UIColor(red: 0.075, green: 0.103, blue: 0.117, alpha: 1)
         if let backdrop = item.landscape {
@@ -81,7 +84,7 @@ final class Feature: Screen {
         var x: CGFloat = 0
         @discardableResult
         func add(_ text: String, _ id: String, action: @escaping (Feature) -> Void) -> Command {
-            let option = Command(text, id, .pill, size: 31) { [weak self] in if let self { action(self) } }
+            let option = Command(text, id, .pill, size: 31) { [weak self] in if let self, !changingVersion { action(self) } }
             actions.place(option, x, 0, option.idealWidth, 71)
             x += option.idealWidth + 18
             return option
@@ -89,6 +92,7 @@ final class Feature: Screen {
         if item.play {
             let play = item.start > 0 ? "▶  Resume " + FilmTime.stamp(item.start) : "▶  Play"
             add(play, "Play") { $0.play() }
+            if !item.cuts.isEmpty { add("Versions","Versions") { $0.chooseVersion() } }
             if item.start > 0 { add("Start over","Start over") { $0.play(at:0) } }
         }
         let cast = item.cast.filter { $0.Id?.isServiceID == true }
@@ -111,7 +115,7 @@ final class Feature: Screen {
             add(item.UserData?.seen == true ? "Mark as unwatched" : "Mark as watched","Watch status") { $0.toggleSeen() }
         }
         selection = add(item.UserData?.IsFavorite == true ? "♥  In favorites" : "♡  Favorite", "Favorite") { $0.toggleFavorite() }
-        add("Back", "Back") { _ = $0.back() }
+        if x < 1530 { add("Back", "Back") { _ = $0.back() } }
         if startWithCast,let first = people.first {
             preferred = first
             position(index:0)
@@ -120,7 +124,7 @@ final class Feature: Screen {
     }
 
     override func playPause() -> Bool {
-        guard item.play else { return false }
+        guard item.play, !changingVersion else { return false }
         play()
         return true
     }
@@ -131,7 +135,7 @@ final class Feature: Screen {
         player.onReturn = { [weak self] in
             guard let self else { return }
             job = Task { [weak self, library, item] in
-                guard let fresh = try? await library.title(item.id), let self else { return }
+                guard let fresh = try? await library.title(item.id), !Task.isCancelled, let self, self.item.id == item.id else { return }
                 self.item = fresh
                 onChange?(fresh)
                 draw()
@@ -141,15 +145,54 @@ final class Feature: Screen {
         show(player)
     }
 
+    private func chooseVersion() {
+        guard favoriteJob == nil else { return }
+        let dialog = UIAlertController(title:"Choose a version",message:item.Name,preferredStyle:.actionSheet)
+        for cut in item.cuts {
+            let label = (cut.id == item.id ? "✓  " : "") + cut.description
+            let action = UIAlertAction(title:label, style:.default) { [weak self] _ in
+                self?.changeVersion(to:cut)
+            }
+            dialog.addAction(action)
+        }
+        dialog.addAction(UIAlertAction(title:"Cancel",style:.cancel))
+        present(dialog,animated:true)
+    }
+
+    private func changeVersion(to cut:Cut) {
+        guard cut.id != item.id else { return }
+        job?.cancel()
+        changingVersion = true
+        let spinner = UIActivityIndicatorView(style:.large)
+        stage.place(spinner,910,470,100,100)
+        spinner.startAnimating()
+        job = Task { [weak self,library] in
+            defer {
+                spinner.removeFromSuperview()
+                self?.changingVersion = false
+            }
+            do {
+                let fresh = try await library.version(cut.id)
+                guard let self, !Task.isCancelled else { return }
+                item = fresh
+                draw()
+                focus(actions.subviews.first)
+            } catch {
+                if !Task.isCancelled { self?.alert(error) }
+            }
+        }
+    }
+
     private func specifications() -> String {
-        let streams = item.MediaStreams ?? item.MediaSources?.first?.MediaStreams ?? []
+        let cut = item.cuts.first { $0.id == item.id }
+        let streams = item.MediaSources?.first(where: { $0.Id == item.id })?.MediaStreams ?? item.MediaStreams ?? []
         let video = streams.first(where: { $0.Type == "Video" })
         let quality = video?.Width.map { $0 >= 3600 ? "4K" : ($0 >= 1200 ? "HD" : "SD") }
         let voice = streams.first(where: { $0.Type == "Audio" && $0.IsDefault == true }) ?? streams.first(where: { $0.Type == "Audio" })
         let language = voice?.Language.map { Locale.current.localizedString(forLanguageCode: $0) ?? $0.uppercased() }
         let captions = streams.contains { $0.Type == "Subtitle" } ? "Subtitles" : nil
         let rating = item.CommunityRating.flatMap { $0 > 0 ? String(format: "Community %.1f/10", $0) : nil }
-        return [quality, language, captions, rating].compactMap { $0 }.joined(separator: "    ")
+        return [cut?.name, quality, language, captions, rating].compactMap { $0 }.joined(separator: "    ")
     }
 
     private func toggleSeen() {
