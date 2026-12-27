@@ -38,6 +38,7 @@ final class Screening {
     private var note: LocalPlace?
     private var sceneCredits: SceneCredits?
     private var markers: Task<Void,Never>?
+    private var sceneLoad: Task<Void,Never>?
     private var skips: [Skip] = []
     private var pictureTime: Int64?
     private var settled = false
@@ -78,6 +79,7 @@ final class Screening {
 
     private func prepare() {
         markers?.cancel()
+        sceneLoad?.cancel()
         skips = []
         action?.cancel()
         refresh?.cancel()
@@ -107,10 +109,16 @@ final class Screening {
                 guard let self, !closed else { return }
                 let source = plan.source, remote = plan.history
                 self.item = source.title
-                sceneCredits = plan.credits
+                sceneCredits = nil
                 length = source.edition.duration
                 let screen = try Projection(source,preferences:room.preferences)
                 projection = screen
+                sceneLoad = Task { [weak self,weak screen] in
+                    guard let map = await SceneCredits.load(for:source.edition,media:source.media,title:source.title,in:library),
+                          !Task.isCancelled, let self, let screen, projection === screen else { return }
+                    sceneCredits = map
+                    if !playing, phase == .playing, person == nil { namesHere() }
+                }
                 markers = Task { [weak self,weak screen] in
                     let found = await Skip.load(source,in:library)
                     guard !Task.isCancelled, let self, let screen, projection === screen else { return }
@@ -561,6 +569,7 @@ final class Screening {
 
     private func cancel() {
         markers?.cancel()
+        sceneLoad?.cancel()
         action?.cancel()
         refresh?.cancel()
         save?.cancel()

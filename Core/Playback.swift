@@ -17,17 +17,15 @@ struct FilmSource: Sendable {
 struct ViewingPlan: Sendable {
     let source: FilmSource
     let history: ProgressMark
-    let credits: SceneCredits?
 
     static func prepare(_ item: Title, in library: Library) async throws -> Self {
         async let history = library.position(item.id)
         let detail = item.People == nil || item.MediaSources == nil ? try await library.title(item.id) : item
         let source = try await library.direct(detail)
         try Task.checkCancellation()
-        let credits = await SceneCredits.cached(for:source.edition,title:detail)
         let baseline = try await history
         try Task.checkCancellation()
-        return Self(source:source,history:baseline,credits:credits)
+        return Self(source:source,history:baseline)
     }
 }
 

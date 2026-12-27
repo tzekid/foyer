@@ -44,7 +44,9 @@ The protocol addresses a session. A change of title between that last check and 
 
 ### People and scenes
 
-A title’s cast comes from Jellyfin. [SceneCredits](../Core/SceneCredits.swift) can narrow that list when a timed track matches the server, item, source, tag, file size and duration. Every interval needs a known person and matching role. The start counts and the end does not. A different cut, a gap in the track or missing data leaves ordinary credits available. There is no face recognition or general-purpose timeline service.
+A title’s cast comes from Jellyfin. [SceneCredits](../Core/SceneCredits.swift) looks for a [timing sheet](SceneCredits.md) embedded in the current MKV. Playback starts independently. Each source registers its own item ID, source ID, file tag, size and duration. The reader matches the runtime and joins exact roles to Jellyfin person IDs using the viewer’s accessible provider metadata. It never follows a URL from a file. The start of an interval counts and the end does not. A gap, changed source, malformed file or missing identity leaves ordinary credits available.
+
+The iPhone remote reads the source ID and position in the active session. It displays the last reported timestamp, which can trail playback. Opening a profile freezes that position on the phone. The TV can keep playing.
 
 ## Reproduce the checks
 

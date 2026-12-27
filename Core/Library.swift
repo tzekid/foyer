@@ -63,7 +63,14 @@ struct Track: Decodable, Sendable {
     let Height: Int?
 }
 
+struct MediaAttachment: Decodable, Sendable {
+    let Index: Int?
+    let FileName: String?
+    let MimeType: String?
+}
+
 struct Media: Decodable, Sendable {
+    let MediaAttachments: [MediaAttachment]?
     let Id: String?
     let Name: String?
     let ETag: String?

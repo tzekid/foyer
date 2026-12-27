@@ -139,6 +139,12 @@ final class Transport: Sendable {
         _ = try await send(path, query: query, method: method, data: data)
     }
 
+    func attachment(_ path: String) async throws -> Data {
+        let bytes = try await send(path)
+        guard bytes.count <= 4_194_304 else { throw Failure.invalid }
+        return bytes
+    }
+
     func image(_ path: String, _ query: [String:String]) async throws -> Data {
         try await send(path, query: query, accept: "image/jpeg,image/png,image/*")
     }

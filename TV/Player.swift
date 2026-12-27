@@ -16,6 +16,7 @@ final class Player: Screen, UIGestureRecognizerDelegate {
     private var remote: Task<Void,Never>?
     private var timed: SceneCredits?
     private var markers: Task<Void,Never>?
+    private var sceneLoad: Task<Void,Never>?
     private var skips: [Skip] = []
     private weak var skipHint: UILabel?
     private var choiceOrigin: String?
@@ -201,9 +202,17 @@ final class Player: Screen, UIGestureRecognizerDelegate {
                 guard let self, navigation?.topViewController === self, !disposed, !away else { return }
                 let source = plan.source, remote = plan.history
                 self.item = source.title
-                timed = plan.credits
+                timed = nil
                 let projection = try Projection(source,preferences:Preferences.forViewer(library.account))
                 self.projection = projection
+                sceneLoad = Task { [weak self,weak projection,library] in
+                    guard let map = await SceneCredits.load(for:source.edition,media:source.media,title:source.title,in:library),
+                          !Task.isCancelled, let self, let projection, self.projection === projection else { return }
+                    timed = map
+                    if mode == .controls, !projection.playing, bar?.timeline.isFocused == true, !members().isEmpty {
+                        controls()
+                    }
+                }
                 markers = Task { [weak self,weak projection,library] in
                     let found = await Skip.load(source,in:library)
                     guard !Task.isCancelled, let self, let projection, self.projection === projection else { return }
@@ -278,6 +287,7 @@ final class Player: Screen, UIGestureRecognizerDelegate {
 
     private func cancelWork() {
         markers?.cancel()
+        sceneLoad?.cancel()
         skips = []
         remote?.cancel()
         remote = nil
@@ -427,7 +437,10 @@ final class Player: Screen, UIGestureRecognizerDelegate {
             }
         }
         ui.onActor = { [weak self] person in self?.showPerson(person) }
-        ui.timeline.direction = { [weak self] direction in self?.preview(direction == .left ? -1 : 1) }
+        ui.timeline.direction = { [weak self] direction in
+            if direction == .up { self?.revealPeople() }
+            else { self?.preview(direction == .left ? -1 : 1) }
+        }
         let target = id.flatMap { key in
             ui.names.first { $0.accessibilityIdentifier == key } ?? ui.subviews.first { $0.accessibilityIdentifier == key }
         }
@@ -565,7 +578,9 @@ final class Player: Screen, UIGestureRecognizerDelegate {
             if bar == nil { bar = overlay.place(ui,0,0,1920,1080) }
             ui.beginPreview(from:actual)
             strip = overlay.place(Filmstrip(), 0, 0, 1920, 1080)
-            ui.timeline.direction = { [weak self] dir in self?.preview(dir == .left ? -1 : 1) }
+            ui.timeline.direction = { [weak self] dir in
+                if dir == .left || dir == .right { self?.preview(dir == .left ? -1 : 1) }
+            }
             ui.onAction = { [weak self] _ in
                 guard let self else { return }
                 commitSeek(target, resume: wasPlaying)
@@ -601,6 +616,7 @@ final class Player: Screen, UIGestureRecognizerDelegate {
 
     private func revealPeople() {
         pause()
+        publish()
         let people = members()
         if let one = people.first {
             controls(on: "scene." + (one.Id ?? one.Name))
@@ -623,7 +639,7 @@ final class Player: Screen, UIGestureRecognizerDelegate {
     }
 
     private func allPeople() {
-        pause()
+        if projection?.playing == true { pause(); publish() }
         let rows = (item.People ?? []).filter { $0.Id?.isServiceID == true }.map { person in
             (((person.Role ?? "").isEmpty ? person.Type ?? "Credit" : person.Role ?? ""), person.Name, { [weak self] in
                 guard let self else { return }

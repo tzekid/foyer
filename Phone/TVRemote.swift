@@ -33,10 +33,10 @@ struct TVRemote: View {
                             Button("Choose another TV") { selected = nil }
                                 .disabled(sending != nil)
                         }
-                        Handset(target:screen,gallery:room.gallery,busy:sending != nil,
+                        Handset(target:screen,room:room,busy:sending != nil,
                                 send:{ command in send(command,to:screen) },
                                 stop:{ confirm = screen })
-                            .id(screen.id + "." + screen.item.id)
+                            .id(screen.id + "." + screen.item.id + "." + (screen.sourceID ?? ""))
                     } else if !screens.isEmpty {
                         devices
                     } else if checked {
@@ -184,7 +184,8 @@ struct TVRemote: View {
 
 private struct Handset: View {
     let target: TVSession
-    let gallery: Gallery
+    let room: ScreeningRoom
+    @State private var showCast = false
     let busy: Bool
     let send: (TVSession.Action) -> Void
     let stop: () -> Void
@@ -193,7 +194,7 @@ private struct Handset: View {
     var body: some View {
         VStack(alignment:.leading,spacing:15) {
             ZStack(alignment:.bottomLeading) {
-                ArtworkView(target.item.landscape,in:gallery,width:900,fallback:target.item.poster)
+                ArtworkView(target.item.landscape,in:room.gallery,width:900,fallback:target.item.poster)
                 LinearGradient(colors:[.clear,.black.opacity(0.82)],startPoint:.center,endPoint:.bottom)
                 Label(target.name,systemImage:"tv").font(.headline).padding(14)
             }
@@ -223,8 +224,14 @@ private struct Handset: View {
                 skip(10)
             }
             .buttonStyle(.plain).frame(maxWidth:.infinity)
-            Button("Stop on TV",systemImage:"stop.fill",action:stop)
-                .buttonStyle(CinemaButton()).frame(maxWidth:.infinity).padding(.top,8)
+            HStack(spacing:10) {
+                Button("Cast",systemImage:"person.2.fill") { showCast = true }
+                    .accessibilityLabel("Cast on TV")
+                Button("Stop on TV",systemImage:"stop.fill",action:stop)
+            }.buttonStyle(CinemaButton()).frame(maxWidth:.infinity).padding(.top,8)
+        }
+        .sheet(isPresented:$showCast) {
+            TVCast(room:room,session:target)
         }
         .disabled(busy)
         .overlay(alignment:.topTrailing) {

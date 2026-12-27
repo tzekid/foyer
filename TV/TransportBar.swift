@@ -77,7 +77,7 @@ final class SceneButton: Control {
 }
 
 final class TransportBar: Plane {
-    let timeline = RemotePad(id: "Timeline", label: "Playback position", keys: [.left,.right])
+    let timeline: RemotePad
     private let rail = Plane()
     private let elapsed = UILabel()
     private let end = UILabel()
@@ -93,7 +93,10 @@ final class TransportBar: Plane {
 
     init(item: Title, length: Int64, gallery: Gallery, cast: [Credit], paused: Bool, hasTracks: Bool, preview: Bool, skip: String? = nil) {
         self.length = length
+        let up = !preview && cast.isEmpty && item.People?.contains(where: { $0.Id?.isServiceID == true }) == true
+        timeline = RemotePad(id:"Timeline",label:"Playback position",keys:up ? [.left,.right,.up] : [.left,.right])
         super.init()
+        if up { timeline.accessibilityHint = "Up opens the cast." }
         place(Tint([.clear,.black.withAlphaComponent(0.39),.black.withAlphaComponent(0.93)],
                    at: [0,0.44,1]), 0, 495, 1920, 585)
         place(timeline, 74, 889, 1772, 39)

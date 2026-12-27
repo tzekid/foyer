@@ -8,6 +8,8 @@ struct TVSession: Identifiable, Sendable {
     let device: String
     let name: String
     let item: Title
+    let sourceID: String?
+    let hasTime: Bool
     let position: Int64
     let paused: Bool
     let canSeek: Bool
@@ -30,6 +32,7 @@ struct TVSession: Identifiable, Sendable {
             let IsPaused: Bool?
             let CanSeek: Bool?
             let PositionTicks: Int64?
+            let MediaSourceId: String?
         }
     }
 
@@ -46,6 +49,7 @@ struct TVSession: Identifiable, Sendable {
                   let title = row.NowPlayingItem, title.play, title.id.isServiceID,
                   let state = row.PlayState, let paused = state.IsPaused else { return nil }
             return Self(id:id,device:device,name:row.DeviceName ?? "Apple TV",item:title,
+                        sourceID:state.MediaSourceId,hasTime:(state.PositionTicks ?? -1) >= 0,
                         position:max(0,state.PositionTicks ?? 0),paused:paused,
                         canSeek:state.CanSeek == true && title.duration > FilmTime.unit && title.duration < Int64.max/2,
                         checked:ServerClock.date(row.LastPlaybackCheckIn) ?? .now)
@@ -80,7 +84,7 @@ struct TVSession: Identifiable, Sendable {
         func latest() async throws -> Self? {
             try await Self.find(in:library,device:device).first { $0.id == id && $0.device == device }
         }
-        guard let current = try await latest(), current.item.id == item.id else { throw Problem.changed }
+        guard let current = try await latest(), current.item.id == item.id, current.sourceID == sourceID else { throw Problem.changed }
         var query = [String:String]()
         let command: String
         var destination: Int64?
@@ -114,7 +118,7 @@ struct TVSession: Identifiable, Sendable {
                 if case .stop = action { return nil }
                 throw Problem.changed
             }
-            guard update.item.id == item.id else { throw Problem.changed }
+            guard update.item.id == item.id, update.sourceID == sourceID else { throw Problem.changed }
             switch action {
             case .stop: continue
             case .pause where update.paused, .resume where !update.paused: return update
