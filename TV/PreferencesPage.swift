@@ -49,7 +49,7 @@ final class Captions: Plane {
 final class PreferencesPage: LibraryPage {
     enum Part: String, CaseIterable {
         case captions = "Subtitles", audio = "Sound", movement = "Motion", viewer = "Who’s watching"
-        case server = "Server", episode = "After an episode", about = "About Foyer"
+        case server = "Server", episode = "After an episode", remote = "TV remote", about = "About Foyer"
     }
 
     private lazy var value = Preferences.forViewer(library.account)
@@ -106,6 +106,7 @@ final class PreferencesPage: LibraryPage {
             .audio:Preferences.name(value.audio, default:"Jellyfin"),
             .episode:value.continueSeries ? "Play next after 10s" : "Ask each time",
             .movement:value.reducedMotion || UIAccessibility.isReduceMotionEnabled ? "Reduced" : "Standard",
+            .remote:value.allowsRemote ? "On" : "Off",
             .viewer:library.account.viewer.Name, .server:library.account.name, .about:version
         ]
         for (part,item) in rows {
@@ -206,6 +207,10 @@ final class PreferencesPage: LibraryPage {
             detail.fitted("Choose what happens when the credits end. You can always cancel with Back.",0,132,695,36,lines:4)
             row("Next episode", \.continueSeries, [("Ask each time",false),("Play after 10s",true)], at:349)
             detail.fitted("Shuffle follows the order you previewed. Foyer keeps your usual episode ready on this TV.",0,535,683,32,lines:5,color:Ink.muted)
+        case .remote:
+            detail.fitted("Let devices signed in as \(library.account.viewer.Name) pause, resume, seek or stop a video on this TV.",0,134,699,36,lines:5)
+            row("Allow control", \.allowsRemote, [("Off",false),("On",true)], at:402)
+            detail.fitted("Start a video here. On iPhone, open Watch in Foyer, tap TV Remote and choose this TV.",0,603,683,32,lines:5,color:Ink.muted)
         case .about:
             detail.fitted(version,0,137,702,41)
             detail.fitted("Foyer plays films and episodes from your Jellyfin library. Your server keeps your place.",0,238,689,34,lines:5)

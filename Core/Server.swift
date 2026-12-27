@@ -96,6 +96,13 @@ struct Server: Sendable, Hashable, Codable {
 }
 
 extension String {
+    func matchesViewer(_ id: String) -> Bool {
+        let value = replacingOccurrences(of:"-",with:"")
+        return value.utf8.count == 32 && value.utf8.allSatisfy {
+            (48...57).contains($0) || (65...70).contains($0) || (97...102).contains($0)
+        } && value.lowercased() == id.replacingOccurrences(of:"-",with:"").lowercased()
+    }
+
     var isServiceID: Bool {
         !isEmpty && utf8.count <= 128 &&
         utf8.allSatisfy { (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || $0 == 45 || $0 == 95 }

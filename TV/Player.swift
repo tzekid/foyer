@@ -13,6 +13,7 @@ final class Player: Screen, UIGestureRecognizerDelegate {
     private let graphic = PictureCaptions()
     private var projection: Projection?
     private var viewing: Viewing?
+    private var remote: Task<Void,Never>?
     private var timed: SceneCredits?
     private var strip: Filmstrip?
     private var bar: TransportBar?
@@ -254,7 +255,21 @@ final class Player: Screen, UIGestureRecognizerDelegate {
         publish()
     }
 
+    private func listenForRemote() {
+        guard remote == nil, !closeAfterReport, !away, !disposed, let viewing,
+              Preferences.forViewer(library.account).allowsRemote else { return }
+        remote = Task { [weak self,weak viewing,library] in
+            await RemoteListener.listen(in:library) { [weak self,weak viewing] command in
+                guard !Task.isCancelled, let self, let viewing, self.viewing === viewing,
+                      navigation?.topViewController === self else { return }
+                handle(command)
+            }
+        }
+    }
+
     private func cancelWork() {
+        remote?.cancel()
+        remote = nil
         job?.cancel()
         clock?.cancel()
         report?.cancel()
@@ -662,6 +677,7 @@ private extension Player {
     func handle(_ result: Viewing.Result) {
         switch result {
         case .saved(let place):
+            listenForRemote()
             pendingFailure = nil
             if let order, order.queue != nil, !closeAfterReport {
                 order.remember(item,finished:false,for:library.account,receipt:place)
@@ -728,6 +744,8 @@ private extension Player {
         pause()
         guard settled, let viewing, let frame = sample() else { leaveWithoutWriting(); return }
         closeAfterReport = true
+        remote?.cancel()
+        remote = nil
         remember()
         clear(.leaving)
         clock?.cancel()

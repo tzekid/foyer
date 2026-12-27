@@ -40,7 +40,7 @@ open Foyer.xcodeproj
 
 **On Mac**, use ⌘F to search by title, person or year. The arrow keys move between posters. Press Return for the full page and ⌘[ to go back.
 
-**On iPhone**, watch directly on the phone. Choose a season, jump to an episode or read about it before playing. Tap a cast member to see their other films on your server.
+**On iPhone**, watch directly on the phone. Choose a season, jump to an episode or read about it before playing. Tap a cast member to see their other films on your server. Or use [TV Remote](Docs/Setup.md#use-your-iphone-as-a-remote) to pause, skip, seek or stop a video on Apple TV.
 
 | Apple TV | iPhone |
 | --- | --- |
@@ -54,7 +54,7 @@ These are native app captures from a local Jellyfin demo library. The iPhone exa
 
 The preview plays original files directly. If a title needs the server to convert it, keep another player handy. It uses ordinary Jellyfin credits. Identifying people at a particular second requires a timing sheet for that exact file.
 
-Keep the [earlier household app](https://github.com/tzekid/foyer/tree/a604fa1a3a797c836e17edd578afd67038b762ae) if you use the phone remote, server storage tools or downloads. Give this preview a separate bundle identifier. The [previous TV preview](https://github.com/tzekid/foyer/tree/1ab07b4ea45b5667af0dd1d06904147bece8d668) is also available.
+Keep the [earlier household app](https://github.com/tzekid/foyer/tree/a604fa1a3a797c836e17edd578afd67038b762ae) for sending titles to the TV from your phone, managing server storage or downloading titles. Give this preview a separate bundle identifier. The [previous TV preview](https://github.com/tzekid/foyer/tree/1ab07b4ea45b5667af0dd1d06904147bece8d668) is also available.
 
 ## Inside the app
 

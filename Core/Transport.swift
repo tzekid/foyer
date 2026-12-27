@@ -81,6 +81,20 @@ final class Transport: Sendable {
         return request
     }
 
+    #if os(tvOS)
+    func playbackSocket() throws -> URLSessionWebSocketTask {
+        var request = try request("socket")
+        guard let url = request.url, var address = URLComponents(url:url,resolvingAgainstBaseURL:false),
+              address.scheme == "https" || address.scheme == "http" else { throw Failure.address }
+        address.scheme = address.scheme == "https" ? "wss" : "ws"
+        guard let socketURL = address.url else { throw Failure.address }
+        request.url = socketURL
+        let socket = session.webSocketTask(with:request)
+        socket.maximumMessageSize = 512 * 1024
+        return socket
+    }
+    #endif
+
     private func send(_ path: String, query: [String:String] = [:],
                       method: String = "GET", data: Data? = nil, accept: String = "application/json") async throws -> Data {
         var r = try request(path, query: query)

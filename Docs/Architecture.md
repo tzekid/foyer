@@ -30,6 +30,12 @@ The application builds authenticated media requests from the server you chose. [
 
 [Watch](../TV/Home.swift) draws the first usable row while recommendations load. If the viewer has moved down, later results can add rows below, without inserting a card in front of the remote. [Gallery](../Playback/Gallery.swift) combines simultaneous image requests and decodes at the requested size away from the screen update. The Mac and phone [catalog](../Screens/Shelves.swift) indexes entries for local filtering. A changed favorite or played item invalidates its entry instead of making both catalogs download every page again.
 
+### Remote playback
+
+The [TV listener](../TV/RemoteListener.swift) connects to Jellyfin only after playback has been reported and this viewer has opted in. It accepts playback commands for the same viewer. The [iPhone remote](../Phone/TVSession.swift) checks the selected session, device and item before sending each command. A delivery receipt alone does not confirm that a picture changed. The phone waits for the TV to report the result. It never resends an unconfirmed seek.
+
+The protocol addresses a session. A change of title between that last check and delivery can still race a command. Closing the player cancels its listener. A new player owns the next connection.
+
 ### People and scenes
 
 A title’s cast comes from Jellyfin. [SceneCredits](../Core/SceneCredits.swift) can narrow that list when a timed track matches the server, item, source, tag, file size and duration. Every interval needs a known person and matching role. The start counts and the end does not. A different cut, a gap in the track or missing data leaves ordinary credits available. There is no face recognition or general-purpose timeline service.

@@ -17,6 +17,13 @@ struct Preferences: Codable {
     var reducedMotion = false
     var continueSeries = true
 
+    // Absent in older saved preferences. Enabling control is a per-viewer choice.
+    private var phoneControl: Bool?
+    var allowsRemote: Bool {
+        get { phoneControl == true }
+        set { phoneControl = newValue }
+    }
+
     private static func key(_ user: Account) -> String {
         "preferences." + user.serverID + "." + user.viewer.Id
     }

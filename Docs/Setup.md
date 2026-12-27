@@ -28,6 +28,12 @@ open Foyer.xcodeproj
 
 For **My Mac** or a simulator, choose the scheme and press **⌘R**. A local Mac build may only keep the current session. If the sign-in screen offers to remember you, it stores the sign-in in Keychain. Simulator builds are intentionally silent.
 
+### Stay signed in on Mac
+
+If you want Foyer to remember you, select the **FoyerMac** target. Choose your team under **Signing & Capabilities** and set a unique bundle identifier. In **Build Settings** for that target, set **Code Signing Entitlements** to `Tools/MacKeychain.entitlements`. Run again. Choose **Stay signed in** when you connect. Foyer saves the Jellyfin session in its own Keychain group. It never saves your password.
+
+Local builds work without this step. Leave **Code Signing Entitlements** empty for an unsigned local build.
+
 ## On a TV or iPhone
 
 You can leave an earlier Foyer installed. Use a different bundle identifier for this preview. Keep that new identifier for later updates so the system can find your saved settings.
@@ -47,6 +53,16 @@ Enter your server address in Foyer. If asked, allow access to the local network.
 Open **Settings → Quick Connect** in a Jellyfin client where you’re already signed in. Enter the code displayed in Foyer and authorize it. The library should appear on the new device. If [Quick Connect](https://jellyfin.org/docs/general/server/quick-connect/) is disabled or unavailable, choose **Use a password** in Foyer.
 
 For a first check, start a film, pause it somewhere in the middle and leave playback. Open the same viewer’s library on your other device. Pick the film in Watch and check where it starts. Jellyfin can discard a position very close to the start or end.
+
+## Use your iPhone as a remote
+
+1. On Apple TV open **Settings → TV remote** in Foyer. Turn **Allow control** on for your viewer. Other devices signed in as this viewer can now control playback.
+2. Start a film or episode there. On iPhone, sign in to the same Jellyfin server as the same viewer.
+3. In **Watch**, tap the remote beside Settings. If several TVs are playing, choose one. Check the title, then play, pause, jump ten seconds or drag to a new position. Stopping playback asks for confirmation.
+
+<img src="Remote.jpg" alt="The iPhone remote shows Tears of Steel paused on Apple TV with playback controls and the remaining time." width="260">
+
+The TV appears while it has a video open. If you see no TV, check the viewer, the setting and the connection on both devices, then tap **Check again**. Jellyfin needs a working WebSocket connection. Turn **Allow control** off on the TV to stop using this feature.
 
 ## If something goes wrong
 

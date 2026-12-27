@@ -2,6 +2,9 @@ import SwiftUI
 
 struct WatchView: View {
     let room: ScreeningRoom
+    #if os(iOS)
+    @State private var remote = false
+    #endif
     @State private var feed: Tonight?
     @State private var recommendations: [WatchShelf] = []
     @State private var selected: String?
@@ -23,6 +26,14 @@ struct WatchView: View {
                     HStack {
                         Text("Watch").font(.marquee(39)).accessibilityAddTraits(.isHeader)
                         Spacer()
+                        Button { remote = true } label: {
+                            Image(systemName:"appletvremote.gen4")
+                                .font(.system(size:23,weight:.medium))
+                                .frame(width:44,height:44)
+                                .background(.white.opacity(0.09),in:.circle)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("TV Remote")
                         settings
                     }
                     .padding(.horizontal,18)
@@ -64,6 +75,9 @@ struct WatchView: View {
         }
         .background(Light.backdrop(cool:true))
         .task(id:room.refresh) { await load() }
+        #if os(iOS)
+        .sheet(isPresented:$remote) { TVRemote(room:room) }
+        #endif
     }
 
     private var settings: some View {
