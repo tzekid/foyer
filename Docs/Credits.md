@@ -1,8 +1,12 @@
 # Film and artwork credits
 
-The original artwork and the film in [Watch](Watch.jpg), [Films](Films.jpg) and [Preview](Preview.jpg) belong to their credited creators. The screenshots show the tvOS app rendering posters and backdrops from a local library. Foyer crops and scales the artwork and adds its own text, progress indicators and shading.
+The screenshots show Foyer running against a local Jellyfin library of demo titles. The apps scale artwork to fit and add text, controls and shading. Screenshots are converted to JPEG for the web. The demo media, credits and pictures are separate from the app. No endorsement is implied.
 
-The playback capture uses [Big Buck Bunny](https://peach.blender.org/about/) © 2008 Blender Foundation / [www.bigbuckbunny.org](https://peach.blender.org/), under [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). The lab file contains the video without its soundtrack.
+## Tears of Steel
+
+[Tears of Steel](https://mango.blender.org/) · (CC) Blender Foundation | [mango.blender.org](https://mango.blender.org/about/) · 2012 · [CC BY 3.0][by3].
+
+The [poster](https://commons.wikimedia.org/wiki/File:Tos-poster.png) appears in the film grid. Its footer logos belong to their respective owners. The backdrop, preview frames and portraits in the cast example come from a smaller, silent copy of the film. The demo uses selected time ranges marked by hand. [Film credits](https://studio.blender.org/projects/tears-of-steel/pages/credits/) · [Casting notes](https://mango.blender.org/production/actor-line-up-movie-stars-derek-de-lint-sergio-hasselbaink-and-more/).
 
 ## Posters and stills
 

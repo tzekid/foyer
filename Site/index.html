@@ -3,65 +3,76 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Foyer · Jellyfin on Apple TV</title>
-  <meta name="description" content="Browse your Jellyfin library, preview a scene and return to the same film on Apple TV. Build the tvOS preview on a Mac with Xcode.">
-  <meta name="theme-color" content="#111113">
+  <title>Foyer · Jellyfin on Apple TV, iPhone and Mac</title>
+  <meta name="description" content="Play your Jellyfin library on Apple TV, iPhone and Mac. Browse films, shuffle episodes and pick up where you left off. Build the native preview with Xcode.">
+  <meta name="theme-color" content="#101012">
   <link rel="canonical" href="https://foyer.plosca.ru/">
-  <meta property="og:title" content="Foyer · Jellyfin on Apple TV">
-  <meta property="og:description" content="Find an episode by name, preview a scene and pick up where you left off. Try the tvOS source preview with Xcode.">
+  <meta property="og:title" content="Foyer · Jellyfin on Apple TV, iPhone and Mac">
+  <meta property="og:description" content="Pick a film from your own library and keep watching on another screen. A native preview you can build on a Mac.">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://foyer.plosca.ru/">
-  <meta property="og:image" content="https://foyer.plosca.ru/Docs/Watch.jpg">
+  <meta property="og:image" content="https://foyer.plosca.ru/Docs/Films.jpg">
   <meta property="og:image:width" content="1920">
   <meta property="og:image:height" content="1080">
-  <meta property="og:image:alt" content="Foyer on Apple TV with four films in Continue watching.">
+  <meta property="og:image:alt" content="Tears of Steel selected among thirteen favorite films in Foyer.">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="icon" href="light.svg" type="image/svg+xml">
   <link rel="stylesheet" href="foyer.css">
+  <script defer src="tour.js"></script>
 </head>
 <body>
   <header>
-    <a class="word" href="#top"><img width="34" height="34" src="light.svg" alt="">Foyer</a>
-    <nav aria-label="Foyer"><a href="#install">Install</a><a href="https://github.com/tzekid/foyer">GitHub <span aria-hidden="true">↗</span></a></nav>
+    <a class="word" href="./"><img width="34" height="34" src="light.svg" alt="">Foyer</a>
+    <nav aria-label="Foyer">
+      <a href="https://github.com/tzekid/foyer">GitHub <span aria-hidden="true">↗</span></a>
+      <a class="build" href="#install">Build Foyer</a>
+    </nav>
   </header>
-  <main id="top">
-    <div class="intro">
-      <h1>Jellyfin on Apple TV</h1>
-      <p>Find an episode by name, preview a scene and pick up where you left off.</p>
-    </div>
-    <section class="tour" aria-label="Inside Foyer">
-      <div class="panel" id="watch"><figure>
-        <a href="../Docs/Watch.jpg" aria-label="Open the full Watch screen"><img src="../Docs/Watch.jpg" width="1920" height="1080" fetchpriority="high" alt="Continue watching on Apple TV with four films, progress bars and a finish time for Charge"></a>
-        <figcaption>Press Play/Pause on a film to get straight back to it.</figcaption>
-      </figure></div>
-      <div class="panel" id="films"><figure>
-        <a href="../Docs/Films.jpg" aria-label="Open the full Films screen"><img src="../Docs/Films.jpg" width="1920" height="1080" loading="lazy" alt="Two rows of six posters in Films with Big Buck Bunny selected"></a>
-        <figcaption>Press Back once to reach the sections, even from deep in a library.</figcaption>
-      </figure></div>
-      <div class="panel" id="preview"><figure>
-        <a href="../Docs/Preview.jpg" aria-label="Open the full seek preview"><img src="../Docs/Preview.jpg" width="1920" height="1080" loading="lazy" alt="Big Buck Bunny with a preview frame and its time above the playhead"></a>
-        <figcaption>Pause, then swipe or press Left or Right to preview a scene. Select plays from there. Back cancels.</figcaption>
-      </figure></div>
-    </section>
-    <section id="install">
-      <h2>Try Foyer</h2>
-      <div>
-        <p>This is a source preview for tvOS 26. To try it in the simulator, you’ll need an Apple silicon Mac with Xcode and access to a Jellyfin server. There’s no App Store download.</p>
-        <ol>
-          <li><a href="https://github.com/tzekid/foyer/archive/refs/heads/master.zip">Download the source ZIP</a>, unzip it and open <code>Foyer.xcodeproj</code>. Let Xcode download the player libraries.</li>
-          <li>Choose <strong>Foyer</strong> and an Apple TV simulator, then press Run. If the simulator is missing, install tvOS in Xcode → Settings → Components.</li>
-          <li>Enter your Jellyfin address, for example <code>192.168.1.10:8096</code> at home. Use <strong>Quick Connect</strong> from a signed-in Jellyfin app or enter your username and password.</li>
-        </ol>
-        <p>To install on Apple TV, <a href="https://github.com/tzekid/foyer/blob/master/Docs/Setup.md#on-an-apple-tv">pair the TV and set up signing in Xcode</a>. A free Personal Team install lasts seven days. Playback has only been tested in the simulator.</p>
-        <p>Foyer plays the original files. Some formats and slow connections may fail. This preview leaves out the iPhone remote and episode shuffle. <a href="https://github.com/tzekid/foyer#before-switching">How to keep the earlier version</a>.</p>
+  <main>
+    <section class="tour" aria-labelledby="heading">
+      <div class="lead">
+        <h1 id="heading">Jellyfin on Apple&nbsp;TV, iPhone and Mac</h1>
+        <p>Start a film on the sofa. Pick it up on your phone.</p>
       </div>
+      <div class="stage">
+        <figure id="tv" data-name="Apple TV">
+          <a class="screen" href="../Docs/Films.jpg" aria-label="Open the full Apple TV screenshot">
+            <img src="../Docs/Films.jpg" width="1920" height="1080" fetchpriority="high" alt="The Siri Remote is focused on Tears of Steel. The film’s story and finish time appear next to a grid of thirteen favorites.">
+          </a>
+          <figcaption><strong>Apple TV</strong><span>Move across the posters to read about a film. Back brings you to the same spot, even hundreds of titles down.</span></figcaption>
+        </figure>
+        <figure id="phone" data-name="iPhone">
+          <a class="screen" href="../Docs/Preview.jpg" aria-label="Open the full iPhone screenshot">
+            <img src="../Docs/Preview.jpg" width="1170" height="2532" loading="lazy" alt="Tears of Steel paused on iPhone. The picture stays in view above the cast.">
+          </a>
+          <figcaption><strong>iPhone</strong><span>Pause to look up an actor without covering the picture. This scene uses hand-timed credits for <em>Tears of Steel</em>. Other films show the cast supplied by your server.</span></figcaption>
+        </figure>
+        <figure id="mac" data-name="Mac">
+          <a class="screen" href="../Docs/Watch.jpg" aria-label="Open the full Mac screenshot">
+            <img src="../Docs/Watch.jpg" width="1196" height="746" loading="lazy" alt="A film in Foyer on Mac, with the story, playback choices and cast together.">
+          </a>
+          <figcaption><strong>Mac</strong><span>Check the cast and available tracks before you play. Select a face to see what else they’re in on your server.</span></figcaption>
+        </figure>
+      </div>
+    </section>
+    <section class="guide" id="install" aria-labelledby="build">
+      <div>
+        <h2 id="build">Build Foyer</h2>
+        <p>Bring your Jellyfin login and a Mac with Xcode. This preview comes as source. There’s no App Store download yet.</p>
+        <a href="https://github.com/tzekid/foyer/blob/master/Docs/Setup.md">Full setup guide <span aria-hidden="true">↗</span></a>
+      </div>
+      <ol>
+        <li><a href="https://github.com/tzekid/foyer/archive/refs/heads/master.zip">Download the ZIP</a> and unzip it. Open Terminal, type <code>cd</code> and a space, drag in the folder and press Return.</li>
+        <li>Run <code>bash Tools/prepare</code> to prepare the player. When it finishes, open <code>Foyer.xcodeproj</code>.</li>
+        <li>For the quickest start, choose <b>Foyer Mac → My Mac</b> and press <kbd>⌘R</kbd>. For a TV or phone, <a href="https://github.com/tzekid/foyer/blob/master/Docs/Setup.md#on-a-tv-or-iphone">set up your device</a> first.</li>
+        <li>Enter your server address. Confirm the code in Jellyfin under <b>Settings → Quick Connect</b> or sign in with a password.</li>
+      </ol>
     </section>
   </main>
   <footer>
-    <span>Foyer is independent of Jellyfin.</span>
-    <a href="https://github.com/tzekid/foyer/blob/master/Docs/Credits.md">Film and artwork credits</a>
+    <span>Foyer plays original files from your server.</span>
+    <a href="https://github.com/tzekid/foyer/blob/master/Docs/Credits.md">Film credits</a>
     <a href="https://github.com/tzekid/foyer/blob/master/Docs/Architecture.md">How it works</a>
   </footer>
-  <script src="tour.js"></script>
 </body>
 </html>

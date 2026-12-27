@@ -1,42 +1,65 @@
-# Install the TV preview
+# Run Foyer
 
-You need a Mac with Xcode, an Apple TV with tvOS 26 or later and your own Jellyfin login. The simulator build requires an Apple silicon Mac. Ask whoever manages the server for its web address. The preview was built with Xcode 27.3 and exercised in the tvOS 26.4 simulator with Jellyfin 12.3. Physical TV playback is still unverified.
+You need your own Jellyfin server address and viewer account. Sign in once in a browser to check that you have the right address and can see the titles you expect. A server could look like `https://movies.example.org`, `nas:8096` or `https://example.org/jellyfin`. Leave off the web player’s `/web/index.html` and everything after it.
 
-**Already using Foyer?** Keep the earlier app if you use episode shuffle, the iPhone remote, Top Shelf or personal server tools. Give this preview a different bundle identifier in step 3. To reinstall the earlier app, [use the earlier source and instructions](../README.md#before-switching).
+Foyer is currently distributed as source. This setup uses an Apple silicon Mac, Xcode 27.3 and the platform support for the device you want to use. The project targets macOS 15, iOS 18 and tvOS 26 or newer. The earliest supported OS versions haven’t all been tested.
 
-## On an Apple TV
+## Prepare the player once
 
-1. Download the [ZIP](https://github.com/tzekid/foyer/archive/refs/heads/master.zip), unzip it, open `Foyer.xcodeproj` and let Xcode resolve packages.
-2. Put the Mac and Apple TV on the same local network with IPv6 enabled. On the TV, open **Settings → Remotes and Devices → Remote App and Devices** and leave it open. On the Mac, choose **Xcode → Open Developer Tool → [Device Hub](https://developer.apple.com/documentation/xcode/managing-your-simulated-and-physical-devices-in-device-hub)**. Click **+ → Pair Nearby Device…**, choose Apple TV and follow the code prompt. If the TV is already paired, skip this step.
-3. Sign in under **Xcode → Settings → Accounts** if needed. Select the blue **Foyer** project and the **Foyer** app target. Under **Signing & Capabilities** select your team, enable automatic signing and replace the example bundle identifier with a unique one. Keep that identifier for future updates.
-4. Choose the **Foyer** scheme and the TV as the destination, then Run. Xcode starts the app. On the TV’s Home Screen, look for **Foyer Preview**.
+1. Open Xcode to let it finish installing its tools. Get any missing runtimes under **Xcode → Settings → Components**.
+2. [Download the ZIP](https://github.com/tzekid/foyer/archive/refs/heads/master.zip), unzip it and find the folder that contains `Foyer.xcodeproj`. In Terminal type `cd ` followed by a space. Drag the folder from Finder into Terminal and press Return.
+3. Run `bash Tools/prepare`. The script downloads the pinned AetherEngine source and restricts its local streaming listener to this device. Wait until it says the engine is ready.
+4. Run `open Foyer.xcodeproj`. Give Xcode time to fetch the remaining packages. You don’t need XcodeGen, Lean or a second media server to run the app.
 
-With a free [Personal Team](https://developer.apple.com/help/account/basics/about-your-developer-account/), the app needs to be reinstalled every seven days. Run the project again with the same team and bundle identifier. A Personal Team can install up to three apps on each device.
+If you prefer Git, use these commands instead.
 
-## Connect
+```sh
+git clone https://github.com/tzekid/foyer.git
+cd foyer
+bash Tools/prepare
+open Foyer.xcodeproj
+```
 
-Use the server’s base address, including any path prefix. For instance, enter `https://media.example.org/jellyfin` if that is where the web interface starts. Use the final address because Foyer declines redirects for account and library requests. The player can follow media redirects. Prefer HTTPS with a trusted certificate. At home, enter the server’s numeric private IPv4 address and port, for example `192.168.1.10:8096`. Foyer asks before connecting over HTTP. For a secure server on a custom port, include `https://` explicitly. Local hostnames need HTTPS. Unencrypted connections can expose your credentials and viewing activity. Do not send them over untrusted networks.
+| Where to watch | Scheme in Xcode | Choose this destination |
+| --- | --- | --- |
+| Mac | **Foyer Mac** | My Mac |
+| Apple TV | **Foyer** | Your Apple TV or an Apple TV simulator |
+| iPhone | **Foyer iPhone** | Your iPhone or an iPhone simulator |
 
-[Quick Connect](https://jellyfin.org/docs/general/server/quick-connect/) requires a second device already signed in to the server. If it is disabled or the code expires, choose **Use name and password**. Back returns to the server address.
+For **My Mac** or a simulator, choose the scheme and press **⌘R**. A local Mac build may only keep the current session. If the sign-in screen offers to remember you, it stores the sign-in in Keychain. Simulator builds are intentionally silent.
 
-Before deleting Foyer or giving someone else access to your TV, open your profile. Move to the sign-out control beside your name and confirm **Sign out**. This removes the saved login and asks Jellyfin to end the session. Deleting and reinstalling the app alone kept the login in our simulator.
+## On a TV or iPhone
 
-Foyer keeps sign-in tokens in Keychain and remembers pending progress locally. It requests metadata, artwork, media and playback updates from the server you enter. Foyer adds no analytics service. The server and its operator can see activity. Use a separate test profile if you want to avoid changing watch history. Two installations signed into the same profile share history.
+You can leave an earlier Foyer installed. Use a different bundle identifier for this preview. Keep that new identifier for later updates so the system can find your saved settings.
 
-## Playback
+1. In **Xcode → Settings → Accounts**, sign in to your Apple Account. Under **Xcode → Open Developer Tool**, open [Device Hub](https://developer.apple.com/documentation/xcode/managing-your-simulated-and-physical-devices-in-device-hub).
+2. **Apple TV** — Put the Mac and TV on the same local network. On the TV open **Settings → Remotes and Devices → Remote App and Devices**. In Device Hub choose **+ → Pair Nearby Device**, select the TV and enter its code. Skip pairing if the TV is already listed.
+3. **iPhone** — Connect the phone with a cable, unlock it and choose **Trust** if prompted. For either device, follow Xcode’s prompts for [Developer Mode](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device).
+4. Select the blue Foyer project. Under **Targets** select **Foyer** for the TV or **FoyerPhone** for the phone. Under **Signing & Capabilities** select your team and turn on automatic signing. Change the example bundle identifier to a unique one such as `net.yourname.foyer.cinema` or `net.yourname.foyer.phone`. Use a different identifier per platform.
+5. Choose the matching scheme and the device. Press **⌘R** when you’re ready for Xcode to open the app on that screen. Look for **Foyer Cinema** on the Home Screen.
 
-Foyer asks Jellyfin for an original video file. It does not request server conversion in this preview. A connection that cannot sustain the file’s bitrate may stall. A file without reliable duration or seek information can play with jumping disabled. Audio and subtitle choices depend on the source.
+A free [Personal Team](https://developer.apple.com/support/compare-memberships/) has short-lived signing profiles. Expect to rebuild and reinstall after seven days. Apple also limits how many devices and apps you can sign this way.
 
-If a video stops early, try again from the last confirmed position. If Foyer asks where to continue, choose **This TV** for the place you reached here. The other option is **Jellyfin** for the place on the server, or **Start over** if the server has no saved time. Even a few seconds’ difference can trigger the question in this preview.
+## Connect to Jellyfin
 
-Jellyfin may start a video from the beginning if you left near the start, during the credits or partway through a short clip. A film you finished offline may still appear unfinished. You can mark it watched in Jellyfin.
+Enter your server address in Foyer. If asked, allow access to the local network. Use HTTPS when possible. Foyer asks before an unencrypted connection. Use that option only on a trusted local network. `localhost` means the device running the app. A TV or phone needs a name or address it can reach.
 
-Use **Search** for a series, film or episode title. **Sort & filter** in Films and Shows offers recent additions, release year and favorites. Press Select on a result for details or Play/Pause for direct playback.
+Open **Settings → Quick Connect** in a Jellyfin client where you’re already signed in. Enter the code displayed in Foyer and authorize it. The library should appear on the new device. If [Quick Connect](https://jellyfin.org/docs/general/server/quick-connect/) is disabled or unavailable, choose **Use a password** in Foyer.
+
+For a first check, start a film, pause it somewhere in the middle and leave playback. Open the same viewer’s library on your other device. Pick the film in Watch and check where it starts. Jellyfin can discard a position very close to the start or end.
 
 ## If something goes wrong
 
-- **Can’t find the server** — Open the same address in a browser on the local network. Check the port, the reverse proxy path and the server certificate.
-- **No titles** — Check that this Jellyfin user can see at least one video library in the web client. Try Refresh after a scan.
-- **Build or signing failed** — Check the selected team, bundle identifier, Xcode platform downloads and the first error in the build log. A simulator can build without a device profile.
+| What you see | What to try |
+| --- | --- |
+| Xcode can’t access AetherEngine | Close the project, run `bash Tools/prepare` in the folder with `Foyer.xcodeproj` and reopen it. The script leaves a different local copy intact. Move it aside first if you intend to use this version. |
+| A scheme or device is missing | Check the scheme against the table, install the matching platform in Xcode and check Device Hub. |
+| Signing failed | Check your team and bundle identifier on the app target for that device. A simulator can run without a device profile. |
+| The server doesn’t answer | Try the exact address in a browser, including port and proxy folder. If it redirects, enter the final Jellyfin server address. Check the certificate and Local Network permission. |
+| No films or shows appear | Confirm the same viewer can see a video library in Jellyfin. Check that viewing hours permit access and try again. |
+| Only one file fails | Try another title. The preview needs a direct-play source with a known duration. It does not request server transcoding. |
+| Two resume positions appear | Check both times. Choose the position on this device or the one saved on the server. Foyer asks when an interrupted save and later viewing disagree. |
 
-When reporting a problem, include the app build, platform, remote actions and what happened. Remove the server address, account details, paths, codes and media names from logs or screenshots before posting.
+For a useful problem report, include the app build, device, OS, the buttons you pressed and what happened. Remove private media names, server addresses, file paths, account details and sign-in codes.
+
+[Back to Foyer](../README.md) · [How it works](Architecture.md)

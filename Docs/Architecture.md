@@ -1,35 +1,51 @@
-# A playback session in Foyer
+# How Foyer keeps your place
 
-Follow a film from its poster to its saved position.
+Suppose you’re watching at 32 minutes, drag to 51 minutes, then press Back. A preview at 51 minutes can appear before the player decodes a single frame there. Sending the preview time to Jellyfin would make the next device open 19 minutes too far into the film.
 
-1. [Home](../TV/App/Home.swift) gives Watch, Films, Shows and Search their own content. [Wall](../TV/Views/Wall.swift) appends pages to a UIKit collection view. It remembers a title’s ID and its row. The scroll delegate keeps a pair of rows in view on the return trip. Restoring focus alone left an entire row split between the top and bottom.
-2. [Library](../Media/Jellyfin.swift) requests the selected account’s metadata. [Playback](../Media/Playback.swift) asks Jellyfin for an eligible direct-play source. API calls use an ephemeral URL session with redirects disabled. The stream URL carries item, device and session IDs. The access token goes in an HTTP header. Treat URLs as sensitive too.
-3. [Decoder](../TV/Player/Decoder.swift) owns the AetherEngine adapter. A profile reuses a single renderer. A separate extractor obtains stills without moving the playback clock. Playback uses the engine’s networking, which can follow redirects. The preview has been exercised against plain Jellyfin. Use caution behind proxies that set session cookies.
-4. [Player](../TV/Player/Player.swift) distinguishes preview, requested seek and confirmed position. A reported seek target alone can be optimistic. The adapter listens for the engine’s landing event. Back cancels a preview. An early ending offers recovery instead of marking the title complete.
-5. The profile’s local journal serializes reports. On reconnect, a difference between the last local and remote positions is a choice for the viewer. Comparing device clocks can lose a newer session. Jellyfin 12.3 can mark a file with unknown runtime watched on its first position update. For those files the client omits the position from automatic reports, closes tracking with the failure flag to suppress automatic completion, and writes the actual checkpoint through the user data API.
+Foyer keeps the preview, the player clock, the last confirmed picture and the server’s saved position separate. The TV can draw a filmstrip and the phone can show a single time under your finger. Both must wait for a seek to land before reporting a new place.
 
-## What Lean verifies
+## From selection to playback
 
-[Playback.lean](../Proof/Playback.lean) defines the transitions and generates the [C23 table](../Policy/Cells.inc) and [Swift domains](../Policy/Domains.swift). The app calls the same table. Building the app uses the checked-in output, so Xcode needs no Lean installation.
+| Decision | Where to look | Why |
+| --- | --- | --- |
+| Move the remote, touch or keyboard focus | [TV](../TV/Sections.swift), [poster grid](../TV/Wall.swift), [Mac and iPhone](../Screens/LibraryWindow.swift) | UIKit gives the Siri Remote a real focus target. SwiftUI uses navigation stacks on iPhone and a persistent selection and detail pane on Mac. |
+| Find the item to open | [Watch](../Core/Watch.swift), [episode guide](../Core/EpisodeGuide.swift) | Merge resume, next-up and local viewing evidence. Distinguish the next regular episode from a shuffle choice. |
+| Open an edition | [ViewingPlan and Viewing](../Core/Playback.swift), [tracks](../Core/Tracks.swift) | Ask Jellyfin for a playable source and current viewer data. Map the server’s stream numbers to the decoder’s track numbers, including external subtitles. |
+| Draw a frame | [Projection](../Playback/Projection.swift) | AetherEngine and FFmpeg handle media. The view and the system remote use the same commands. |
+| Return to the right place | [LocalPlace](../Core/Places.swift), [TV player](../TV/Player.swift), [Mac and phone player](../Screens/Screening.swift) | Keep a recovery note through a failed stop, sleep or an interrupted connection. Check the viewer and edition before offering a resume point. |
 
-The proof covers which events must emit start, progress and stop, a closed session staying closed over arbitrary later inputs, the limit of one logical stop per reducer instance, stale event rejection, and the destinations of modeled Back transitions. A decoder error, misclassified event, lost network request or actual focus trap lies outside those theorems.
+The app targets use Swift 6 with complete concurrency checking. The two UI layers own platform behavior, including the TV focus engine and AppKit termination. Playback preparation, presentation, command types, track selection, progress reconciliation and the episode order live below them. The player adapters still own different presentation state machines.
 
-To reproduce the checks, install the pinned [Lean toolchain](../lean-toolchain), a C23 compiler and Swift 6. From the repository root run
+### What gets written, and when
 
-```sh
-Proof/check
-```
+1. **Open.** Resolve the media source from the server. Refuse an unknown duration. On the test server an unknown length could turn the first report into a completed viewing.
+2. **Preview.** Pause the main picture. The filmstrip can fetch keyframes while the last stable position stays available. Cancelling leaves that position alone.
+3. **Commit.** Tell the engine to seek. Wait for a displayed picture before allowing a progress write. Rapid seeks supersede older work.
+4. **Report.** Serialize writes for the active viewer. Check progress on the server before sending a report and read it back after. The extra requests help detect viewing on another device and Jellyfin’s treatment of the beginning and end of a film. A second client could write between the checks.
+5. **Leave.** Save a local recovery point before waiting for a stop. A completed stop can clear its own receipt. A failure leaves a choice if the server and local copy later disagree.
 
-This checks theorem dependencies, regenerates and compares both files, passes every cell through the compiled C and Swift consumers, and tries intentionally broken rules. After a deliberate rule change, run `Proof/check --write` and review the generated changes.
+The application builds authenticated media requests from the server you chose. [Transport](../Core/Transport.swift) rejects redirects and uses an ephemeral session. [Tools/prepare](../Tools/prepare) checks a pinned engine source, applies a loopback-only listener change and checks the result. The local relay should stay on the playing device. AirPlay and playback through external receivers have not been qualified.
 
-## What still needs to run
+### Browsing while the server is busy
 
-The [simulator journey](../Journeys/Viewing.swift) exercises login, playback, preview cancellation, a committed seek, Back, process restart, resume and a trip through the Apple TV Home Screen. It expects a fresh, silenced 1080p tvOS 26.4 simulator with English controls and a disposable Jellyfin at `http://127.0.0.1:18886`. Enable Quick Connect and create a local test user called `Movie Night` with an empty password, no admin permissions, and a visible film library. Bind the server to loopback only. Its first alphabetical film must be an unplayed, directly playable video about ten minutes long with a known duration. The development run used a silent copy of *Big Buck Bunny*. This test changes that user’s watch history. Never use a personal profile.
+[Watch](../TV/Home.swift) draws the first usable row while recommendations load. If the viewer has moved down, later results can add rows below, without inserting a card in front of the remote. [Gallery](../Playback/Gallery.swift) combines simultaneous image requests and decodes at the requested size away from the screen update. The Mac and phone [catalog](../Screens/Shelves.swift) indexes entries for local filtering. A changed favorite or played item invalidates its entry instead of making both catalogs download every page again.
 
-Open the Foyer scheme and run the journey in Xcode’s Test navigator. Inspect the screenshots. Returning from Home should show a paused frame. After Play and one more skip, verify the server’s resume time a little past one minute. The TV simulator mutes video in Foyer. Simulator system sounds are independent.
+### People and scenes
 
-The checked-in Xcode project is generated from [project.yml](../project.yml) with [XcodeGen](https://github.com/yonaskolb/XcodeGen). Only regenerate it when the source layout or settings change.
+A title’s cast comes from Jellyfin. [SceneCredits](../Core/SceneCredits.swift) can narrow that list when a timed track matches the server, item, source, tag, file size and duration. Every interval needs a known person and matching role. The start counts and the end does not. A different cut, a gap in the track or missing data leaves ordinary credits available. There is no face recognition or general-purpose timeline service.
 
-## Limits
+## Reproduce the checks
 
-Direct play, simulated remote navigation and short playback runs do not establish device performance, HDR output, audio fidelity or accessibility. Client support also depends on the server’s libraries and permissions. Review [dependency notices](../Licenses/Readme.txt) and distribution obligations separately before distributing any binary.
+Open the [setup guide](Setup.md) for a normal build. The generated Xcode project is checked in. If you edit [project.yml](../project.yml), run [XcodeGen](https://github.com/yonaskolb/XcodeGen) after preparing the local dependency and inspect the project changes.
+
+With Lean 4.37.1 on your path, run `bash Proof/check` from the repository root. [Decisions.lean](../Proof/Decisions.lean) contains the proofs and emits [Decisions.swift](../Core/Decisions.swift). The check audits declarations, compares the emitted Swift against the checked-in file and runs Swift against Lean’s outputs. Use `bash Proof/check --write` only when intentionally regenerating the file.
+
+The proof covers decision rules for reporting, session transitions, shuffle, resume and scene membership. It cannot certify a video decoder, a server response or a remote control. These are the most useful manual checks after changing that boundary.
+
+- Select a poster far down a library. Open it, return, switch sections and come back. Check the poster, its neighbors and the selection ring.
+- Pause, look ahead, cancel and confirm the original picture. Repeat, commit and leave playback. Reopen on another device with the same viewer.
+- Shuffle an episode while halfway through the series. Leave and check that the usual episode is still offered.
+- Disconnect during a stop. Restore the connection, advance from a second device and verify that the choice of times is understandable.
+- Try a film without a backdrop and a show with a single playable episode. Look for an unreadable title or a shuffle button with nowhere to go.
+
+The public preview is for direct play. The silent simulator journeys give evidence about navigation, timing and server state. Physical remote feel, sound, HDR, energy use and performance on a large home server need separate device checks.

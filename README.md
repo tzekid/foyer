@@ -1,21 +1,63 @@
 # Foyer
 
-An Apple TV client for a Jellyfin library. This working revision opens a real server with Quick Connect or a password, restores the signed-in viewer, and shows unfinished films and episodes in Watch. Move down to see favorites, related films and recent additions. Hide moves an item off Watch on this device. Choose Undo hide to bring it back. Press Down to read about a film or follow an actor into their profile. Back returns to the person you chose.
+**Watch your Jellyfin library on Apple TV, iPhone and Mac.** Start a film on the sofa, pick it up on your phone, or follow a familiar face to their other films on your server.
 
-Select an unfinished film to resume. Pause for the cast, or use Left and Right to look around without moving your place. Select to seek or press Back to cancel. A person’s name opens their profile and any additional photographs supplied by your server. Scene-specific names require exact timing data for your copy. Ordinary Jellyfin credits work without it.
+[Build Foyer](#build-foyer) · [See the app](https://foyer.plosca.ru/) · [How playback works](Docs/Architecture.md)
 
-Press Back from deep in a list to reach its section. Move left or right to switch sections. Films keeps your poster in place and shows the description beside it. Move up from the first row to sort, narrow the list or jump to a letter. Search by title, actor, year or genre. A person’s profile links to the films in your library.
+![Foyer on Apple TV. Thirteen favorite films, with Tears of Steel selected and its story beside the posters.](Docs/Films.jpg)
 
-In Shows, move up and down through the episodes. Pick a season or go straight to the next episode. Shuffle episodes deals one choice at a time. Try another, play that episode or return to the series. Your usual place stays separate on this device. At the end of a regular episode you have ten seconds to stop the next one starting. Change this in Settings under After an episode.
+On Apple TV, press **Back** from deep in a list to reach the sections. Move left or right, then come back to the poster you left. During a film, hold an arrow to scan. The picture and time move together. **Select** takes you there. **Back** keeps your place.
 
-## Running this revision
+Open a show and choose **Shuffle episodes**. See the first pick and what comes next before you press Play. Episodes already in progress and an established next episode stay out of the mix. Your usual place in the series stays on this device.
 
-Open `Foyer.xcodeproj` on an Apple silicon Mac with Xcode 27.3. Choose the **Foyer** scheme, pick an Apple TV simulator running tvOS 26 or later, and press Run. Enter your Jellyfin address. Enter the TV’s code in Jellyfin’s Quick Connect settings on a second device. You can also choose **Use a password**.
+## Build Foyer
 
-A server address can include a folder. HTTPS is the default for public servers. A private IP address can use HTTP after you confirm the unencrypted connection. Keep that option for a trusted network.
+This is a **source preview**. You need a Mac with Xcode, a Jellyfin server and a login. There’s no App Store download yet. The easiest first run is on the Mac itself.
 
-## Work in progress
+1. [Download the source](https://github.com/tzekid/foyer/archive/refs/heads/master.zip) and unzip it. Open Terminal, type `cd ` with a space, drag the unzipped folder into the window and press Return.
+2. Run these two lines. The first prepares the video engine. Let it finish before opening Xcode.
 
-This is a working revision of the new TV client. The player, interruption recovery and scene timing format are in development. Other Apple devices follow. Keep your current installation. The existing site and its screenshots describe the earlier build.
+```sh
+bash Tools/prepare
+open Foyer.xcodeproj
+```
 
-Shared Swift models live in [Core](Core) and the TV interface in [TV](TV). Run `Proof/check` with the pinned Lean toolchain to check the source rules and compare all generated decisions with Swift. [The Xcode project specification](project.yml) pins the video engine. Its [license notices](Licenses/Readme.txt) travel with the app.
+3. In Xcode choose **Foyer Mac → My Mac**, **Foyer → Apple TV**, or **Foyer iPhone → iPhone**. You can also choose a simulator. For a physical phone or TV, [pair the device and choose your signing team](Docs/Setup.md#on-a-tv-or-iphone). Press **⌘R**.
+4. Open **Foyer Cinema**, enter the address you use for Jellyfin and confirm the code on a signed-in device under **Settings → Quick Connect**. You can also choose **Use a password**.
+
+[Setup, system requirements and troubleshooting](Docs/Setup.md)
+
+<details>
+<summary>Want a coding assistant to set it up?</summary>
+
+> Open https://github.com/tzekid/foyer and follow Docs/Setup.md. Check my Mac and Xcode, prepare the player and run the Foyer Mac scheme first. Show me where to enter my own Jellyfin address. Leave passwords and pairing codes to me.
+
+</details>
+
+## A closer look
+
+![Foyer on Mac. Open a film to read the story, see its cast and choose how to play it.](Docs/Watch.jpg)
+
+**On Mac**, use ⌘F to search by title, person or year. The arrow keys move between posters. Press Return for the full page and ⌘[ to go back.
+
+**On iPhone**, watch directly on the phone. Choose a season, jump to an episode or read about it before playing. Tap a cast member to see their other films on your server.
+
+| Apple TV | iPhone |
+| --- | --- |
+| ![Hold Right for a row of preview frames and a timestamp above the timeline.](Docs/Scrub.jpg) | <img src="Docs/Preview.jpg" width="205" alt="Looking up a cast member while the film is paused on an iPhone."> |
+
+These are native app captures from a local Jellyfin demo library. The iPhone example uses hand-timed credits for one cut of *Tears of Steel*.
+
+[Film and artwork credits](Docs/Credits.md)
+
+## Before switching
+
+The preview plays original files directly. If a title needs the server to convert it, keep another player handy. It uses ordinary Jellyfin credits. Identifying people at a particular second requires a timing sheet for that exact file.
+
+Keep the [earlier household app](https://github.com/tzekid/foyer/tree/a604fa1a3a797c836e17edd578afd67038b762ae) if you use the phone remote, server storage tools or downloads. Give this preview a separate bundle identifier. The [previous TV preview](https://github.com/tzekid/foyer/tree/1ab07b4ea45b5667af0dd1d06904147bece8d668) is also available.
+
+## Inside the app
+
+UIKit handles remote focus on tvOS. SwiftUI handles touch and keyboard input. All three use a shared Swift 6 playback path with AetherEngine and FFmpeg. The player waits for a new picture after a seek before it writes a new position to Jellyfin. Small playback decisions are proved in Lean and emitted as Swift.
+
+[Architecture and tradeoffs](Docs/Architecture.md) · [Playback decisions](Proof/Decisions.lean) · [Third-party notices](Licenses/Readme.txt)
