@@ -74,7 +74,15 @@ final class ScreeningRoom {
         else if !Task.isCancelled { issue = Failure.message(error) }
     }
 
+    private(set) var changes = 0
     var refresh = 0
+
+    func changed(_ item:Title, updated:Title? = nil) {
+        let collection = item.series || item.episode ? shows : films
+        collection.changed(item.showID,replacement:updated)
+        changes += 1
+        refresh += 1
+    }
 
     init(_ library: Library) {
         self.library = library

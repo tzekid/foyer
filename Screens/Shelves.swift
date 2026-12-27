@@ -11,7 +11,9 @@ final class Shelves {
     private(set) var total: Int?
     private(set) var complete = false
     private(set) var problem: String?
-    private var revision: Int?
+    // A favorite or playback change affects a title, not the whole index.
+    // Keep invalidations for tabs that aren't currently on screen.
+    private var pending: Set<String> = []
     var filters = Selection() { didSet { if filters != oldValue { apply() } } }
     var selected: String?
     var leading: String?
@@ -42,9 +44,44 @@ final class Shelves {
         apply()
     }
 
+    func changed(_ id: String, replacement: Title? = nil) {
+        guard let index = all.firstIndex(where:{ $0.id == id }) else { return }
+        guard let replacement, replacement.id == id else {
+            pending.insert(id)
+            return
+        }
+        // Keep the compact catalog entry and the server's sorting fields.
+        all[index].UserData = replacement.UserData
+        all[index].localTime = replacement.localTime
+        pending.remove(id)
+        apply()
+    }
+
+    private func reconcile(_ room:ScreeningRoom) async {
+        let request = loading
+        for id in pending {
+            do {
+                let item = try await room.library.title(id)
+                guard !Task.isCancelled, request == loading, pending.contains(id) else { return }
+                changed(id,replacement:item)
+            } catch {
+                guard !Task.isCancelled, request == loading else { return }
+                if error as? Failure == .expired { room.report(error); return }
+                if error as? Failure == .missing {
+                    pending.remove(id)
+                    all.removeAll { $0.id == id }
+                    total = all.count
+                    apply()
+                }
+            }
+        }
+    }
+
     func load(_ room:ScreeningRoom,shows:Bool,reload:Bool=false) async {
-        let version = room.refresh
-        guard !complete || version != revision || reload else { return }
+        if complete && !reload {
+            await reconcile(room)
+            return
+        }
         loading += 1
         let request = loading
         complete = false
@@ -71,7 +108,7 @@ final class Shelves {
             populate(entries)
             total = entries.count
             complete = true
-            revision = version
+            await reconcile(room)
         } catch {
             guard !Task.isCancelled,request == loading else { return }
             if error as? Failure == .expired { room.report(error) }

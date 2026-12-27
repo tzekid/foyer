@@ -76,6 +76,8 @@ struct EpisodeGuide: Sendable {
     let seasons: [Season]
     let following: Title?
     let established: Bool
+    private let specialsOnly: Bool
+    private let multiplePlayable: Bool
 
     init(series: String, items: [Title], next: Title?, saved: Following?) {
         self.series = series
@@ -95,6 +97,8 @@ struct EpisodeGuide: Sendable {
         let all = ordered.filter(\.play)
         let regular = all.filter { $0.ParentIndexNumber != 0 }
         let normal = regular.isEmpty ? all : regular
+        specialsOnly = regular.isEmpty
+        multiplePlayable = normal.count > 1
         let recent = Following.latest(all)
         let updatedElsewhere = saved?.changed(since:recent) == true
         let held = updatedElsewhere ? nil : saved.flatMap { record in all.first(where:record.valid) }
@@ -126,11 +130,24 @@ struct EpisodeGuide: Sendable {
                entries.first { episodes[$0].UserData?.seen != true } ?? entries.first ?? season.first
     }
 
+    var canShuffle: Bool { multiplePlayable && !candidates(nil).isEmpty }
+
+    var shuffleSeasons: [Season] {
+        guard seasons.count > 1 else { return [] }
+        let counts = Dictionary(grouping:episodes.filter { eligible($0,inside:true) }, by:\.ParentIndexNumber)
+        return seasons.filter { (counts[$0.number]?.count ?? 0) > 1 }
+    }
+
+    private func eligible(_ title: Title, inside: Bool) -> Bool {
+        Decisions.canShuffle(playable:title.play, inside:inside, started:title.start > 0,
+                             reserved:established && following?.id == title.id)
+    }
+
     func candidates(_ scope: Season?) -> [Title] {
         episodes.filter { title in
-            let inside = scope.map { $0.number == title.ParentIndexNumber } ?? true
-            return Decisions.canShuffle(playable:title.play, inside:inside, started:title.start > 0,
-                                        reserved:established && following?.id == title.id)
+            let inside = scope.map { $0.number == title.ParentIndexNumber } ??
+                (specialsOnly || title.ParentIndexNumber != 0)
+            return eligible(title,inside:inside)
         }
     }
 

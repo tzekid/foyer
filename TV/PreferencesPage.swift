@@ -104,6 +104,7 @@ final class PreferencesPage: LibraryPage {
         let labels: [Part:String] = [
             .captions:name + ", " + value.size.rawValue.lowercased(),
             .audio:Preferences.name(value.audio, default:"Jellyfin"),
+            .episode:value.continueSeries ? "Play next after 10s" : "Ask each time",
             .movement:value.reducedMotion || UIAccessibility.isReduceMotionEnabled ? "Reduced" : "Standard",
             .viewer:library.account.viewer.Name, .server:library.account.name, .about:version
         ]

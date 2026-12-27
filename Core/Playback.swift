@@ -12,6 +12,29 @@ struct FilmSource: Sendable {
     var length: Double { Double(edition.duration) / Double(FilmTime.unit) }
 }
 
+/// Every entry point resolves the exact file and the viewer’s latest place
+/// together. A collection card is a preview and may be minutes out of date.
+struct ViewingPlan: Sendable {
+    let source: FilmSource
+    let history: ProgressMark
+    let credits: SceneCredits?
+
+    static func prepare(_ item: Title, in library: Library, version: String? = nil) async throws -> Self {
+        async let history = library.position(item.id)
+        let detail = item.People == nil ? try await library.title(item.id) : item
+        let source = try await library.direct(detail,selected:version)
+        try Task.checkCancellation()
+        let credits = await SceneCredits.cached(for:source.edition,title:detail)
+        let baseline = try await history
+        try Task.checkCancellation()
+        return Self(source:source,history:baseline,credits:credits)
+    }
+}
+
+enum PlaybackCommand: Equatable, Sendable {
+    case play, pause, seek(Int64), stop
+}
+
 extension Library {
     private struct Choices: Decodable {
         let MediaSources: [Media]

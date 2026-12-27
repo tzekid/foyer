@@ -138,10 +138,7 @@ private struct TitleStory: View {
                 Label(String(format:"%.1f / 10",rating) + "   Community rating",systemImage:"star.fill")
                     .font(.subheadline).foregroundStyle(Light.quieter)
             }
-            if !item.cast.isEmpty { CastList(people:item.cast,room:room,title:item.episode ? "Episode cast" : "Cast") }
-            if let sources = item.MediaSources,!sources.isEmpty && !item.offline {
-                MediaInfo(sources:sources)
-            }
+            if !desktop { peopleAndMedia }
             if loading { ProgressView().controlSize(.small) }
         }.frame(maxWidth:.infinity,alignment:.leading)
     }
@@ -188,8 +185,18 @@ private struct TitleStory: View {
         }
     }
 
+    @ViewBuilder private var peopleAndMedia:some View {
+        if !item.cast.isEmpty {
+            CastList(people:item.cast,room:room,title:item.episode ? "Episode cast" : "Cast")
+        }
+        if let sources = item.MediaSources,!sources.isEmpty && !item.offline {
+            MediaInfo(sources:sources)
+        }
+    }
+
     private var additional:some View {
         VStack(alignment:.leading,spacing:18) {
+            if desktop { peopleAndMedia }
             if full { Moments(room:room,item:item) }
             if !related.isEmpty {
                 Text("More like this").font(.title3.bold())
@@ -215,14 +222,15 @@ private struct TitleStory: View {
         Task {
             defer { updating = false }
             do {
+                let changed: Title
                 if favorite {
-                    _ = try await room.library.favorite(target,value:!self.favorite)
+                    changed = try await room.library.favorite(target,value:!self.favorite)
                 } else {
-                    _ = try await room.library.markSeen(target,value:!played)
+                    changed = try await room.library.markSeen(target,value:!played)
                     LocalPlace.latest(room.library.account).filter { $0.edition.item == target.id }
                         .forEach { $0.clear(for:room.library.account) }
                 }
-                room.refresh += 1
+                room.changed(target,updated:changed)
             } catch { room.report(error) }
         }
     }

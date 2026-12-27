@@ -27,11 +27,12 @@ struct ShuffleSheet: View {
                     .accessibilityLabel("Close shuffle")
                     .keyboardShortcut(.cancelAction)
             }
-            if guide.seasons.count > 1 {
+            let scopes = guide.shuffleSeasons
+            if !scopes.isEmpty {
                 ScrollView(.horizontal) {
                     HStack(spacing:8) {
                         scope(nil)
-                        ForEach(guide.seasons,id:\.first) { season in scope(season) }
+                        ForEach(scopes,id:\.first) { season in scope(season) }
                     }
                 }.scrollIndicators(.hidden)
             }

@@ -174,7 +174,7 @@ final class Episodes: Screen, UICollectionViewDataSource, UICollectionViewDelega
             side.place(cast,0,controlsY-85,565,68)
         }
         var x: CGFloat = 0
-        if guide.episodes.lazy.filter(\.play).prefix(2).count > 1 && !guide.candidates(nil).isEmpty {
+        if guide.canShuffle {
             let key = Command("Shuffle episodes","Shuffle episodes",.pill,size:30) { [weak self] in self?.deal() }
             var configuration = UIImage.SymbolConfiguration(pointSize:25,weight:.semibold)
             configuration = configuration.applying(UIImage.SymbolConfiguration(scale:.medium))
@@ -339,7 +339,7 @@ final class Episodes: Screen, UICollectionViewDataSource, UICollectionViewDelega
     }
 
     private func deal() {
-        guard choices == nil,let guide,!guide.candidates(nil).isEmpty else { return }
+        guard choices == nil,let guide,guide.canShuffle else { return }
         loadingDetail?.cancel()
         let sheet = Deal(guide,gallery:gallery)
         choices = sheet

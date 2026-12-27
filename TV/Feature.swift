@@ -89,6 +89,7 @@ final class Feature: Screen {
         if item.play {
             let play = item.start > 0 ? "▶  Resume " + FilmTime.stamp(item.start) : "▶  Play"
             add(play, "Play") { $0.play() }
+            if item.start > 0 { add("Start over","Start over") { $0.play(at:0) } }
         }
         let cast = item.cast.filter { $0.Id?.isServiceID == true }
         if !cast.isEmpty {
@@ -124,8 +125,8 @@ final class Feature: Screen {
         return true
     }
 
-    private func play() {
-        let player = Player(item, at: nil, library: library, gallery: gallery)
+    private func play(at ticks: Int64? = nil) {
+        let player = Player(item, at: ticks, library: library, gallery: gallery)
         if let order { player.order = EpisodeOrder(guide:order,queue:nil) }
         player.onReturn = { [weak self] in
             guard let self else { return }
@@ -147,7 +148,7 @@ final class Feature: Screen {
         let voice = streams.first(where: { $0.Type == "Audio" && $0.IsDefault == true }) ?? streams.first(where: { $0.Type == "Audio" })
         let language = voice?.Language.map { Locale.current.localizedString(forLanguageCode: $0) ?? $0.uppercased() }
         let captions = streams.contains { $0.Type == "Subtitle" } ? "Subtitles" : nil
-        let rating = item.CommunityRating.map { String(format: "%.1f/10", $0) }
+        let rating = item.CommunityRating.flatMap { $0 > 0 ? String(format: "Community %.1f/10", $0) : nil }
         return [quality, language, captions, rating].compactMap { $0 }.joined(separator: "    ")
     }
 

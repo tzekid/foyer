@@ -54,7 +54,8 @@ final class WatchCard: Control {
         story.line(reason, 44, 0, space, 43, 30, weight: .semibold)
         let fontSize: CGFloat = item.headline.count > 23 ? 72 : 86
         let headline = story.fitted(item.headline,41,46,space+9,sideBySide ? 61 : fontSize,lines:sideBySide ? 3 : 2,weight:.bold,title:true)
-        let note = item.descriptionLine.isEmpty ? item.line : item.descriptionLine
+        let note = item.descriptionLine.isEmpty && reason != item.line && item.remaining > 0
+            ? item.line : item.descriptionLine
         let description = story.fitted(note,44,headline.frame.maxY+12,space-10,sideBySide ? 30 : 32,lines:sideBySide ? 4 : 3)
         let y = description.frame.maxY + 25
         let verb = secondary ? "Open" : (item.start > 0 ? "Resume" : (item.series ? "Episodes" : item.offline ? "Details" : "Play"))
@@ -75,7 +76,7 @@ final class WatchCard: Control {
             seen.round(4)
             x += 193
         }
-        var when = item.offline ? "Catalog only" : item.line
+        var when = item.offline ? "Catalog only" : reason == item.line ? "" : item.line
         if item.remaining > 0 {
             when = FilmTime.length(item.remaining) + (item.start > 0 ? " left" : "")
             let end = FilmTime.ends(item.remaining)

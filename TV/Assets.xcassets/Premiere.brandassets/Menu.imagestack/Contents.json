@@ -1,0 +1,17 @@
+{
+  "info" : {
+    "author" : "xcode",
+    "version" : 1
+  },
+  "layers" : [
+    {
+      "filename" : "Light.imagestacklayer"
+    },
+    {
+      "filename" : "Threshold.imagestacklayer"
+    },
+    {
+      "filename" : "Ink.imagestacklayer"
+    }
+  ]
+}

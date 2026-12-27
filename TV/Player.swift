@@ -192,18 +192,14 @@ final class Player: Screen, UIGestureRecognizerDelegate {
                 let receipt = await backgroundSave?.value
                 if let previous { await previous.abort() }
                 try Task.checkCancellation()
-                let detail = item.People == nil ? try await library.title(item.id) : item
-                async let film = library.direct(detail)
-                async let history = library.position(item.id)
-                let (source, remote) = try await (film,history)
-                try Task.checkCancellation()
-                let credits = await SceneCredits.cached(for: source.edition, title: detail)
-                try Task.checkCancellation()
+                let plan = try await ViewingPlan.prepare(item,in:library)
                 guard let self, navigation?.topViewController === self, !disposed, !away else { return }
-                self.item = detail
-                timed = credits
+                let source = plan.source, remote = plan.history
+                self.item = source.title
+                timed = plan.credits
                 let projection = try Projection(source,preferences:Preferences.forViewer(library.account))
                 self.projection = projection
+                projection.receive = { [weak self] in self?.handle($0) }
                 viewing = Viewing(source,library:library,baseline:remote)
                 projection.surface.frame = stage.bounds
                 stage.insertSubview(projection.surface, at:0)
@@ -403,12 +399,30 @@ final class Player: Screen, UIGestureRecognizerDelegate {
         }
     }
 
+    func handle(_ command: PlaybackCommand) {
+        guard let engine = projection, !disposed, !away, !whenInactive, settled,
+              mode == .watching || mode == .controls || mode == .person || mode == .choosing else { return }
+        switch command {
+        case .play:
+            if !engine.playing { toggle() }
+        case .pause:
+            if engine.playing { toggle() }
+        case .seek(let ticks):
+            guard ticks >= 0, ticks < engine.length else { return }
+            commitSeek(ticks,resume:engine.playing)
+        case .stop: leave()
+        }
+    }
+
     override func playPause() -> Bool {
         switch mode {
         case .following: playNext()
         case .preview: commitSeek(target, resume: true)
         case .controls, .watching: toggle()
-        case .person, .choosing: projection?.play(); bare()
+        case .person, .choosing:
+            projection?.play()
+            bare()
+            publish()
         default: break
         }
         return true

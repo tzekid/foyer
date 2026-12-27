@@ -5,6 +5,7 @@ import UIKit
 #endif
 import AetherEngine
 import Combine
+import MediaPlayer
 
 @MainActor
 final class Projection {
@@ -20,6 +21,67 @@ final class Projection {
     let surface = AetherPlayerView(frame: .zero)
     let source: FilmSource
     let length: Int64
+
+    var receive: ((PlaybackCommand) -> Void)?
+    private var stateChange: AnyCancellable?
+    #if os(macOS)
+    private var awake: NSObjectProtocol?
+    #else
+    private var ownsIdleTimer = false
+    #endif
+
+    private func keepPictureAwake(_ playing: Bool) {
+        #if os(macOS)
+        if playing, awake == nil {
+            awake = ProcessInfo.processInfo.beginActivity(options:.idleDisplaySleepDisabled,reason:"Watching video")
+        } else if !playing, let awake {
+            ProcessInfo.processInfo.endActivity(awake)
+            self.awake = nil
+        }
+        #else
+        if playing, !UIApplication.shared.isIdleTimerDisabled {
+            UIApplication.shared.isIdleTimerDisabled = true
+            ownsIdleTimer = true
+        } else if !playing, ownsIdleTimer {
+            UIApplication.shared.isIdleTimerDisabled = false
+            ownsIdleTimer = false
+        }
+        #endif
+    }
+
+    private func connectControls() {
+        stateChange = engine.$state.map { $0 == .playing }.removeDuplicates().sink { [weak self] value in
+            self?.keepPictureAwake(value)
+        }
+        // Keep the system controls on the same path as our own remote. An
+        // engine-only seek would bypass the check for the displayed frame.
+        engine.ownsVideoNowPlayingSession = true
+        engine.ownsVideoNowPlayingCommands = true
+        engine.ownsSoftwareNowPlaying = true
+        let title = source.title
+        var info: [String:Any] = [MPMediaItemPropertyTitle:title.Name,
+                                  MPMediaItemPropertyPlaybackDuration:source.length]
+        if let show = title.SeriesName { info[MPMediaItemPropertyAlbumTitle] = show }
+        engine.setNowPlayingInfo(info)
+        engine.nowPlayingCommandInterceptor = { [weak self] command in
+            guard let self, !released else { return true }
+            switch command {
+            case .play: receive?(.play)
+            case .pause: receive?(.pause)
+            case .togglePlayPause: receive?(playing ? .pause : .play)
+            case .skip(let seconds): jump(to:Double(ticks) / Double(FilmTime.unit) + seconds)
+            case .changePosition(let seconds): jump(to:seconds)
+            case .nextTrack, .previousTrack: break
+            }
+            return true
+        }
+    }
+
+    private func jump(to seconds: Double) {
+        guard seconds.isFinite else { return }
+        let target = min(max(0,source.length-1),max(0,seconds))
+        receive?(.seek(Int64(target * Double(FilmTime.unit))))
+    }
 
     private let preferences: Preferences
     private let tracks: Tracks
@@ -41,6 +103,7 @@ final class Projection {
         #else
         engine.nativeAudioSessionActivationEnabled = true
         engine.deactivatesAudioSessionOnStop = true
+        connectControls()
         #endif
         engine.bind(view: surface)
         let sensitive = [source.url.absoluteString, source.url.host ?? "", source.authorization,
@@ -226,6 +289,10 @@ final class Projection {
     func close() {
         guard !released else { return }
         released = true
+        stateChange = nil
+        keepPictureAwake(false)
+        receive = nil
+        engine.nowPlayingCommandInterceptor = nil
         if let extractor { Task { await extractor.shutdown() } }
         extractor = nil
         engine.stop()

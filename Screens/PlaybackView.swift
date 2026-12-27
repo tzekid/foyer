@@ -6,6 +6,9 @@ struct PlaybackView: View {
     @Environment(ViewerLink.self) private var viewer
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @State private var panelOnRight = false
+    #if os(macOS)
+    @FocusState private var keyboard: Bool
+    #endif
 
     init(room:ScreeningRoom, showing: Showing) {
         _model = State(initialValue:Screening(room:room,showing:showing))
@@ -32,6 +35,11 @@ struct PlaybackView: View {
             .frame(width:size.width,height:size.height)
             #if os(macOS)
             .focusable()
+            .focused($keyboard)
+            .onAppear { keyboard = true }
+            .onChange(of:model.panel == nil && model.phase == .playing) { _, visible in
+                if visible { keyboard = true }
+            }
             .focusEffectDisabled()
             .onContinuousHover { point in
                 if case .active = point { model.reveal() }
@@ -50,8 +58,21 @@ struct PlaybackView: View {
             #endif
         }
         .background(.black)
-        .onAppear { model.begin() }
+        .onAppear {
+            #if os(macOS)
+            PlaybackExit.current = model
+            #endif
+            model.begin()
+        }
+        #if os(macOS)
+        .onReceive(NotificationCenter.default.publisher(for:NSWindow.willCloseNotification)) { note in
+            guard let window = note.object as? NSWindow, window === model.projection?.surface.window else { return }
+            PlaybackExit.end(model)
+        }
+        .onDisappear { PlaybackExit.end(model) }
+        #else
         .onDisappear { model.disappear() }
+        #endif
         .onChange(of:viewer.blocked) { _, guardUp in
             if guardUp { model.suspend() }
             else if phase == .active { model.wake() }

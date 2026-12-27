@@ -25,10 +25,11 @@ final class Deal: Plane {
         line("Shuffle episodes",13,8,1050,102,79,weight:.bold,title:true)
         place(scroller,12,126,1062,83)
         scroller.showsHorizontalScrollIndicator = false
-        let separate = guide.seasons.count > 1
+        let seasons = guide.shuffleSeasons
+        let separate = !seasons.isEmpty
         if separate {
             var x: CGFloat = 0
-            let options: [EpisodeGuide.Season?] = [nil] + guide.seasons.filter { guide.candidates($0).count > 1 }
+            let options: [EpisodeGuide.Season?] = [nil] + seasons
             for (i,option) in options.enumerated() {
                 let key = Command(option?.name ?? "Whole show","Shuffle scope \(i)",.pill,size:28)
                 key.entered = { [weak self,weak key] in

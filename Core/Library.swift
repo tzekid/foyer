@@ -144,9 +144,12 @@ struct Title: Decodable, Identifiable, Sendable {
         Artwork(id, "Backdrop", BackdropImageTags?.first)
             ?? (episode ? primary : nil)
             ?? Artwork(ParentBackdropItemId, "Backdrop", ParentBackdropImageTags?.first)
-            ?? Artwork(id, "Thumb", ImageTags?["Thumb"])
     }
-    var poster: Artwork? { Artwork(SeriesId, "Primary", SeriesPrimaryImageTag) ?? primary }
+    // Thumbs often contain the title treatment. Use them as artwork if the
+    // poster is missing, never as the background for another title.
+    var poster: Artwork? {
+        Artwork(SeriesId, "Primary", SeriesPrimaryImageTag) ?? primary ?? Artwork(id, "Thumb", ImageTags?["Thumb"])
+    }
     var cast: [Credit] { (People ?? []).filter(\.actor) }
     var director: String? { People?.first { $0.Type == "Director" }?.Name }
     var parts: [String] {
@@ -207,10 +210,18 @@ struct Tonight: Sendable {
 struct Library: Sendable {
     let account: Account
     let connection: Transport
+    private let publicInfo: Transport
+
+    init(account: Account, connection: Transport) {
+        self.account = account
+        self.connection = connection
+        publicInfo = Transport(server:account.server)
+    }
+
     var userID: String { account.viewer.Id }
 
     func verify() async throws {
-        let info: PublicInfo = try await Transport(server: account.server).get("System/Info/Public")
+        let info: PublicInfo = try await publicInfo.get("System/Info/Public")
         guard info.Id == account.serverID else { throw Failure.identity }
         let viewer: Viewer = try await connection.get("Users/Me")
         guard viewer.Id == userID else { throw Failure.identity }

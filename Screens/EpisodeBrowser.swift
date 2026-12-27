@@ -121,7 +121,27 @@ struct EpisodeBrowser: View {
                 Text([item.Genres?.first,item.ProductionYear.map(String.init),n == 1 ? "One episode" : "\(n) episodes"]
                     .compactMap { $0 }.joined(separator:"   "))
                     .font(.subheadline.weight(.medium)).foregroundStyle(Light.quieter)
-                if !item.descriptionLine.isEmpty {
+                if guide.established, let next = guide.following, guide.episodes.count > 1 {
+                    Button {
+                        selected = next.id
+                        requested = next.id
+                    } label: {
+                        HStack(alignment:.center,spacing:11) {
+                            if let photo = next.primary {
+                                ArtworkView(photo,in:room.gallery,width:298).frame(width:92,height:61)
+                                    .clipShape(.rect(cornerRadius:7))
+                            }
+                            VStack(alignment:.leading,spacing:3) {
+                                Text(next.Name).font(.headline).lineLimit(2)
+                                let detail = next.descriptionLine.isEmpty ? next.line : next.descriptionLine
+                                Text(detail).font(.subheadline).lineLimit(3).foregroundStyle(Light.quieter)
+                            }
+                            Spacer(minLength:0)
+                            Image(systemName:"chevron.down").foregroundStyle(Light.blue)
+                        }.contentShape(.rect)
+                    }.buttonStyle(.plain)
+                        .accessibilityLabel("Go to " + next.number + ", " + next.Name)
+                } else if !item.descriptionLine.isEmpty {
                     Text(item.descriptionLine).font(.body).lineSpacing(3).foregroundStyle(Light.quieter)
                         .lineLimit(5).fixedSize(horizontal:false,vertical:true)
                 }
@@ -142,13 +162,13 @@ struct EpisodeBrowser: View {
     }
 
     @ViewBuilder private func actions(_ guide:EpisodeGuide) -> some View {
-        if guide.episodes.count > 1 && !guide.candidates(nil).isEmpty {
+        if guide.canShuffle {
             Button { shuffle = true } label:{
                 Label("Shuffle episodes",systemImage:"shuffle")
             }.buttonStyle(CinemaButton())
                 .accessibilityIdentifier("Shuffle episodes")
         }
-        if let following = guide.following,guide.episodes.count > 1 {
+        if let following = guide.following,guide.episodes.count > 1, !guide.established {
             Button("Go to " + following.number) {
                 selected = following.id
                 requested = following.id
@@ -343,7 +363,7 @@ struct EpisodeBrowser: View {
             try Task.checkCancellation()
             guide = fresh
             if fresh.position(selected) == nil { selected = fresh.following?.id ?? fresh.episodes.first?.id }
-            if room.shuffleID == show.id { room.shuffleID = nil; shuffle = !fresh.candidates(nil).isEmpty }
+            if room.shuffleID == show.id { room.shuffleID = nil; shuffle = fresh.canShuffle }
             info = try await detail
         } catch {
             if Task.isCancelled { return }

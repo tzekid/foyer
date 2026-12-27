@@ -7,7 +7,7 @@ final class Home: LibraryPage {
     private var active = 0
     private var feed: Tonight?
     private var below: [WatchShelf] = []
-    private var opening = false
+    private var opening: Task<Void,Never>?
     private var undo: Title?
     private var undoRow = 0
     private var topGuide: UIFocusGuide?
@@ -31,7 +31,7 @@ final class Home: LibraryPage {
                 let more = try await library.browseAfter(fresh)
                 guard !Task.isCancelled else { return }
                 if later { apply(fresh,more:more) }
-                else if active == 0 { addLower(fresh,more:more) }
+                else { addLower(fresh,more:more) }
             } catch {
                 guard !Task.isCancelled, let self else { return }
                 if (error as? Failure) == .expired { navigation?.expired(); return }
@@ -105,14 +105,26 @@ final class Home: LibraryPage {
     }
 
     private func addLower(_ data: Tonight,more: [WatchShelf]) {
-        guard !shelves.isEmpty else { return }
         below = more
         let rows = data.shelves(more:more,hidden:HiddenFromWatch.list(library.account))
-        guard shelves.first?.cards.map(\.item.id) == rows.first?.items.map(\.id) else { return }
-        if shelves.dropFirst().map({ $0.cards.map(\.item.id) }) == rows.dropFirst().map({ $0.items.map(\.id) }) { return }
-        for shelf in shelves.dropFirst() { shelf.removeFromSuperview() }
-        shelves = Array(shelves.prefix(1))
-        for row in rows.dropFirst() { add(row,feed:data,selected:nil) }
+        guard !shelves.isEmpty else {
+            if !rows.isEmpty { apply(data,more:more) }
+            return
+        }
+        // Never reorder the row under the remote, even if a late result
+        // promotes its focused card into a different section. Keep every
+        // visited row intact and append only titles that haven't appeared.
+        let kept = active + 1
+        let showing = Set(shelves.prefix(kept).flatMap { $0.cards.map(\.item.showID) })
+        let remainder = rows.compactMap { row -> WatchShelf? in
+            let items = row.items.filter { !showing.contains($0.showID) }
+            guard !items.isEmpty else { return nil }
+            return WatchShelf(name:row.name,subtitle:row.subtitle,items:items)
+        }
+        if shelves.dropFirst(kept).map({ $0.cards.map(\.item.id) }) == remainder.map({ $0.items.map(\.id) }) { return }
+        for shelf in shelves.dropFirst(kept) { shelf.removeFromSuperview() }
+        shelves = Array(shelves.prefix(kept))
+        for row in remainder { add(row,feed:data,selected:nil) }
         scroll()
     }
 
@@ -170,7 +182,6 @@ final class Home: LibraryPage {
 
     private func hide(_ item: Title) {
         guard let feed else { return }
-        job?.cancel()
         HiddenFromWatch.hide(item.showID,for:library.account)
         undo = item
         undoRow = active
@@ -218,12 +229,10 @@ final class Home: LibraryPage {
     }
 
     private func open(_ item: Title) {
-        guard !opening, current else { return }
-        opening = true
-        job?.cancel()
-        job = Task { [weak self, library] in
+        guard opening == nil, current else { return }
+        opening = Task { [weak self, library] in
             guard let self else { return }
-            defer { opening = false }
+            defer { opening = nil }
             do {
                 let result = try await library.title(item.id)
                 guard !Task.isCancelled, current else { return }

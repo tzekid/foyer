@@ -8,6 +8,7 @@ struct LibraryWindow: View {
         ZStack {
             navigation
                 .opacity(room.now == nil ? 1 : 0)
+                .disabled(room.now != nil)
                 .allowsHitTesting(room.now == nil)
                 .accessibilityHidden(room.now != nil)
             if let ticket = room.now {
@@ -67,6 +68,7 @@ struct LibraryWindow: View {
                 top(room.section)
                     .id(room.section)
                     .opacity(route.isEmpty ? 1 : 0)
+                    .disabled(!route.isEmpty)
                     .allowsHitTesting(route.isEmpty)
                     .accessibilityHidden(!route.isEmpty)
                 if let target = route.last {

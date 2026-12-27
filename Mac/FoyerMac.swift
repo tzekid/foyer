@@ -2,6 +2,8 @@ import SwiftUI
 
 @main
 struct FoyerMac: App {
+    @NSApplicationDelegateAdaptor(PlaybackExit.self) private var playbackExit
+
     var body: some Scene {
         Window("Foyer",id:"foyer") {
             FoyerRoot()

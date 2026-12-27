@@ -40,7 +40,7 @@ struct CollectionView: View {
             #endif
         }
         .background(Light.backdrop(cool:false))
-        .task(id:room.refresh) {
+        .task(id:room.changes) {
             await data.load(room,shows:shows)
             #if os(macOS)
             if room.path[room.section]?.isEmpty != false && room.now == nil { keys = true }
@@ -92,7 +92,14 @@ struct CollectionView: View {
             if !data.complete { ProgressView().controlSize(.small) }
             Spacer(minLength:4)
             #if os(macOS)
-            if width > 705 {
+            Button {
+                Task { await data.load(room,shows:shows,reload:true) }
+            } label: { Image(systemName:"arrow.clockwise") }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Refresh library").help("Refresh library")
+                .keyboardShortcut("r",modifiers:.command)
+                .disabled(!data.complete)
+            if width > 755 {
                 Picker("Genre",selection:$data.filters.genre) { genreList(data.genres) }
                     .labelsHidden().frame(maxWidth:133)
                 Picker("Status",selection:$data.filters.status) { statusList }

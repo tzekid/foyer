@@ -99,18 +99,15 @@ final class Screening {
                 try Task.checkCancellation()
                 await previous?.abort()
                 try Task.checkCancellation()
-                let detail = item.People == nil ? try await library.title(item.id) : item
-                async let film = library.direct(detail)
-                async let history = library.position(item.id)
-                let (source,remote) = try await (film,history)
-                try Task.checkCancellation()
-                let timeline = await SceneCredits.cached(for:source.edition,title:detail)
-                guard !Task.isCancelled,let self,!closed else { return }
-                self.item = detail
-                sceneCredits = timeline
+                let plan = try await ViewingPlan.prepare(item,in:library)
+                guard let self, !closed else { return }
+                let source = plan.source, remote = plan.history
+                self.item = source.title
+                sceneCredits = plan.credits
                 length = source.edition.duration
                 let screen = try Projection(source,preferences:room.preferences)
                 projection = screen
+                screen.receive = { [weak self] in self?.handle($0) }
                 stop = nil
                 viewing = Viewing(source, library:library, baseline:remote)
                 note = LocalPlace.pending(library.account,for:source.edition) ?? (receipt != nil ? held : nil)
@@ -185,6 +182,21 @@ final class Screening {
     func toggleControls() {
         if controls && playing { dismissControls?.cancel(); controls = false }
         else { reveal() }
+    }
+
+    func handle(_ command: PlaybackCommand) {
+        guard let screen = projection, !inactive, !closed, !suspended, phase == .playing else { return }
+        switch command {
+        case .play:
+            if !screen.playing { toggle() }
+        case .pause:
+            if screen.playing { pause() }
+        case .seek(let ticks):
+            guard ticks >= 0, ticks < length else { return }
+            preview(at:ticks)
+            commit()
+        case .stop: leave()
+        }
     }
 
     func toggle() {
@@ -534,6 +546,14 @@ final class Screening {
         dismissControls?.cancel()
     }
 
+    #if os(macOS)
+    func finishClosing() async {
+        if phase == .saving { await save?.value }
+        _ = await stop?.value
+        disappear()
+    }
+    #endif
+
     func disappear() {
         if !closed {
             if !suspended && (settled || playing) { suspend() }
@@ -552,7 +572,7 @@ final class Screening {
         viewing = nil
         if room.now?.id == ticket.id {
             room.now = nil
-            room.refresh += 1
+            room.changed(item)
         }
     }
 }

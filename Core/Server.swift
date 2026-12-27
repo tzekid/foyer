@@ -12,7 +12,7 @@ enum Failure: Error, Equatable, LocalizedError {
     var errorDescription: String? {
         switch self {
         case .address: "Enter the address of your Jellyfin server. Leave out any username, password or search terms."
-        case .insecure: "Use HTTPS outside your home network. For HTTP at home, enter the local IP address."
+        case .insecure: "Use HTTPS outside your home network. For HTTP at home, enter a local name or private IP address."
         case .unavailable: "Couldn’t reach the server. Check the address and your connection."
         case .invalid: "That address didn’t return a Jellyfin response. Check whether your server uses a folder."
         case .redirect: "This address moved. Enter the final address from your browser."
@@ -53,7 +53,16 @@ struct Server: Sendable, Hashable, Codable {
         let lan = bytes.count == 4 && bytes.map(String.init).joined(separator: ".") == host &&
             (bytes[0] == 10 || bytes[0] == 127 || (bytes[0] == 192 && bytes[1] == 168) ||
              (bytes[0] == 172 && (16...31).contains(bytes[1])))
-        let local = lan || host == "[::1]" || host == "::1"
+        // A name like "nas" is local to the network. Still require the same
+        // explicit cleartext warning as for an address on the LAN.
+        let name = host.lowercased()
+        let labels = name.split(separator:".",omittingEmptySubsequences:false)
+        let homeName = (labels.count == 1 || labels.last == "local") &&
+            labels.allSatisfy { label in
+                (1...63).contains(label.utf8.count) && label.first != "-" && label.last != "-" &&
+                    label.utf8.allSatisfy { (97...122).contains($0) || (48...57).contains($0) || $0 == 45 }
+            } && (labels.count > 1 || (name.utf8.first.map { (97...122).contains($0) } ?? false))
+        let local = lan || host == "[::1]" || host == "::1" || homeName
         if scheme == "http" && !local { throw Failure.insecure }
         parts.scheme = local && !explicit ? "http" : scheme
         let path = parts.path.split(separator: "/")

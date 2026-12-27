@@ -193,7 +193,22 @@ private struct CompactStory: View {
         Color.clear
             .background(Light.cold)
             .overlay {
-                ArtworkView(title.landscape,in:room.gallery,width:700,fallback:title.poster)
+                if let wide = title.landscape {
+                    ArtworkView(wide,in:room.gallery,width:700)
+                } else if let art = title.poster {
+                    #if os(macOS)
+                    GeometryReader { geo in
+                        ArtworkView(art,in:room.gallery,width:421,fit:true)
+                            .frame(height:geo.size.height*0.68)
+                            .padding(.top,10)
+                    }
+                    #else
+                    HStack {
+                        ArtworkView(art,in:room.gallery,width:190,fit:true).frame(width:62).padding(.leading,8)
+                        Spacer()
+                    }
+                    #endif
+                }
             }
             .overlay {
                 #if os(macOS)
@@ -210,6 +225,7 @@ private struct CompactStory: View {
                 }.padding(11)
                 #else
                 HStack(alignment:.lastTextBaseline,spacing:8) {
+                    if title.landscape == nil && title.poster != nil { Color.clear.frame(width:51,height:1) }
                     Text(title.headline).font(.headline).lineLimit(2)
                     Spacer(minLength:0)
                     Text(subtitle).font(.subheadline).lineLimit(1)
@@ -236,15 +252,30 @@ private struct Hero: View {
 
     var body: some View {
         VStack(alignment:.leading,spacing:9) {
-            Spacer(minLength:80)
-            Text(reason).font(.subheadline.weight(.semibold)).lineLimit(2)
-            Text(title.headline)
-                #if os(macOS)
-                .font(.marquee(49))
-                #else
-                .font(.marquee(34))
-                #endif
-                .lineLimit(2).minimumScaleFactor(0.7)
+            if title.landscape == nil, let poster = title.poster {
+                HStack(alignment:.center,spacing:17) {
+                    ArtworkView(poster,in:room.gallery,width:405,fit:true)
+                        .frame(width:94,height:139).clipShape(.rect(cornerRadius:7))
+                    VStack(alignment:.leading,spacing:7) {
+                        Text(reason).font(.subheadline.weight(.semibold)).foregroundStyle(Light.blue).lineLimit(2)
+                        Text(title.headline).font(.marquee(32)).lineLimit(3).minimumScaleFactor(0.75)
+                        if !title.line.isEmpty, title.line != reason {
+                            Text(title.line).font(.footnote.weight(.medium)).lineLimit(2)
+                        }
+                    }
+                    Spacer(minLength:0)
+                }.padding(.top,18)
+            } else {
+                Spacer(minLength:80)
+                Text(reason).font(.subheadline.weight(.semibold)).lineLimit(2)
+                Text(title.headline)
+                    #if os(macOS)
+                    .font(.marquee(49))
+                    #else
+                    .font(.marquee(34))
+                    #endif
+                    .lineLimit(2).minimumScaleFactor(0.7)
+            }
             if !title.descriptionLine.isEmpty {
                 Text(title.descriptionLine)
                     .font(.body).lineSpacing(2).lineLimit(3).frame(maxWidth:510,alignment:.leading)
@@ -283,7 +314,8 @@ private struct Hero: View {
         .background {
             ZStack {
                 Light.cold
-                ArtworkView(title.landscape,in:room.gallery,width:1250,fallback:title.poster)
+                if let image = title.landscape { ArtworkView(image,in:room.gallery,width:1250) }
+                else { Light.backdrop(cool:true) }
                 LinearGradient(stops:[.init(color:.black.opacity(0.015),location:0),
                                       .init(color:.black.opacity(0.18),location:0.27),
                                       .init(color:.black.opacity(0.88),location:1)],
