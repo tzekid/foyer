@@ -79,6 +79,7 @@ final class Transfers: LibraryPage {
     private let track = Plane()
     private let used = Plane()
     private let note = UILabel()
+    private weak var receipt: UIView?
     private let manage = Command("Manage on server","Manage download",.pill,size:30)
     private lazy var bridge = stage.bridge(1065,361,38,630)
     private lazy var toolbarGap = stage.bridge(68,319,993,32)
@@ -147,6 +148,28 @@ final class Transfers: LibraryPage {
         server.isHidden = !allowed
         archive.isHidden = !allowed
         reload.frame.origin.x = (allowed ? archive : find).frame.maxX+20
+    }
+
+    // A delayed reply shares the reserve note’s space. Refresh can update
+    // the capacity and the underlying note without obscuring the selection.
+    func showReceipt(_ title:String, _ text:String) {
+        receipt?.removeFromSuperview()
+        note.isHidden = true
+        let box = stage.place(Plane(),1110,232,727,100)
+        receipt = box
+        box.isUserInteractionEnabled = false
+        let subject = box.line(title,0,0,727,36,28,weight:.semibold)
+        subject.lineBreakMode = .byTruncatingMiddle
+        subject.isAccessibilityElement = false
+        let result = box.fitted(text,0,36,727,26,lines:2,weight:.medium,color:Ink.cool)
+        result.accessibilityIdentifier = "Server result text"
+        result.accessibilityLabel = title + ". " + text
+        Task { [weak self,weak box] in
+            try? await Task.sleep(for:.seconds(6))
+            guard let self, let box, box === receipt else { return }
+            box.removeFromSuperview()
+            note.isHidden = false
+        }
     }
 
     private func chooseArchive(_ active:Bool) {

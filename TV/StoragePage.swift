@@ -175,6 +175,11 @@ extension CinemaStack {
 
     fileprivate func announce(_ title:String, _ text:String) {
         view.viewWithTag(7514)?.removeFromSuperview()
+        UIAccessibility.post(notification:.announcement,argument:title + ". " + text)
+        if let page = (topViewController as? Sections)?.current as? Transfers {
+            page.showReceipt(title,text)
+            return
+        }
         let card = UIView()
         card.tag = 7514
         card.backgroundColor = UIColor(white:0.06,alpha:0.94)
@@ -196,7 +201,6 @@ extension CinemaStack {
         label.frame = card.bounds.insetBy(dx:40,dy:22)
         card.addSubview(label)
         view.addSubview(card)
-        UIAccessibility.post(notification:.announcement,argument:title + ". " + text)
         let reduced = reduceMotion
         Task { [weak card] in
             try? await Task.sleep(for:.seconds(6))
