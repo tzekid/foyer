@@ -41,7 +41,11 @@ class LibraryPage: Screen {
 
 final class Sections: Screen {
     enum Tab: String, CaseIterable {
-        case watch = "Watch", films = "Films", shows = "Shows", search = "Search", settings = "Settings"
+        case watch = "Watch", films = "Films", shows = "Shows", search = "Search"
+        #if FOYER_HOUSEHOLD
+        case downloads = "Downloads"
+        #endif
+        case settings = "Settings"
     }
     private let library: Library
     private let gallery: Gallery
@@ -71,6 +75,9 @@ final class Sections: Screen {
         stage.place(top, 0, 40, 1920, 76)
         var x: CGFloat = 58
         for selection in Tab.allCases {
+            #if FOYER_HOUSEHOLD
+            if selection == .downloads && !library.account.server.hasHousehold { continue }
+            #endif
             let item = Command(selection.rawValue, selection.rawValue, .tab, size: 31)
             item.entered = { [weak self] in self?.display(selection) }
             item.activate = { [weak self] in
@@ -114,6 +121,9 @@ final class Sections: Screen {
         case .watch: Home(library, gallery: gallery)
         case .films, .shows: Wall(library, gallery: gallery, shows: section == .shows)
         case .search: Find(library, gallery: gallery)
+        #if FOYER_HOUSEHOLD
+        case .downloads: Transfers(library,gallery:gallery)
+        #endif
         case .settings: PreferencesPage(library, gallery: gallery)
         }
     }
@@ -159,6 +169,14 @@ final class Sections: Screen {
 
     func update(_ title: Title) { for page in pages.values { page.update(title) } }
 
+    #if FOYER_HOUSEHOLD
+    func toDownloads() {
+        guard library.account.server.hasHousehold else { return }
+        display(.downloads)
+        preferred = current?.first ?? key
+    }
+    #endif
+
     func reloadWatch() { (pages[.watch] as? Home)?.refresh() }
 
     func modal(_ active: Bool) {
@@ -180,7 +198,9 @@ final class Sections: Screen {
     }
 
     override func back() -> Bool {
-        if current?.pageBack == true { return current?.back() ?? false }
+        // Once focus has reached the tab bar, Back belongs to the bar.
+        // An unfocused search field must never pull it down into the page again.
+        if key?.isFocused != true, current?.pageBack == true { return current?.back() ?? false }
         if let key, !key.isFocused { focus(key); return true }
         if selection != .watch { focus(keys[.watch]); return true }
         return super.back()

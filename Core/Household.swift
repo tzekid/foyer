@@ -1,0 +1,215 @@
+#if FOYER_HOUSEHOLD
+import Foundation
+
+/// Only a separately configured build can reach the household service. Its
+/// origin is set by the builder and must match the signed-in server exactly.
+extension Server {
+    var hasHousehold: Bool {
+        guard let host = Bundle.main.object(forInfoDictionaryKey:"FoyerHouseholdHost") as? String,
+              !host.isEmpty, let domain = url.host, url.path.isEmpty else { return false }
+        #if DEBUG && (targetEnvironment(simulator) || os(macOS))
+        if domain == "127.0.0.1", display == "http://" + host { return true }
+        #endif
+        return url.scheme == "https" && url.port == nil && host == domain && display == "https://" + host
+    }
+}
+
+enum HouseIssue: LocalizedError {
+    case unavailable, denied, changed, noSpace, uncertain, overlong, inProgress, stale, notReady
+    var errorDescription: String? {
+        switch self {
+        case .unavailable: "Couldn’t reach the download service. Your library is still available."
+        case .denied: "This viewer doesn’t have access. Check the account in Settings."
+        case .changed: "The selection has changed. Open the title again to see what’s available."
+        case .noSpace: "There isn’t enough room. Choose a smaller version or review Storage."
+        case .uncertain: "The server didn’t confirm the change. Check Downloads or Storage before trying again."
+        case .overlong: "Use a shorter title. The limit is 150 characters."
+        case .inProgress: "The server is already processing this selection."
+        case .stale: "The preview expired or the files changed. Check the list again."
+        case .notReady: "This title hasn’t appeared in your library yet. Refresh once the import finishes."
+        }
+    }
+
+    static func message(_ error: Error) -> String {
+        if let issue = error as? HouseIssue { return issue.localizedDescription }
+        return Failure.message(error)
+    }
+}
+
+enum House {
+    static func gb(_ value:Double) -> String {
+        String(format:"%.1f GB",max(0,value))
+    }
+    static func bytes(_ value:Double) -> String {
+        if value > 0 && value < 100_000_000 { return String(format:"%.0f MB",value / 1e6) }
+        return gb(value / 1e9)
+    }
+    static func line(_ parts: String?...) -> String {
+        parts.compactMap{$0}.filter{!$0.isEmpty}.joined(separator:"   ·   ")
+    }
+
+    struct Item: Decodable, Sendable { let id: String }
+
+    struct Queue: Decodable, Sendable {
+        let jobs: [Job]
+        let downloadable_gb, available_gb: Double
+        let reserved_pending_bytes: Double?
+        let can_manage_storage, can_cancel_downloads: Bool
+
+        var capacity: String { gb(downloadable_gb) + " available for downloads" }
+    }
+    struct Job: Decodable, Sendable, Identifiable {
+        let hash: String
+        let title, movie, state, cancellation: String?
+        let progress_percent, download_bytes_per_second, eta_seconds: Double?
+        let available: Item?
+        let deleting: Bool?
+        var id: String { hash }
+        var name: String { title ?? movie ?? "Download" }
+        var progress: Double { min(100,max(0,progress_percent ?? 0)) }
+        var changing: Bool { cancellation != nil || deleting == true }
+        var status: String {
+            if let cancellation { return cancellation == "working" ? "Cancelling" : "Check cancellation" }
+            if deleting == true { return "Removing" }
+            if available?.id.isServiceID == true { return "In library" }
+            if let state, ["error","missingfiles"].contains(state.lowercased()) { return "Needs attention" }
+            if progress >= 100 { return "Importing" }
+            return String(format:"%.0f%%",progress)
+        }
+        var detail: String {
+            if changing || progress >= 100 || available != nil { return status }
+            let eta = eta_seconds.flatMap { value in
+                value > 0 && value < 604800 ? "\(max(1,Int(ceil(value/60)))) min left" : nil
+            }
+            let speed = download_bytes_per_second.flatMap { $0 > 0 ? String(format:"%.1f MB/s",$0 / 1e6) : nil }
+            return line(status,speed,eta)
+        }
+    }
+    struct Page: Decodable, Sendable {
+        let movies: [Film]
+        let next_cursor: String?
+    }
+    struct Film: Decodable, Sendable, Identifiable {
+        struct Rating: Decodable, Sendable {
+            let source: String
+            let value, scale: Double
+            var text: String { source + String(format:" %.1f/%g",value,scale) }
+        }
+        let id, title, media_type: String
+        let year, runtime_minutes: Int?
+        let overview, certificate, directors, cast, genre: String?
+        var poster: String?
+        let ratings: [Rating]?
+        let available: Item?
+        let releases: [Copy]
+        var isSeries: Bool { media_type == "series" }
+        var type: String { isSeries ? "Series" : "Film" }
+        var subtitle: String { line(type,year.map(String.init),available == nil ? nil : "In library") }
+        var facts: String {
+            line(year.map(String.init),certificate,runtime_minutes.map{"\($0) min"},genre)
+        }
+        var scores: String { (ratings ?? []).prefix(3).map(\.text).joined(separator:"   ·   ") }
+        var seasons: [String] {
+            guard isSeries else { return [] }
+            return Set(releases.compactMap(\.season_group)).sorted {
+                let left = Int($0) ?? Int.max, right = Int($1) ?? Int.max
+                return left == right ? $0 < $1 : left < right
+            }
+        }
+        func copies(season: String?) -> [Copy] {
+            releases.filter { !isSeries || (season != nil && $0.season_group == season) }
+        }
+    }
+    static func season(_ code:String) -> String {
+        switch code {
+        case "boxset": "Box set"
+        case "0": "Specials"
+        default: "Season " + code
+        }
+    }
+    struct Copy: Decodable, Sendable, Identifiable {
+        struct Format: Decodable, Sendable {
+            let label, source, codec, resolution: String?
+            let hdr: Bool?
+        }
+        let selection, release: String
+        let size_gb: Double
+        let season_group, scope: String?
+        let seeders: Int
+        let freeleech: Bool?
+        let profile: Format?
+        var id: String { selection }
+        var size: String { gb(size_gb) }
+        var format: String {
+            let text = line(profile?.label ?? profile?.resolution,profile?.hdr == true ? "HDR" : nil,profile?.source,profile?.codec)
+            return text.isEmpty ? release : text
+        }
+        var part: String {
+            guard let group = season_group else { return scope ?? "" }
+            let name = season(group)
+            if let scope, !scope.isEmpty, scope != name, scope != "Season 0" {
+                return scope.hasPrefix("Episode ") ? line(name,scope) : scope
+            }
+            return name
+        }
+        var availability: String {
+            if seeders < 1 { return "No sources" }
+            return line(seeders == 1 ? "1 source" : "\(seeders) sources",freeleech == true ? "Freeleech" : nil)
+        }
+        var ready: Bool { seeders > 0 && size_gb > 0 && !selection.isEmpty }
+        func matches(_ other:Self) -> Bool {
+            selection == other.selection && season_group == other.season_group && scope == other.scope &&
+                release == other.release && size_gb == other.size_gb && ready && other.ready
+        }
+    }
+
+    struct Contents: Decodable, Sendable {
+        let episode_count, video_count: Int?
+        let resolution, synopsis: String?
+        let formats: [String]?
+        var summary: String {
+            let count = episode_count.flatMap { $0 > 0 ? "\($0) " + ($0 == 1 ? "episode" : "episodes") : nil }
+            return line(count,resolution,formats?.prefix(2).joined(separator:" · "))
+        }
+    }
+    struct Storage: Decodable, Sendable {
+        let items: [File]
+        let free_bytes, used_bytes, total_bytes: Double
+        var capacity: String { bytes(free_bytes) + " free of " + bytes(total_bytes) }
+    }
+    struct File: Decodable, Sendable, Identifiable {
+        let id, title, scope: String
+        let stored_bytes, reclaimable_bytes: Double
+        let pinned: Bool?
+        let deletable: Bool
+        let notes: [String]?
+        let problem: String?
+        var removable: Bool { deletable && pinned != true && problem == nil }
+        var status: String { line(bytes(stored_bytes),pinned == true ? "Pinned" : removable ? nil : "Protected") }
+    }
+    struct Preview: Decodable, Sendable {
+        let title, scope, token: String
+        let expires_in_seconds: Int
+        let notes: [String]
+        let reclaimable_bytes: Double
+    }
+    struct Removal: Sendable {
+        let preview: Preview
+        let cancel: Bool
+        let expiry: ContinuousClock.Instant
+        var action: String { cancel ? "Cancel download" : "Remove from server" }
+        var keep: String { cancel ? "Keep downloading" : "Keep on server" }
+        var detail: String { line(preview.scope,bytes(preview.reclaimable_bytes) + " to free") }
+    }
+    struct Deleted: Decodable, Sendable {
+        let deleted: Bool
+        let library_refreshed: Bool?
+    }
+    struct Receipt: Decodable, Sendable {
+        let hash: String?
+        let already_submitted: Bool?
+        let review_room: Review?
+        struct Review: Decodable, Sendable {}
+    }
+}
+#endif

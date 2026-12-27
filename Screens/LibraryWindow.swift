@@ -19,6 +19,11 @@ struct LibraryWindow: View {
             guard let room,let viewer else { return }
             viewer.attach(room)
         }
+        #if FOYER_HOUSEHOLD
+        .sheet(item:$room.transfers) { flow in
+            ServerDownloads(room:room,flow:flow)
+        }
+        #endif
         .sheet(isPresented:$room.settings) {
             SettingsPanel(room:room)
                 #if os(macOS)
@@ -153,6 +158,13 @@ private struct WindowTop: View {
                     .keyboardShortcut("f",modifiers:.command)
                     .frame(width:0,height:0).opacity(0).accessibilityHidden(true)
             }
+            #if FOYER_HOUSEHOLD
+            if room.library.account.server.hasHousehold {
+                Button { room.downloads() } label: {
+                    Image(systemName:"arrow.down.circle").font(.title2).frame(width:31,height:31)
+                }.buttonStyle(.plain).help("Downloads").accessibilityLabel("Downloads")
+            }
+            #endif
             Button { room.settings = true } label: {
                 Image(systemName:"gearshape.fill").font(.title3).frame(width:35,height:33).contentShape(.rect)
             }.buttonStyle(.plain).accessibilityLabel("Settings").help("Settings")

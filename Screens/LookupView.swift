@@ -16,7 +16,12 @@ struct LookupView: View {
         GeometryReader { geo in
             #if os(macOS)
             HStack(spacing:0) {
-                results.frame(maxWidth:.infinity)
+                VStack(alignment:.leading,spacing:4) {
+                    #if FOYER_HOUSEHOLD
+                    fileList.padding(.horizontal,18)
+                    #endif
+                    results
+                }.frame(maxWidth:.infinity)
                 Divider()
                 ScrollView {
                     if fresh, let selected = found.first(where:{ $0.id == selected }) ?? found.first {
@@ -45,6 +50,9 @@ struct LookupView: View {
                 .padding(.horizontal,11)
                 .frame(height:46)
                 .background(.white.opacity(0.115),in:.rect(cornerRadius:13))
+                #if FOYER_HOUSEHOLD
+                fileList
+                #endif
                 results
             }.padding(.horizontal,17)
             #endif
@@ -54,6 +62,20 @@ struct LookupView: View {
             await run()
         }
     }
+
+    #if FOYER_HOUSEHOLD
+    @ViewBuilder private var fileList:some View {
+        if room.library.account.server.hasHousehold {
+            Button {
+                keyboard = false
+                room.downloads(search:phrase)
+            } label: {
+                Label(phrase.isEmpty ? "Browse FileList" : "Search FileList",systemImage:"magnifyingglass")
+                    .font(.body.weight(.medium)).frame(minHeight:40)
+            }.buttonStyle(.plain).foregroundStyle(Light.blue)
+        }
+    }
+    #endif
 
     private struct Request:Hashable {
         let term:String

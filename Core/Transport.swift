@@ -154,3 +154,69 @@ final class Transport: Sendable {
         catch { throw Failure.invalid }
     }
 }
+
+#if FOYER_HOUSEHOLD
+extension Transport {
+    func household<T: Decodable & Sendable>(_ endpoint: House.Route,
+                                            _ query: [String:String] = [:], data: Data? = nil) async throws -> T {
+        guard server.hasHousehold, let token else { throw HouseIssue.denied }
+        var request = try request("filelist/api/" + endpoint.rawValue,query:query)
+        request.setValue("FoyerTV " + (try token.validID()),forHTTPHeaderField:"Authorization")
+        request.setValue("application/json",forHTTPHeaderField:"Accept")
+        request.timeoutInterval = endpoint.changesFiles ? 30 : 14
+        if let data {
+            request.httpMethod = "POST"
+            request.httpBody = data
+            request.setValue("application/json",forHTTPHeaderField:"Content-Type")
+        }
+        let failure = endpoint.changesFiles ? HouseIssue.uncertain : .unavailable
+        do {
+            try Task.checkCancellation()
+            let (body,response) = try await transfer(request)
+            try Task.checkCancellation()
+            guard let http = response as? HTTPURLResponse else { throw failure }
+            switch http.statusCode {
+            case 200...299:
+                guard body.count <= 12 * 1024 * 1024 else { throw failure }
+                return try JSONDecoder().decode(T.self,from:body)
+            case 401,403: throw HouseIssue.denied
+            case 404,409,410,400:
+                if endpoint.removal { throw HouseIssue.stale }
+                if endpoint == .details || endpoint == .contents || endpoint == .download { throw HouseIssue.changed }
+                throw HouseIssue.unavailable
+            default: throw failure
+            }
+        } catch let error as HouseIssue { throw error }
+        catch is CancellationError { throw CancellationError() }
+        catch { throw failure }
+    }
+
+    /// The catalog supplies public poster paths. Never forward Jellyfin headers,
+    /// cookies, private URLs or a redirect to the image host.
+    func cover(_ path: String) async throws -> Data {
+        guard server.hasHousehold, let parts = URLComponents(string:path), let origin = parts.host,
+              parts.user == nil, parts.password == nil, parts.query == nil, parts.fragment == nil,
+              parts.path.utf8.count <= 768, let url = parts.url else { throw HouseIssue.denied }
+        let publicImage = parts.scheme == "https" && parts.port == nil &&
+            ["image.tmdb.org","m.media-amazon.com"].contains(origin) &&
+            (parts.path.lowercased().hasSuffix(".jpg") || parts.path.lowercased().hasSuffix(".png") ||
+                parts.path.lowercased().hasSuffix(".webp") || parts.path.lowercased().hasSuffix(".jpeg"))
+        #if DEBUG && (targetEnvironment(simulator) || os(macOS))
+        let fixture = origin == "127.0.0.1" && server.url.host == origin && parts.port == server.url.port &&
+            parts.scheme == "http" && parts.path.hasPrefix("/poster/")
+        guard publicImage || fixture else { throw HouseIssue.denied }
+        #else
+        guard publicImage else { throw HouseIssue.denied }
+        #endif
+        var r = URLRequest(url:url,timeoutInterval:10)
+        r.httpShouldHandleCookies = false
+        r.setValue("image/*",forHTTPHeaderField:"Accept")
+        let (body,response) = try await transfer(r)
+        guard (response as? HTTPURLResponse)?.statusCode == 200,
+              response.mimeType?.hasPrefix("image/") == true, body.count <= 8 * 1024 * 1024 else {
+            throw HouseIssue.unavailable
+        }
+        return body
+    }
+}
+#endif

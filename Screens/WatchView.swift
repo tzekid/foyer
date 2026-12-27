@@ -26,6 +26,18 @@ struct WatchView: View {
                     HStack {
                         Text("Watch").font(.marquee(39)).accessibilityAddTraits(.isHeader)
                         Spacer()
+                        #if FOYER_HOUSEHOLD
+                        if room.library.account.server.hasHousehold {
+                            Button { room.downloads() } label: {
+                                Image(systemName:"arrow.down.circle")
+                                    .font(.system(size:25,weight:.medium))
+                                    .frame(width:44,height:44)
+                                    .background(.white.opacity(0.09),in:.circle)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Downloads")
+                        }
+                        #endif
                         Button { remote = true } label: {
                             Image(systemName:"appletvremote.gen4")
                                 .font(.system(size:23,weight:.medium))

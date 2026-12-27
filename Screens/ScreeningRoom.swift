@@ -49,6 +49,13 @@ final class ScreeningRoom {
     var section: RoomSection = .watch
     var path: [RoomSection:[Route]] = [:]
     var search = ""
+    #if FOYER_HOUSEHOLD
+    var transfers: HouseholdFlow?
+    func downloads(search: String? = nil) {
+        guard library.account.server.hasHousehold, transfers == nil, now == nil else { return }
+        transfers = HouseholdFlow(library, search:search)
+    }
+    #endif
     var settings = false
     var now: Showing?
     var issue: String?

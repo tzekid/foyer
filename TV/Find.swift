@@ -3,6 +3,9 @@ import UIKit
 @MainActor
 final class Find: LibraryPage, UITextFieldDelegate {
     private let field = UITextField()
+    #if FOYER_HOUSEHOLD
+    private var fileList: Command?
+    #endif
     private let clear = Command("Clear", "Clear search", .quiet, size: 31)
     private let shortcuts = UIScrollView()
     private let heading = UILabel()
@@ -37,6 +40,17 @@ final class Find: LibraryPage, UITextFieldDelegate {
         field.addTarget(self, action: #selector(searchChanged), for: .editingChanged)
         stage.place(clear, 843, 146, 154, 76)
         clear.activate = { [weak self] in self?.set("") }
+        #if FOYER_HOUSEHOLD
+        if library.account.server.hasHousehold {
+            let outside = Command("FileList","FileList",.pill,size:31) { [weak self] in
+                guard let self else { return }
+                let page = FileSearch(library,gallery:gallery,query:query)
+                show(page)
+            }
+            stage.place(outside,997-outside.idealWidth,146,outside.idealWidth,76)
+            fileList = outside
+        }
+        #endif
         clear.isHidden = true
         stage.place(shortcuts, 72, 242, 920, 75)
         shortcuts.contentInsetAdjustmentBehavior = .never
@@ -107,6 +121,12 @@ final class Find: LibraryPage, UITextFieldDelegate {
     @objc private func searchChanged() {
         let phrase = query
         clear.isHidden = phrase.isEmpty
+        #if FOYER_HOUSEHOLD
+        if let fileList {
+            clear.frame.origin.x = fileList.frame.minX-172
+            field.frame.size.width = (clear.isHidden ? fileList : clear).frame.minX-98
+        }
+        #endif
         search?.cancel()
         preview?.cancel()
         open?.cancel()
@@ -122,6 +142,12 @@ final class Find: LibraryPage, UITextFieldDelegate {
                 replace(results, issue: nil)
                 if results.isEmpty {
                     heading.text = phrase.isEmpty ? "Choose a genre or search your library" : "No results. Try a name or year."
+                    #if FOYER_HOUSEHOLD
+                    if !phrase.isEmpty, let fileList {
+                        heading.text = "Not in your library. Try FileList."
+                        if focusResult { focusResult = false; focus(fileList) }
+                    }
+                    #endif
                 }
                 showFirstResult()
             } catch {

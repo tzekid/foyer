@@ -42,3 +42,19 @@ final class Gallery {
         return image
     }
 }
+
+#if FOYER_HOUSEHOLD
+extension Gallery {
+    func poster(_ path: String) async -> CGImage? {
+        let key = "poster/" + path
+        if let hit = images.object(forKey:key as NSString) { return hit }
+        let source = library.connection
+        let image = await Task.detached(priority:.utility) { () -> CGImage? in
+            guard let data = try? await source.cover(path) else { return nil }
+            return Self.downsample(data,width:820)
+        }.value
+        if let image { images.setObject(image,forKey:key as NSString,cost:image.height*image.bytesPerRow) }
+        return image
+    }
+}
+#endif

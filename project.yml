@@ -14,7 +14,7 @@ settings:
     SWIFT_STRICT_CONCURRENCY: complete
     CODE_SIGN_STYLE: Automatic
     MARKETING_VERSION: "2.0"
-    CURRENT_PROJECT_VERSION: "30"
+    CURRENT_PROJECT_VERSION: "31"
     FOYER_NAME: Foyer Cinema
     GENERATE_INFOPLIST_FILE: YES
     EXCLUDED_ARCHS[sdk=appletvsimulator*]: x86_64
@@ -33,6 +33,7 @@ targets:
         buildPhase: resources
     settings:
       base:
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) $(FOYER_FEATURES)"
         PRODUCT_BUNDLE_IDENTIFIER: org.example.Foyer.Cinema
         ASSETCATALOG_COMPILER_APPICON_NAME: Premiere
         INFOPLIST_FILE: TV/Info.plist
@@ -53,6 +54,7 @@ targets:
         buildPhase: resources
     settings:
       base:
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) $(FOYER_FEATURES)"
         PRODUCT_BUNDLE_IDENTIFIER: org.example.Foyer.Cinema.Mac
         PRODUCT_NAME: Foyer
         PRODUCT_MODULE_NAME: FoyerMac
@@ -79,6 +81,7 @@ targets:
         buildPhase: resources
     settings:
       base:
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) $(FOYER_FEATURES)"
         PRODUCT_BUNDLE_IDENTIFIER: org.example.Foyer.Cinema.Phone
         PRODUCT_NAME: Foyer
         PRODUCT_MODULE_NAME: FoyerPhone
