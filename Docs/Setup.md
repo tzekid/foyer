@@ -58,16 +58,17 @@ For a first check, start a film, pause it somewhere in the middle and leave play
 
 On iPhone or Mac, leave **Stay signed in** on when you connect. Your Jellyfin profile needs playback and download permission without viewing hours.
 
-1. Open a movie or choose an episode and select **Download to iPhone** or **Download to Mac**. For a regular file, Foyer shows the size when available. Choose the version you want first. A version needs its own downloadable Jellyfin item or a verified, complete server import. Foyer saves the original quality and audio tracks, so a film can take several gigabytes.
-2. On **Watch**, choose the down arrow. Look for **On this iPhone** or **On this Mac**. Keep Foyer open on Wi-Fi until the card offers **Play**. You can queue several titles. A paused download can continue from its last complete part when the server confirms the file is unchanged.
-3. When you’re offline, open Foyer. If the server can’t be reached, your saved videos appear after a brief connection check. If you’re still in the library, use the same down arrow. Select **Play** or **Resume** there to use the device copy. If the server goes offline while you’re browsing, Play on an open film or episode can use the matching download too.
-4. To free space, open the card’s **…** menu and remove the download. Your server keeps the original. Signing out, changing viewers or connecting to a different server address clears downloads on this device.
+1. Open a movie or episode and choose **Download to iPhone** or **Download to Mac**. Select the version first. Foyer saves the original quality and audio tracks, so a film can take several gigabytes.
+2. For a series, choose **Download episodes**. Pick a season, then take the next few unwatched episodes, select individual ones or choose **All**. The total size appears when Jellyfin provides reliable file sizes. Existing downloads stay as they are.
+3. On **Watch**, open the down arrow. **On this iPhone** or **On this Mac** shows the queue. Stay on Wi-Fi. Keep Foyer open unless the iPhone says you can leave. Pausing keeps completed parts if the server can confirm the file is unchanged. Reopen Foyer to recover an interrupted queue. A deliberate pause waits for **Continue**.
+4. Look for **Play** or **Resume** before leaving. If the server can’t be reached on launch, your saved videos appear after a brief connection check. When an episode ends, Foyer offers the next saved episode in that season. It stops at gaps.
+5. After reconnecting, use **Update Jellyfin** or **Mark watched on Jellyfin** on the download card. Compare the positions and choose which one to keep. Removing a download also removes the progress stored with that file.
 
-If your session expires, sign in again with **Stay signed in** at the same address with the same account. Your downloads reappear when Jellyfin confirms access. If the server refuses access, the videos stay locked even if you disconnect.
+Use the card’s **…** menu to remove a download. Your server keeps the original. Signing out, changing viewers or connecting to a different server address clears downloads on this device. If a session expires, sign in again with **Stay signed in** at the same address with the same account. Downloads reappear when Jellyfin confirms access.
 
-Your place is saved on the device. Opening the title online checks for progress from other devices before updating Jellyfin. Foyer includes embedded subtitles and tries to save supported external tracks. The card tells you if a subtitle file couldn’t be saved.
+Foyer includes embedded subtitles and tries to save supported external tracks. The card tells you if a subtitle file couldn’t be saved. Some servers require a download to restart after an interruption.
 
-Files still arriving on the server, live streams and unverified external links aren’t available for offline viewing. Some servers require a download to restart after an interruption. Apple TV streams from Jellyfin. Its server downloads live on the server.
+Files still arriving on the server, live streams and unverified external links aren’t available for offline viewing. Apple TV streams from Jellyfin. Its server downloads live on the server.
 
 ## Pick up a film on iPhone
 

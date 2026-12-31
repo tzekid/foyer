@@ -586,8 +586,13 @@ struct PlaybackView: View {
                 let text = model.countdown.map { "Up next in \($0)" } ?? "Up next"
                 Text(text).font(.headline.monospacedDigit())
                 HStack {
-                    ArtworkView(next.primary,in:model.room.gallery,width:320)
-                        .frame(width:118,height:70).clipShape(.rect(cornerRadius:8))
+                    if model.ticket.copy != nil {
+                        Image(systemName:"arrow.down.circle.fill").font(.title).foregroundStyle(Light.blue)
+                            .accessibilityLabel("Ready offline")
+                    } else {
+                        ArtworkView(next.primary,in:model.room.gallery,width:320)
+                            .frame(width:118,height:70).clipShape(.rect(cornerRadius:8))
+                    }
                     VStack(alignment:.leading) {
                         Text(next.number).foregroundStyle(Light.blue)
                         Text(next.Name).font(.marquee(24)).lineLimit(2)

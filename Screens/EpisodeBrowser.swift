@@ -12,6 +12,8 @@ struct EpisodeBrowser: View {
     #if os(macOS)
     @FocusState private var episodeKeys:Bool
     #endif
+    @Environment(ViewerLink.self) private var viewer
+    @State private var downloading = false
     @State private var shuffle = false
     @State private var updatingFavorite = false
     @State private var problem:String?
@@ -81,6 +83,15 @@ struct EpisodeBrowser: View {
                     }
                     .onChange(of:requested) { _,next in jump(next,in:reader) }
                     #endif
+                }
+                .sheet(isPresented:$downloading) {
+                    EpisodeDownloads(room:room,guide:guide,starting:current ?? guide.following)
+                        #if os(iOS)
+                        .presentationDetents([.large])
+                        .presentationDragIndicator(.visible)
+                        #else
+                        .frame(minWidth:460,idealWidth:520,minHeight:475,idealHeight:640)
+                        #endif
                 }
                 .sheet(isPresented:$shuffle) {
                     ShuffleSheet(room:room,show:item,guide:guide)
@@ -234,6 +245,12 @@ struct EpisodeBrowser: View {
                 Label("Shuffle episodes",systemImage:"shuffle")
             }.buttonStyle(CinemaButton())
                 .accessibilityIdentifier("Shuffle episodes")
+        }
+        if guide.episodes.lazy.filter(\.play).prefix(2).count > 1,
+           room.permitted, viewer.saved?.device == room.library.account.device {
+            Button { downloading = true } label: {
+                Label("Download episodes",systemImage:"arrow.down.circle")
+            }.buttonStyle(CinemaButton())
         }
         if let following = guide.following,guide.episodes.count > 1, !guide.established {
             Button("Go to " + following.number) {

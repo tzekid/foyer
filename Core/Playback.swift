@@ -98,7 +98,7 @@ extension Library {
 
     // Only for the viewer's explicit resolution after the playback session ended.
     // The partial DTO preserves the server's favorites, play count, tracks and rating.
-    fileprivate func correct(_ id: String, to ticks: Int64) async throws {
+    func correct(_ id: String, to ticks: Int64) async throws {
         struct Choice: Encodable { let PlaybackPositionTicks: Int64 }
         try await connection.act("UserItems/\(try id.validID())/UserData", query: ["userId":userID],
                                  data: JSONEncoder().encode(Choice(PlaybackPositionTicks: ticks)))

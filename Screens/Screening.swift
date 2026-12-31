@@ -44,6 +44,7 @@ final class Screening {
     private var skips: [Skip] = []
     private var pictureTime: Int64?
     private var settled = false
+    private var localSource: DeviceCopy?
     private var ended = false
     private var wasPlaying = false
     private var closed = false
@@ -133,7 +134,17 @@ final class Screening {
                 self.item = source.title
                 sceneCredits = nil
                 length = source.edition.duration
-                let screen = try Projection(source,preferences:room.preferences)
+                // Use the server's current progress and playback session, but read
+                // video locally when Jellyfin identifies the exact same version.
+                localSource = nil
+                var video = source
+                if ticket.copy == nil, room.permitted,
+                   let copy = room.copies.entries.first(where:{ $0.ready && $0.copy?.edition == source.edition })?.copy,
+                   copy.missingCaptions == 0, let localPlan = try? copy.plan(in:library) {
+                    video = localPlan.source
+                    localSource = copy
+                }
+                let screen = try Projection(video,preferences:room.preferences)
                 #if os(macOS)
                 screen.setVolume(volume)
                 #endif
@@ -141,7 +152,7 @@ final class Screening {
                 screen.receive = { [weak self] in self?.handle($0) }
                 stop = nil
                 if let copy = ticket.copy {
-                    let start = initial ?? copy.position(for:library.account)
+                    let start = initial ?? copy.place(for:library.account).ticks
                     try await load(screen,at:start)
                     return
                 }
@@ -465,7 +476,8 @@ final class Screening {
     private func holdPosition() {
         if let copy = ticket.copy {
             guard settled else { return }
-            copy.remember(ended ? 0 : position,for:library.account)
+            do { try copy.remember(position,finished:ended,for:library.account) }
+            catch { room.issue = "Couldn’t save your place on this device." }
             return
         }
         guard let writer = viewing, position > 0, position < length, settled else { return }
@@ -505,6 +517,12 @@ final class Screening {
             case .saved(let mark):
                 warning = false
                 if close || note?.ticks == mark.ticks { clearNote() }
+                if let copy = localSource, !copy.place(for:library.account).pending || close {
+                    do {
+                        try copy.accept(mark,for:library.account)
+                        room.copies.revision += 1
+                    } catch { room.issue = "Jellyfin saved your place, but the download couldn’t be updated." }
+                }
                 if close {
                     let finished = ended || (mark.seen && mark.ticks == 0 && frame.ticks > 0)
                     order?.remember(item,finished:finished,for:library.account,receipt:mark)
@@ -562,7 +580,12 @@ final class Screening {
     }
 
     private func closeSession() {
-        if ticket.copy != nil { holdPosition(); finish(); return }
+        if ticket.copy != nil {
+            holdPosition()
+            if ended, !inactive, let next = room.copies.next(after:item) { offer(next.title) }
+            else { finish() }
+            return
+        }
         guard let writer = viewing, let frame = sample() else { finish(); return }
         holdPosition()
         fault = nil
@@ -615,6 +638,10 @@ final class Screening {
     func playNext() {
         guard !closed, let next = upcoming, !inactive else { return }
         finish()
+        if ticket.copy != nil {
+            if let local = room.copies.next(after:item), local.id == next.id { room.playCopy(local) }
+            return
+        }
         room.start(next,order:order)
     }
 

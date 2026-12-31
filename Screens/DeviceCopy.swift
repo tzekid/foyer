@@ -81,24 +81,6 @@ struct DeviceCopy: Codable, Sendable, Identifiable {
 
     func ready(in dir: URL) -> Bool { Self.bytes(dir.appending(path:"video")) == total }
 
-    func position(for account: Account) -> Int64 {
-        let path = Self.folder(for:account).appending(path:id).appending(path:"position")
-        if let data = try? Data(contentsOf:path), let ticks = try? JSONDecoder().decode(Int64.self,from:data),
-           ticks >= 0, ticks < edition.duration { return ticks }
-        return LocalPlace.pending(account,for:edition)?.ticks ?? history.ticks
-    }
-
-    @MainActor func remember(_ ticks: Int64, for account: Account) {
-        guard ticks >= 0, ticks < edition.duration else { return }
-        let path = Self.folder(for:account).appending(path:id).appending(path:"position")
-        try? JSONEncoder().encode(ticks).write(to:path,options:.atomic)
-        if ticks > 0 {
-            _ = LocalPlace.hold(account,edition:edition,ticks:ticks,baseline:history)
-        } else {
-            LocalPlace.pending(account,for:edition)?.clear(for:account)
-        }
-    }
-
     func plan(in library: Library) throws -> ViewingPlan {
         let dir = Self.folder(for:library.account).appending(path:id)
         guard !Self.locked(library.account), ready(in:dir), Self.read(dir,account:library.account)?.edition == edition else {
@@ -144,6 +126,7 @@ actor DeviceTransfer {
         config.urlCredentialStorage = nil
         config.timeoutIntervalForRequest = 35
         config.timeoutIntervalForResource = 24 * 3600
+        config.allowsCellularAccess = false
         config.allowsExpensiveNetworkAccess = false
         config.allowsConstrainedNetworkAccess = false
         session = URLSession(configuration:config,delegate:Boundary(),delegateQueue:nil)
@@ -156,6 +139,7 @@ actor DeviceTransfer {
         case 401: throw Failure.expired
         case 403: throw CopyProblem.denied
         case 404: throw Failure.missing
+        case 408, 429, 500...599: throw Failure.busy
         case 300...399: throw Failure.redirect
         case 200,206: break
         default: throw CopyProblem.incomplete
@@ -204,13 +188,17 @@ actor DeviceTransfer {
         guard access.allowsCopies else { throw CopyProblem.denied }
     }
 
-    private func extras(_ source: FilmSource, dir: URL) async throws -> Int {
+    private func cover(_ source: FilmSource, dir: URL) async throws {
+        guard !FileManager.default.fileExists(atPath:dir.appending(path:"cover").path) else { return }
         let title = source.title
         if let image = title.landscape ?? title.episodeBackground ?? title.poster,
            let data = try? await library.image(image,width:640) {
             try Task.checkCancellation()
             try? data.write(to:dir.appending(path:"cover"),options:.atomic)
         }
+    }
+
+    private func extras(_ source: FilmSource, dir: URL) async throws -> Int {
         var missed = 0
         for subtitle in Tracks(source,externalBase:Int.max).files {
             try Task.checkCancellation()
@@ -228,9 +216,11 @@ actor DeviceTransfer {
     }
 
     private func reserve(_ dir: URL, bytes: Int64) throws {
+        let margin: Int64 = 512 * 1024 * 1024
+        guard bytes >= 0, bytes <= Int64.max - margin else { throw CopyProblem.unsupported }
         if let free = try dir.resourceValues(forKeys:[.volumeAvailableCapacityForImportantUsageKey])
-            .volumeAvailableCapacityForImportantUsage, free - bytes < 128 * 1024 * 1024 {
-            throw CopyProblem.space(bytes - free + 128 * 1024 * 1024)
+            .volumeAvailableCapacityForImportantUsage, free < bytes + margin {
+            throw CopyProblem.space(bytes + margin - max(0,free))
         }
     }
 
@@ -262,6 +252,8 @@ actor DeviceTransfer {
         var record = DeviceCopy(title:source.title,media:source.media,edition:source.edition,
                                 history:plan.history,total:total,modified:offset > 0 ? old?.modified : nil,date:.now)
         try record.write(dir)
+        try await cover(source,dir:dir)
+        try Task.checkCancellation()
         await update(record,offset)
         let chunk: Int64 = 12 * 1024 * 1024
         while offset < total {

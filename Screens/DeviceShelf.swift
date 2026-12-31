@@ -22,6 +22,12 @@ final class DeviceShelf {
     private var generation = 0
     var revision = 0
     var revoked: (() -> Void)?
+    var storageFailure: (() -> Void)?
+    private var restored: [String] = []
+    #if os(iOS)
+    private let activity = DownloadActivity()
+    private(set) var background = false
+    #endif
 
     init(_ library: Library) {
         self.library = library
@@ -38,29 +44,172 @@ final class DeviceShelf {
             let count = ready ? copy.total : DeviceCopy.bytes(dir.appending(path:"partial"))
             entries.append(Entry(title:copy.title,copy:copy,received:count,ready:ready))
         }
+        restoreRequests()
         entries.sort { ($0.copy?.date ?? .distantPast) > ($1.copy?.date ?? .distantPast) }
     }
 
     func setAccess(_ allowed: Bool) {
         DeviceCopy.setAccess(allowed,for:library.account)
-        if !allowed { halt() }
-        else if entries.isEmpty { load() }
+        guard allowed else { halt(); return }
+        if entries.isEmpty { load() }
+        // Never start from cached credentials or an offline-only launch.
+        if !restored.isEmpty {
+            var seen = Set([running].compactMap { $0 })
+            queue = (restored + queue).filter { seen.insert($0).inserted }
+            restored = []
+            start()
+        }
     }
 
     func directory(_ id: String) -> URL { root.appending(path:id,directoryHint:.isDirectory) }
 
-    func save(_ title: Title) {
-        guard !DeviceCopy.locked(library.account), title.play, title.id.isServiceID, running != title.id, !queue.contains(title.id) else { return }
-        if let index = entries.firstIndex(where:{ $0.id == title.id }) {
-            if entries[index].ready { return }
-            entries[index].problem = nil
-        } else { entries.insert(Entry(title:title),at:0) }
-        queue.append(title.id)
+    // Persist the order before the first network request. A video that already
+    // has copy.json needs only its id here, even when it is several GB long.
+    private struct Requests: Codable {
+        let waiting: [Title]
+        let order: [String]
+    }
+
+    private var manifest: URL { root.appending(path:"requests.json") }
+
+    private func persist() throws {
+        let waiting = entries.compactMap { $0.copy == nil ? $0.title : nil }
+        let order = [running].compactMap { $0 } + queue + restored
+        let fm = FileManager.default
+        if waiting.isEmpty && order.isEmpty {
+            if fm.fileExists(atPath:manifest.path) { try fm.removeItem(at:manifest) }
+            return
+        }
+        var folder = root
+        try fm.createDirectory(at:folder,withIntermediateDirectories:true,attributes:[.posixPermissions:0o700])
+        var settings = URLResourceValues()
+        settings.isExcludedFromBackup = true
+        try folder.setResourceValues(settings)
+        let data = try JSONEncoder().encode(Requests(waiting:waiting,order:order))
+        #if os(iOS)
+        try data.write(to:manifest,options:[.atomic,.completeFileProtectionUntilFirstUserAuthentication])
+        #else
+        try data.write(to:manifest,options:.atomic)
+        #endif
+    }
+
+    private func checkpoint() {
+        do { try persist() }
+        catch { storageFailure?() }
+    }
+
+    private func restoreRequests() {
+        guard let data = try? Data(contentsOf:manifest),
+              let saved = try? JSONDecoder().decode(Requests.self,from:data) else { return }
+        var seen = Set(entries.map(\.id))
+        for title in saved.waiting where title.play && title.id.isServiceID && seen.insert(title.id).inserted {
+            entries.append(Entry(title:title))
+        }
+        var available = Set(entries.filter { !$0.ready }.map(\.id))
+        restored = saved.order.filter { available.remove($0) != nil }
+    }
+
+    func save(_ title: Title) { save([title]) }
+
+    func save(_ titles: [Title]) {
+        guard !DeviceCopy.locked(library.account) else { return }
+        var skip = Set(queue + [running].compactMap { $0 } + entries.filter(\.ready).map(\.id))
+        let batch = titles.filter { $0.play && $0.id.isServiceID && skip.insert($0.id).inserted }
+        guard !batch.isEmpty else { return }
+        let previous = entries
+        let held = restored
+        restored.removeAll { id in batch.contains(where:{ $0.id == id }) }
+        let indices = Dictionary(uniqueKeysWithValues:entries.indices.map { (entries[$0].id,$0) })
+        var added: [Entry] = []
+        for title in batch {
+            if let index = indices[title.id] { entries[index].problem = nil }
+            else { added.append(Entry(title:title)) }
+            queue.append(title.id)
+        }
+        entries.insert(contentsOf:added,at:0)
+        do { try persist() }
+        catch {
+            queue.removeLast(batch.count)
+            entries = previous
+            restored = held
+            storageFailure?()
+            return
+        }
+        #if os(iOS)
+        activity.begin(count:batch.count,granted:{ [weak self] in self?.background = true },
+                       cancelled:{ [weak self] in self?.pauseAll() })
+        #endif
         start()
     }
 
+    #if os(iOS)
+    // An ordinary URLSession can be suspended mid-request as soon as the
+    // scene backgrounds. Keep intent, discard only the in-flight response.
+    func leaveForeground() {
+        guard !background, let id = running else { return }
+        generation += 1
+        task?.cancel()
+        running = nil
+        restored = [id] + queue
+        queue.removeAll()
+        endActivity(success:false)
+        if let index = entries.firstIndex(where:{ $0.id == id }) {
+            entries[index].received = DeviceCopy.bytes(directory(id).appending(path:"partial"))
+        }
+        checkpoint()
+    }
+    #endif
+
+    func pauseAll() {
+        restored = []
+        queue.removeAll()
+        if let running { stop(running) }
+        else { checkpoint() }
+        endActivity(success:false)
+    }
+
+    func resumeAll() {
+        save(ordered.filter { !$0.ready }.map(\.title))
+    }
+
+    // Keep seasons together and playable in episode order after a cold launch.
+    var ordered: [Entry] {
+        let groups = Dictionary(grouping:entries) { $0.title.SeriesId ?? $0.id }
+        var seen = Set<String>()
+        return entries.flatMap { entry -> [Entry] in
+            let key = entry.title.SeriesId ?? entry.id
+            guard seen.insert(key).inserted else { return [] }
+            return (groups[key] ?? []).sorted {
+                let a = $0.title, b = $1.title
+                return (a.ParentIndexNumber ?? 0,a.IndexNumber ?? 0,a.id) <
+                       (b.ParentIndexNumber ?? 0,b.IndexNumber ?? 0,b.id)
+            }
+        }
+    }
+
+    private func endActivity(success:Bool) {
+        #if os(iOS)
+        activity.end(success:success)
+        background = false
+        #endif
+    }
+
+    func next(after title:Title) -> DeviceCopy? {
+        guard title.episode, let series = title.SeriesId, let season = title.ParentIndexNumber,
+              let number = title.IndexNumber, number >= 0, number < Int.max,
+              !DeviceCopy.locked(library.account) else { return nil }
+        let matches = entries.filter {
+            $0.ready && $0.title.episode && $0.title.SeriesId == series &&
+            $0.title.ParentIndexNumber == season && $0.title.IndexNumber == number + 1
+        }
+        guard matches.count == 1, let copy = matches.first?.copy,
+              copy.ready(in:directory(copy.id)) else { return nil }
+        return copy
+    }
+
     private func start() {
-        guard running == nil, !queue.isEmpty else { return }
+        guard running == nil else { return }
+        guard !queue.isEmpty else { endActivity(success:true); return }
         let id = queue.removeFirst()
         guard let title = entries.first(where:{ $0.id == id })?.title else { return }
         running = id
@@ -70,16 +219,14 @@ final class DeviceShelf {
         generation += 1
         let cycle = generation
         let dir = directory(id)
-        task = Task { [weak self,root,worker] in
+        let previous = task
+        task = Task { [weak self,worker] in
+            await previous?.value
             var issue: String?
+            var pauseQueue = false
             do {
                 try Task.checkCancellation()
                 let fm = FileManager.default
-                var root = root
-                try fm.createDirectory(at:root,withIntermediateDirectories:true,attributes:[.posixPermissions:0o700])
-                var settings = URLResourceValues()
-                settings.isExcludedFromBackup = true
-                try root.setResourceValues(settings)
                 #if os(iOS)
                 try fm.createDirectory(at:dir,withIntermediateDirectories:true,
                                        attributes:[.protectionKey:FileProtectionType.completeUntilFirstUserAuthentication])
@@ -90,19 +237,32 @@ final class DeviceShelf {
                     guard let self, generation == cycle, running == id,
                           let index = entries.firstIndex(where:{ $0.id == id }) else { return }
                     entries[index].copy = record
-                    entries[index].received = max(entries[index].received,count)
+                    entries[index].received = count == 0 ? 0 : max(entries[index].received,count)
+                    #if os(iOS)
+                    activity.report(bytes:count,total:record.total)
+                    #endif
                 }
                 if let self, generation == cycle, let index = entries.firstIndex(where:{ $0.id == id }) {
                     entries[index] = Entry(title:copy.title,copy:copy,received:copy.total,ready:true)
                 }
             } catch Failure.expired {
                 if self?.generation == cycle { self?.revoked?() }
-            } catch let error as CopyProblem { issue = error.errorDescription }
-            catch let error as Failure { issue = error.errorDescription }
-            catch let error as URLError {
+                pauseQueue = true
+                issue = Failure.expired.errorDescription
+            } catch let error as CopyProblem {
+                issue = error.errorDescription
+                switch error {
+                case .space, .disk, .connection, .denied: pauseQueue = true
+                default: break
+                }
+            } catch let error as Failure {
+                issue = error.errorDescription
+                pauseQueue = [.offline,.busy,.unavailable,.identity,.refused].contains(error)
+            } catch let error as URLError {
+                pauseQueue = true
                 issue = [.dataNotAllowed,.internationalRoamingOff].contains(error.code)
                     ? "Connect to Wi-Fi and try again." : CopyProblem.connection.errorDescription
-            } catch { issue = CopyProblem.disk.errorDescription }
+            } catch { issue = CopyProblem.disk.errorDescription; pauseQueue = true }
             guard let self, generation == cycle else { return }
             if let index = entries.firstIndex(where:{ $0.id == id }), !entries[index].ready {
                 entries[index].problem = issue
@@ -110,19 +270,35 @@ final class DeviceShelf {
             }
             running = nil
             task = nil
+            #if os(iOS)
+            activity.advance(success:issue == nil)
+            #endif
+            if pauseQueue { pauseAll(); return }
+            checkpoint()
             start()
         }
     }
 
     func stop(_ id: String) {
+        restored.removeAll { $0 == id }
+        #if os(iOS)
+        let wasQueued = queue.contains(id)
+        #endif
         queue.removeAll { $0 == id }
         if running == id {
             generation += 1
             task?.cancel()
-            task = nil
             running = nil
+            #if os(iOS)
+            activity.advance(success:false)
+            #endif
             start()
+        } else {
+            #if os(iOS)
+            if wasQueued { activity.advance(success:false) }
+            #endif
         }
+        checkpoint()
         guard let index = entries.firstIndex(where:{ $0.id == id }) else { return }
         let dir = directory(id)
         if let copy = entries[index].copy, copy.ready(in:dir) {
@@ -138,10 +314,13 @@ final class DeviceShelf {
         let dir = directory(id)
         if FileManager.default.fileExists(atPath:dir.path) { try FileManager.default.removeItem(at:dir) }
         entries.removeAll { $0.id == id }
+        try persist()
     }
 
     func halt() {
         generation += 1
+        endActivity(success:false)
+        restored = []
         queue.removeAll()
         task?.cancel()
         task = nil

@@ -99,6 +99,7 @@ final class ViewerLink {
         generation += 1
         access = candidate
         room?.permitted = permitted
+        if remember && canRemember { room?.copies.setAccess(permitted) }
         saved = remember && canRemember ? account : nil
         busy = false
         blocked = false
@@ -173,6 +174,9 @@ extension ViewerLink {
             if self?.room === room { self?.expire() }
         }
         room.copies.revoked = room.expire
+        room.copies.storageFailure = { [weak room] in
+            room?.issue = "Couldn’t save the download queue. Check available storage and try again."
+        }
         room.verify = { [weak self,weak room] in
             guard let self, self.room === room else { return }
             Task { await self.checkViewer() }
